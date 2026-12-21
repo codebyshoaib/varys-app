@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="gf-token" content="@@TOKEN@@">
+<meta name="gf-keys" content="@@KEYS@@">
+<meta name="gf-links" content="@@LINKS@@">
+<meta name="gf-build" content="@@BUILD@@">
+<title>Varys</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#1c1d21">
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1f24; --muted: #6b7079; --line: #e4e2dc;
+  --accent: #2f5bd3; --accent-ink: #ffffff; --ok: #1f8a4c; --warn: #b7791f; --bad: #c0392b;
+  --chip: #eef0f4; --bar: #e9e7e1; --shadow: 0 1px 2px rgba(0,0,0,.05), 0 2px 8px rgba(0,0,0,.04);
+  --a-main: #1689c4; --a-second: #8e4fd8;  /* each account's hue (the same in the 3D view) */
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121316; --panel: #1b1d22; --ink: #e8e9ec; --muted: #9298a3; --line: #2b2e35;
+    --accent: #7aa2ff; --accent-ink: #0d1020; --ok: #4cc38a; --warn: #e0b04a; --bad: #ff7a6b;
+    --chip: #262932; --bar: #2a2d35; --shadow: none;
+    --a-main: #4fb6ee; --a-second: #b48cff;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121316; --panel: #1b1d22; --ink: #e8e9ec; --muted: #9298a3; --line: #2b2e35;
+  --accent: #7aa2ff; --accent-ink: #0d1020; --ok: #4cc38a; --warn: #e0b04a; --bad: #ff7a6b;
+  --chip: #262932; --bar: #2a2d35; --shadow: none;
+  --a-main: #4fb6ee; --a-second: #b48cff;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.wrap { max-width: 1440px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 14px; }
+header h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+.sub { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.banner { border: 1px solid var(--warn); color: var(--ink); background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  border-radius: 10px; padding: 8px 12px; margin-bottom: 14px; font-size: 13px; }
+.banner.bad { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--panel)); }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 32vw, 520px); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 14px; min-width: 0; }
+.dockpanel { padding: 12px; }
+section.panel > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600;
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+section.panel > h2 .count { font-weight: 500; text-transform: none; letter-spacing: 0; }
+.empty { color: var(--muted); font-size: 13px; padding: 4px 0; }
+.needs { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.need { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.need.q { border-left-color: var(--warn); } .need.step { border-left-color: var(--bad); }
+.need .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.need .title { font-weight: 600; }
+.need .text { white-space: pre-wrap; word-break: break-word; font-size: 13px; color: var(--ink); max-height: 9.5em; overflow: auto; }
+section.panel.side-panel { padding: 10px 12px; }  /* #132: Needs you, Finished, Problems: buttons that open their lists */
+.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.lane { background: color-mix(in srgb, var(--bg) 60%, var(--panel)); border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-width: 0; }
+.lane[data-lane="lists"] { --floor: var(--panel); --you: #d4501a; --sans: system-ui, -apple-system, "Segoe UI", sans-serif; }  /* #392: the sheet's colours (the board's) */
+.lane[data-lane="lists"] .lsheet { position: relative; width: auto !important; height: auto !important; font-size: 13px; gap: 4px; }
+.lane[data-lane="lists"] .lsheet .lsh-r { grid-template-columns: 18px minmax(0, 1fr); padding: 6px 8px 6px 6px; } .lane[data-lane="lists"] .lsheet .lsh-bx { width: 16px; height: 16px; }
+.lane[data-lane="lists"] .lsheet .lsh-h, .lane[data-lane="lists"] .lsheet .lsh-f, .lane[data-lane="lists"] .lsheet .lsh-o, .lane[data-lane="lists"] .lsheet .lsh-u { font-size: 12px; }
+.lane h3 { margin: 2px 4px 8px; font-size: 12px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 8px 9px; margin-bottom: 8px; min-width: 0; cursor: pointer; }
+.card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.card .t { font-weight: 550; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.card .id { color: var(--muted); font-family: var(--mono); font-size: 12px; margin-right: 4px; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.schedpanel { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; font-size: 13.5px; }
+.schedpanel .nx { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedpanel .nx .id { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.schedpanel button { font: inherit; font-size: 13px; border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.chip.sched.yours { color: var(--accent); }
+.acct { margin-top: 4px; font-size: 12.5px; color: var(--muted); }
+.acct::before { content: "◉ "; color: var(--acct, var(--accent)); }
+/* a task on an account wears its hue: a rail down the card's left, a chip with the account's name */
+.card[data-acct] { border-left: 3px solid var(--acct); padding-left: 8px; }
+/* priority (5 Nov): a P chip first on every card; P3–P4 step back so the important ones stand out */
+.card.faded { opacity: .6; transition: opacity .15s; } .card.faded:hover { opacity: 1; }
+.need .kind .pb { margin-right: 6px; }
+.chip.on-acct { background: color-mix(in oklab, var(--acct), transparent 86%); color: color-mix(in oklab, var(--acct), var(--ink) 25%); }
+.chip.on-acct::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: var(--acct); vertical-align: 1px; }
+.chip { background: var(--chip); color: var(--muted); border-radius: 999px; padding: 1px 7px; font-size: 11px; white-space: nowrap; }
+.chip.fire { color: var(--bad); } .chip.promise { color: var(--warn); } .chip.now { background: var(--accent); color: var(--accent-ink); }
+.prog { font-size: 12px; color: var(--muted); margin-top: 6px; word-break: break-word; }
+.hold { font-size: 12px; color: var(--warn); margin-top: 6px; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+button { font: inherit; font-size: 12.5px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+.acct { padding: 8px 0; border-top: 1px solid var(--line); } .acct:first-of-type { border-top: 0; padding-top: 0; }
+.acct .name { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 6px; gap: 8px; }
+.acct .name span:last-child { font-weight: 400; color: var(--muted); font-size: 12px; text-align: right; }
+.meter { margin: 4px 0 8px; }
+.meter .lbl { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.meter .track { position: relative; height: 8px; background: var(--bar); border-radius: 999px; overflow: visible; }
+.meter .fill { height: 100%; border-radius: 999px; background: var(--acct, var(--ok)); max-width: 100%; transition: width .8s cubic-bezier(.2, .8, .2, 1); }
+.meter .track.zoned { background: linear-gradient(to right, var(--bar) var(--l), color-mix(in oklab, var(--warn) 22%, var(--bar)) var(--l) var(--hd), color-mix(in oklab, var(--bad) 22%, var(--bar)) var(--hd)); }
+.meter .fill.warn { background: var(--warn); } .meter .fill.bad { background: var(--bad); }
+.meter .tick { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--muted); opacity: .7; }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; text-align: right; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.badge { border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; }
+.badge.on { border-color: var(--ok); color: var(--ok); } .badge.off { color: var(--muted); } .badge.warn { border-color: var(--warn); color: var(--warn); }
+/* #57: memory as a share of RAM */
+.machline { font-size: 13.5px; margin: 0 0 8px; font-variant-numeric: tabular-nums; } .machline b { font-weight: 650; }
+.meter .sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+.meter .fill.q { background: var(--accent); }
+.meter .lbl { gap: 8px; flex-wrap: wrap; } .meter .lbl b { color: var(--ink); font-weight: 600; }
+.hold.calm { color: var(--muted); }
+.memcell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 2px; min-width: 92px; }
+.memcell small { color: var(--muted); font-size: 11px; }
+.memcell small.warn { color: var(--warn); } .memcell small.bad { color: var(--bad); }
+/* #73: each queue session's limits by its priority, in its memory cell (shows on a phone too) */
+.lim { display: inline-block; font-size: 11px; line-height: 1.6; color: var(--muted); white-space: nowrap; }
+.lim b { font-weight: 600; color: var(--ink); } .lim.first b { color: var(--bad); } .lim .pb { font-size: 10.5px; }
+.mini { width: 88px; height: 5px; background: var(--bar); border-radius: 999px; position: relative; overflow: hidden; display: block; }
+.mini i { position: absolute; inset: 0 auto 0 0; background: var(--ok); border-radius: 999px; } .mini i.warn { background: var(--warn); }
+#sessions tfoot td { font-weight: 600; } #sessions td { vertical-align: middle; }
+.meter .lbl span:last-child { margin-left: auto; text-align: right; }
+@media (max-width: 600px) { #sessions .wide { display: none; } }  /* a phone: the session and its memory against its cap */
+.mach-h { display: inline-flex; align-items: center; gap: 8px; }
+/* #70: the memory guard's rules, each with where it stands; who their own cap slows; who goes first */
+.rules { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 3px; }
+.rules .grp { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 4px; }
+.rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; font-size: 12.5px; padding: 3px 0; align-items: baseline; }
+.rule .rt, .rule .now { grid-column: 1; min-width: 0; overflow-wrap: anywhere; }
+.rule .now { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.rule .st { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 11.5px; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.rule.fired { font-weight: 600; } .rule.fired .now { color: var(--ink); font-weight: 500; }
+.st.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--panel)); }
+.st.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, var(--panel)); }
+.st.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, var(--panel)); }
+.rule .short { display: none; }
+.own { font-size: 12px; margin-top: 8px; padding: 7px 9px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); overflow-wrap: anywhere; }
+.own b { font-weight: 600; }
+.order { font-size: 12px; margin-top: 8px; color: var(--muted); }
+.order .chain { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
+.pill { font-size: 11.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; color: var(--ink); background: var(--panel); white-space: nowrap; }
+.pill.p0 { border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+.pill.now { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.order .arrow { color: var(--muted); font-size: 11px; }
+@media (max-width: 600px) {   /* a phone: the rules in short words; the swap bar lives in Edit memory */
+  .rule .long { display: none; } .rule .short { display: inline; }
+  #machine > .meter[data-k="swap"]:not(.in-ed) { display: none; }
+}
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+td, th { text-align: left; padding: 5px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; border-top: 0; }
+td.r, th.r { text-align: right; }
+.role { font-size: 11px; border-radius: 999px; padding: 1px 7px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.role.godfather { background: var(--accent); color: var(--accent-ink); }
+.role.worker, .role.planner { color: var(--ok); }
+.feed { max-height: 360px; overflow: auto; font-size: 12.5px; }
+.feed div { padding: 4px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: 74px 40px 1fr; gap: 6px; }
+.feed div:first-child { border-top: 0; }
+.feed .w { color: var(--muted); font-family: var(--mono); font-size: 11.5px; }
+.feed .x { word-break: break-word; }
+.ctx { display: inline-flex; align-items: center; gap: 6px; }
+.ctx .track { width: 70px; height: 6px; background: var(--bar); border-radius: 999px; overflow: hidden; display: inline-block; }
+.ctx .fill { height: 100%; background: var(--accent); display: block; }
+dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); width: min(860px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+dialog .hd { position: sticky; top: 0; background: var(--panel); padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; align-items: start; }
+dialog .bd { padding: 14px 16px; }
+dialog h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.md { font-size: 14px; } .md h1, .md h2, .md h3 { font-size: 15px; margin: 14px 0 6px; } .md p { margin: 6px 0; }
+.md ul, .md ol { margin: 4px 0; padding-left: 20px; } .md li > ul, .md li > ol { margin: 2px 0; }
+.md pre { font-family: var(--mono); font-size: 12px; background: var(--chip); padding: 8px 10px; border-radius: 8px; overflow-x: auto; }
+.md blockquote { margin: 6px 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); } .md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.md .tbl { overflow-x: auto; margin: 6px 0; } .md table { border-collapse: collapse; font-size: 12.5px; } .md .tbl th, .md .tbl td { border: 1px solid var(--line); padding: 3px 7px; } .md code { font-family: var(--mono); font-size: 12.5px; background: var(--chip); padding: 0 4px; border-radius: 4px; }
+pre.plain { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12.5px; background: var(--chip); padding: 10px; border-radius: 8px; margin: 0; }
+.toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13px;
+  max-width: calc(100vw - 32px); opacity: 0; transition: opacity .2s; pointer-events: none; }
+.toast.show { opacity: 1; }
+.err { color: var(--bad); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* the side's buttons and their lists bring their own styles from godfather-common.js (#132) */
+header nav { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+header nav a { font-size: 13px; color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+header nav .stats-btn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--accent-ink); background: var(--accent); border-color: var(--accent); padding: 4px 11px; }
+/* Settings (#58): the last button of the tool bar; on a phone a gear in the top-right corner, the same place as in the 3D view */
+header nav .gear-btn { background: var(--panel); color: var(--accent); }
+/* Home and Queue (#125): two tabs at the start of the tool bar; Home hides the queue page and shows the monitors */
+header nav .tab-btn { background: var(--panel); color: var(--accent); }
+header nav .tab-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.tab-red:not(:empty) { margin-left: 6px; font-size: 11.5px; font-weight: 650; border-radius: 999px; padding: 0 6px; background: var(--bad); color: #fff; }
+body.home-on .wrap > .grid { display: none; }
+/* #136: the text view is an opt-in, and says so on every visit: a strip that can't be hidden, Back to the scene, Settings */
+.text-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 12px; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 13%, var(--panel)); font-size: 13.5px; }
+.text-strip .msg { flex: 1 1 260px; min-width: 0; } .text-strip .msg b { color: var(--warn); font-weight: 650; }
+.text-strip button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.text-strip button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+@media (max-width: 560px) {
+  header { position: relative; padding-right: 46px; }
+  header nav { margin-left: 0; flex-wrap: wrap; }
+  header nav .gear-btn { position: absolute; top: 0; right: 0; width: 36px; height: 36px; padding: 0; justify-content: center; }
+  header nav .gear-btn > span { display: none; }
+}
+</style>
+<link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Varys</h1>
+    <div class="sub" id="sub"></div>
+    <nav><button class="stats-btn tab-btn" id="home-btn" type="button" aria-pressed="false" title="Home: your monitors, what's new and what's red">Home<span class="tab-red" id="home-red"></span></button><button class="stats-btn tab-btn" id="queue-btn" type="button" aria-pressed="true" title="The queue: what needs you, the work, the chat, the machine">Queue</button><button class="stats-btn" id="schedule-btn" type="button" title="Schedule: the rules, then the order work starts in (#schedule)" style="background:var(--panel);color:var(--accent)">Schedule</button><button class="stats-btn" id="stats-btn" type="button" title="Stats: usage, the machine, every task and the tokens on one time axis"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 19.5h17"/><path d="M5 15.5l4.2-5 3.6 3 6.2-7.5"/><path d="M5 8.5h3M15 17v-1.5M9 17v-3"/></svg>Stats</button><button class="stats-btn" id="schedules-btn" type="button" title="Schedules: everything periodic or timed, in one list" style="background:var(--panel);color:var(--accent)">Schedules</button><button class="stats-btn" id="people-btn" type="button" title="People: who is who, the projects and what the operator decided, from Varys's knowledge base" style="background:var(--panel);color:var(--accent)">People</button><button class="stats-btn" id="lists-btn" type="button" title="Lists: running checklists Varys keeps for you, off the board" style="background:var(--panel);color:var(--accent)">Lists<span class="lists-n" id="lists-n"></span></button><button class="stats-btn" id="pins-btn" type="button" title="Pins: the links you open often (gb)" style="background:var(--panel);color:var(--accent)">Pins</button><button class="stats-btn" id="more-btn" type="button" title="More: pause, shut down, the app" aria-label="More" style="background:var(--panel);color:var(--accent);padding:4px 10px">⋯</button><button class="stats-btn gear-btn" id="settings-btn" type="button" aria-label="Settings" title="Settings: every setting in one place (appearance, accounts, the machine, the schedule, workspaces, the queue)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.1"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button></nav>
+  </header>
+  <div class="text-strip" id="text-strip" role="note"><span class="msg"><b>Text view: severely under development.</b> Parts are missing or out of date, and it may break.</span><button type="button" class="primary" id="to-scene">Back to the scene</button><button type="button" id="strip-settings">Settings</button></div>
+  <div id="app-line-host"></div>
+  <div id="banner"></div>
+  <div id="home-host" hidden></div>
+  <div class="grid">
+    <div class="col">
+      <section class="panel side-panel" aria-label="What needs you, what finished, what broke"><div id="side-btns"></div></section>
+      <section class="panel"><h2 id="sched-h">Schedule <span class="count" id="oh-count"></span></h2><div id="sched" class="schedpanel"></div></section>
+      <section class="panel"><h2>Queue <span class="count" id="queue-count"></span></h2><div id="ws-bar-host"></div><div id="board" class="board"></div></section>
+      <section class="panel"><h2>Sessions <span class="count" id="sess-count"></span></h2><div id="sessions"></div></section>
+    </div>
+    <div class="col">
+      <section class="panel dockpanel" aria-label="Chat with Varys"><div id="gf-dock-host"></div></section>
+      <section class="panel"><h2>Accounts · the pool <button type="button" class="lim-edit" id="add-account" style="text-transform:none;letter-spacing:0">Add account</button></h2><div id="limits"></div></section>
+      <section class="panel"><h2>Machine <span class="count mach-h"><button type="button" class="lim-edit" id="mach-edit" style="text-transform:none;letter-spacing:0">Edit memory</button><span id="mach-level"></span></span></h2><div id="machine"></div></section>
+      <section class="panel" id="nodes-panel" hidden><h2>Computers <span class="count"><button type="button" class="lim-edit" id="nodes-open" style="text-transform:none;letter-spacing:0">Open</button></span></h2><div id="nodes"></div></section>
+      <section class="panel"><h2>Services</h2><div id="services"></div></section>
+      <section class="panel"><h2>Activity</h2><div id="feed" class="feed"></div></section>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="/common.js"></script>
+<script src="/scene.js"></script>
+<script src="/keys.js"></script>
+<script>
+const { h, ago, until, clock, toast, mdLite } = GF;
+const $ = (id) => document.getElementById(id);
+let S = null;
+async function act(...args) { await GF.act(...args); load(true); }
+
+function buttons(t) {
+  const b = (label, action, cls, needsText, prompt) =>
+    h('button', { class: cls, onclick: (e) => { e.stopPropagation(); act(action, t.id, needsText, prompt); } }, label);
+  const hasNeeds = (t.needs || []).length > 0;
+  switch (t.status) {
+    case 'inbox': return t.hands === 'mine' ? [b('Drop', 'drop', 'danger')] :
+      [b('Plan now', 'now'), b('Just do it', 'go'), b('Drop', 'drop', 'danger')];
+    case 'plan_ready': return [b('Approve', 'approve', 'primary'), b('Change…', 'revise', '', true, 'What should change in the plan?'),
+      b('Decline', 'decline', 'danger')];
+    case 'ready': return [t.now_flag || t.hands === 'mine' ? null : b('Run now', 'now', 'primary'), b('Drop', 'drop', 'danger')];
+    case 'done_check': return [b('Approve done', 'done-approve', 'primary'), b('Send back…', 'send-back', '', true, 'What is missing?')];  // #374
+    case 'done': return t.reviewed ? [] : [b('OK', 'ok'), b('Redo…', 'redo', '', true, 'What is missing?')];
+    default: return [];
+  }
+}
+
+
+const LANES = [
+  ['lists', 'Lists'], ['planning', 'Planning (pale: waiting)'], ['plan_ready', 'Plan ready'],
+  ['ready', 'Up next'], ['running', 'Running'], ['parked', 'Parked'], ['done_check', 'Done? (waits on you)'], ['done', 'Done (48h)'],
+];
+function card(t) {
+  const prog = t.status === 'parked' ? h('div', { class: 'park-line' }, '⏸ ' + GF.parkLine(t)) :
+    t.progress ? h('div', { class: 'prog' }, `${t.progress} · ${ago(t.progress_at)} ago`) : null;
+  const acct = t.session && t.session_account || null;  // the account it runs on: its hue
+  const where = acct ? (t.status === 'running' || t.status === 'planning' ? `${acct} · ${ago(t.started_at)}` : acct) : null;
+  const hue = acct ? { 'data-acct': acct, style: `--acct:${acctVar(acct)}` } : {};
+  const done = t.status === 'done' || t.status === 'dropped';
+  return h('div', { class: 'card' + (!done && t.prio >= 3 ? ' faded' : ''), 'data-id': t.id, tabindex: 0, onclick: () => openTask(t.id), ...hue },
+    h('div', { class: 't' }, h('span', { class: 'id' }, '#' + t.id), t.title),
+    h('div', { class: 'meta' },
+      done ? null : GF.prioBadge(t.prio, 'pb chip prio'),
+      t.now_flag ? h('span', { class: 'chip now' }, 'now') : null,
+      !t.now_flag && t.hands !== 'mine' && t.line && ['inbox', 'planning', 'plan_ready', 'ready'].includes(t.status)
+        ? h('span', { class: 'chip sched yours', title: t.sched_why || '' }, t.line_label) : null,
+      t.stake ? h('span', { class: 'chip ' + t.stake }, t.stake) : null,
+      t.size ? h('span', { class: 'chip' }, t.size) : null,
+      t.hands === 'mine' ? h('span', { class: 'chip' }, 'yours') : null,
+      t.due ? h('span', { class: 'chip' }, 'due ' + t.due.slice(5, 10)) : null,
+      GF.wsOn(S) ? GF.wsChip(t.workspace) : null,
+      where ? h('span', { class: 'chip on-acct', ...hue }, where) : null),
+    t.hold ? h('div', { class: 'hold' }, '⧗ ' + t.hold) : null,
+    prog,
+    h('div', { class: 'btns' }, buttons(t)));
+}
+// #137: one line, the next task in the server's line, and the way into the Schedule (the rules, then the order)
+function renderSched() {
+  const box = $('sched'), oh = S.off_hours;
+  if (!oh) return;
+  $('oh-count').textContent = GF.ohShort(oh);
+  const line = S.tasks.filter(t => t.pick != null).sort(GF.byPlace), t = line[0];
+  box.replaceChildren(h('span', { class: 'nx' }, t ? ['Next: ', h('span', { class: 'id' }, '#' + t.id), ' ' + t.title, line.length > 1 ? ` · ${line.length} in line` : ''] : 'Nothing waiting'),
+    h('button', { type: 'button', id: 'sched-open', onclick: () => GF.openSchedule() }, 'Open schedule'));
+}
+const listsSheet = SCENE.makeSheet({ rows: 6, w: 200, d: 300 });  // #392
+function renderBoard() {
+  const box = $('board'); box.replaceChildren();
+  let open = 0;
+  // workspaces (#43): a filter over the queue once there are two or more, remembered on this device
+  const bar = GF.wsBar(S, () => load(true)), wsf = GF.wsFilter(S);
+  $('ws-bar-host').replaceChildren(...(bar ? [bar] : []));
+  $('ws-bar-host').style.margin = bar ? '0 0 10px' : '0';
+  for (const [st, label] of LANES) {
+    if (st === 'lists') {  // #392: your lists, where "Waiting for a planner" stood: the same rows as the 2D board
+      const LS = S.lists || { you: 0, open: 0, top: [], total: 0 };
+      listsSheet.update(LS);
+      box.append(h('div', { class: 'lane', 'data-lane': 'lists' }, h('h3', {}, h('span', {}, label), h('span', {}, LS.open || '')), listsSheet.el));
+      continue;
+    }
+    const ts = S.tasks.filter(t => (t.status === st || (st === 'planning' && t.status === 'inbox')) && (!wsf || String(t.workspace && t.workspace.id) === wsf));  // #392: inbox cards join Planning
+    if (st !== 'done') open += ts.length;
+    if (!ts.length && (st === 'parked' || st === 'planning')) continue;
+    if (st === 'ready') ts.sort(GF.byPlace);  // Up next: its place in the server's line (#137)
+    else if (st === 'done') ts.sort((a, b) => (b.now_flag - a.now_flag) || (b.score - a.score) || (a.id - b.id));
+    else ts.sort((a, b) => (b.now_flag - a.now_flag) || ((a.prio ?? 2) - (b.prio ?? 2)) || ((a.status === 'inbox') - (b.status === 'inbox')) || (b.score - a.score) || (a.id - b.id));
+    box.append(h('div', { class: 'lane', 'data-lane': st }, h('h3', {}, h('span', {}, label), h('span', {}, ts.length || '')),
+      ts.length ? ts.map(card) : h('div', { class: 'empty', style: 'padding:4px' }, '—')));
+  }
+  $('queue-count').textContent = open + ' open';
+}
+
+// an account's hue: a token per account name (--a-main, --a-second), muted for one without
+const acctVar = (name) => `var(--a-${String(name).replace(/[^\w-]/g, '')}, var(--muted))`;
+function meter(label, pct, launch, hard, sub) {
+  const p = Math.max(0, Math.min(100, pct || 0));
+  const cls = pct >= hard ? 'bad' : pct >= launch ? 'warn' : '';
+  return h('div', { class: 'meter' },
+    h('div', { class: 'lbl' }, h('span', {}, label), h('span', {}, `${Math.round(pct || 0)}%${sub ? ' · ' + sub : ''}`)),
+    h('div', { class: 'track' + (launch < 100 || hard < 100 ? ' zoned' : ''), style: `--l:${Math.min(launch, 100)}%;--hd:${Math.min(hard, 100)}%` }, h('div', { class: 'fill ' + cls, style: `width:${p}%` }),
+      launch < 100 ? h('div', { class: 'tick', style: `left:calc(${launch}% - 1px)`, title: `no new work from ${launch}%` }) : null,
+      hard < 100 ? h('div', { class: 'tick', style: `left:calc(${hard}% - 1px)`, title: `paused at ${hard}%` }) : null));
+}
+// the Limits panel: each account's bars, and an editor for its caps, sessions and colour (#43)
+let editingLimits = null;
+function renderLimits() {
+  const box = $('limits');
+  GF.applyAccountColours(S.accounts);
+  if (editingLimits && box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;  // don't wipe an edit in progress
+  // #163 stage B: one row per account (the pool); a row opens to what this panel showed per account, and its editor
+  box.replaceChildren(...GF.poolRows(S, {
+    editing: editingLimits, style: (a) => `--acct:${acctVar(a.name)}`, redraw: renderLimits, after: () => load(true),
+    edit: (name) => { editingLimits = editingLimits === name ? null : name; renderLimits(); },
+    details: (a) => limitDetails(a) }));
+  const audit = GF.limitsAudit(S.limits_audit);
+  if (audit) box.append(audit);
+}
+function limitDetails(a) {
+  const u = a.usage || {};
+  const out = [GF.credLine(a, () => load(true))];  // #163: a sign-in or a one-year token, whose seat, when it ends
+  if (editingLimits === a.name && a.limits) {
+    out.push(GF.limitsEditor(a, { after: () => { editingLimits = null; load(true); }, cancel: () => { editingLimits = null; renderLimits(); } }));
+    return out;
+  }
+  const pol = a.policy || {};
+  out.push(h('div', { class: 'prog' }, pol.hard ? 'pausing its queue work' : pol.launch ? 'open for work' : 'no new work' + (pol.why ? ': ' + pol.why : '')));
+  if (u.ok && u.via === 'probe' && u.at) out.push(h('div', { class: 'prog' }, `read off a one-token request ${ago(u.at)} ago`));
+  if (u.ok) {
+    const c5 = (a.caps || {}).five_hour || { launch: a.launch_cap, hard: a.hard_cap }, c7 = (a.caps || {}).seven_day || c5;
+    out.push(meter(GF.say('limits.5h'), u.five_hour, c5.launch, c5.hard, u.five_hour_resets ? 'resets in ' + until(u.five_hour_resets) : ''));
+    out.push(meter(GF.say('limits.week'), u.seven_day, c7.launch, c7.hard, u.seven_day_resets ? 'resets in ' + until(u.seven_day_resets) : ''));
+    const x = u.extra;
+    if (x && x.is_enabled) {
+      const lim = x.monthly_limit != null ? ` of $${(x.monthly_limit / 100).toFixed(0)}` : ' (no cap)';
+      out.push(h('div', { class: 'prog' }, `Extra usage on: $${((x.used_credits || 0) / 100).toFixed(2)} used this month${lim}`));
+    }
+  } else out.push(h('div', { class: 'empty' }, u.auth === 'token-refused' ? 'Its one-year token was refused: nothing new starts here.'
+    : 'Usage unknown right now (token refreshing or offline).'));
+  const cw = (a.caps || {}).seven_day;
+  out.push(h('div', { class: 'prog' }, cw && (cw.launch !== a.launch_cap || cw.hard !== a.hard_cap)
+    ? `${GF.say('limits.5h')}: ${GF.say('limits.5h') === '5-hour' ? `no new work from ${a.launch_cap}%, queue paused at ${a.hard_cap}%`
+      : `stops new work at ${a.launch_cap}%, pauses at ${a.hard_cap}%`} · ${GF.say('limits.week').toLowerCase()}: ${cw.launch}% and ${cw.hard}%`
+    : GF.sayLimits(a.launch_cap, a.hard_cap)));
+  return out;
+}
+// the Machine panel (#57): memory as a share of RAM, its two lines as ticks, swap (zram or disk), the queue's own slice,
+// and "Edit memory" (GF.memoryEditor) in place of the bars while it's open
+let editingMemory = false;
+const gbt = (x) => { const v = Math.round((+x || 0) * 10) / 10; return String(v); };
+function mbar(key, label, right, used, o = {}) {
+  const p = Math.max(0, Math.min(100, used || 0));
+  return h('div', { class: 'meter', 'data-k': key },
+    h('div', { class: 'lbl' }, h('span', {}, label), h('span', {}, right)),
+    h('div', { class: 'track' + (o.l != null ? ' zoned' : ''), style: o.l != null ? `--l:${o.l}%;--hd:${o.hd}%` : '' },
+      h('div', { class: 'fill ' + (o.cls || ''), style: `width:${p}%` }),
+      ...(o.ticks || []).map(([at, title]) => h('div', { class: 'tick', style: `left:calc(${at}% - 1px)`, title }))),
+    o.sub ? h('div', { class: 'sub' }, o.sub) : null);
+}
+function swapBar(m) {
+  if (!m.swap_total_gb) return null;
+  const where = GF.say(m.swap_kind === 'zram' ? 'machine.swap.zram' : m.swap_kind === 'disk' ? 'machine.swap.disk' : 'machine.swap');
+  const full = m.swap_used_pct >= 90;
+  return mbar('swap', where, h('span', {}, full ? h('b', {}, 'full') : null, full ? ' · ' : '', `${(+(m.swap_used_gb ?? 0)).toFixed(1)} of ${gbt(m.swap_total_gb)} GB`),
+    m.swap_used_pct, { cls: full ? 'warn' : '' });
+}
+// #70: the guard's rules, as the tick reads them: each with where it stands now, the one(s) that fired as a chip; the
+// sessions their own cap slows (their stalls are left out above); and who would be paused first if memory ran short
+function renderGuard(box, g) {
+  if (!g || !g.rules) return;
+  const list = h('div', { class: 'rules' });
+  for (const [grp, label] of [['pause', GF.say('guard.pause')], ['hold', GF.say('guard.hold')]]) {
+    list.append(h('div', { class: 'grp' }, label));
+    for (const r of g.rules.filter(x => x.group === grp)) {
+      const st = !r.fired ? ['ok', GF.say('guard.no')] : grp === 'pause' ? ['bad', GF.say('guard.pausing')] : ['warn', GF.say('guard.holding')];
+      list.append(h('div', { class: 'rule' + (r.fired ? ' fired' : ''), 'data-k': r.key, title: r.fired ? r.why : '' },
+        h('span', { class: 'rt' }, h('span', { class: 'long' }, r.text), h('span', { class: 'short' }, r.short)),
+        h('span', { class: 'st ' + st[0] }, st[1]),
+        h('span', { class: 'now' }, r.now)));
+    }
+  }
+  box.append(list);
+  if (g.slowed && g.slowed.length) {
+    const who = g.slowed.map(x => `${x.name}${x.task ? ` (#${x.task} P${x.prio})` : ''}${x.cap_gb != null ? ` at ${gbt(x.cap_gb)} GB` : ''}`).join(', ');
+    const p = g.pressure || {};
+    const theirs = p.has_slice && p.slice_full10 != null ? ` Their stalls are the ${Math.round(p.slice_full10)}% left out above.` : '';
+    box.append(h('div', { class: 'own' }, h('b', {}, GF.say('guard.slowed') + ': '), who + '.' + theirs + ' This is their own limit, not a machine emergency.'));
+  }
+  if (g.order && g.order.length) {
+    const chain = h('div', { class: 'chain' });
+    const low = g.order.filter(x => !x.kept), kept = g.order.filter(x => x.kept);
+    const pill = x => h('span', { class: 'pill' + (x.prio === 0 ? ' p0' : '') + (x.now ? ' now' : ''), title: x.session }, x.tag);
+    low.forEach((x, i) => { if (i) chain.append(h('span', { class: 'arrow' }, '→')); chain.append(pill(x)); });
+    if (low.length && kept.length) chain.append(h('span', { class: 'arrow' }, '→ only then'));
+    kept.forEach(x => chain.append(pill(x)));
+    box.append(h('div', { class: 'order', title: 'Lowest priority first, then the newest by its first start. P0 and "now" work only when nothing lower runs; the stall rule never pauses them.' },
+      GF.say('guard.order'), chain));
+  }
+}
+// #263: the other computers, one line each (hidden until one joins); the Nodes page has the rest
+function renderNodes() {
+  const rows = GF.nodesSummary(S.nodes), panel = $('nodes-panel');
+  panel.hidden = !rows.length;
+  if (!rows.length) return;
+  $('nodes').replaceChildren(...rows.map(r => h('div', { class: 'row', 'data-node': r.name, style: 'display:flex;gap:8px;align-items:baseline;padding:3px 0' },
+    h('span', { class: 'dot ' + (r.state === 'hub' || r.state === 'ok' ? 'ok' : r.state === 'offline' ? 'bad' : 'warn') }),
+    h('b', { style: 'font-weight:600' }, r.name), h('span', { style: 'color:var(--muted);font-size:12px' }, r.line))));
+}
+$('nodes-open').addEventListener('click', () => GF.openNodes(() => load(true)));
+
+function renderMachine() {
+  const m = S.machine, box = $('machine');
+  const lvl = $('mach-level');
+  lvl.replaceChildren(h('span', { class: 'dot ' + (m.level === 'ok' ? 'ok' : m.level === 'tight' ? 'warn' : 'bad') }), m.level);
+  const M = m.memory || {}, L = M.lines || {}, caps = M.caps || {};
+  const edit = $('mach-edit');
+  edit.textContent = editingMemory ? 'Close' : 'Edit memory';
+  edit.onclick = () => { editingMemory = !editingMemory; renderMachine(); };
+  if (editingMemory) {
+    if (box.querySelector('.mem-ed')) return;  // an edit in progress is never redrawn under the operator
+    box.replaceChildren(GF.memoryEditor(m, { after: () => { editingMemory = false; load(true); }, cancel: () => { editingMemory = false; renderMachine(); } }));
+    const swap = swapBar(m);  // #70: on a phone the swap bar lives here
+    if (swap) { swap.classList.add('in-ed'); box.prepend(swap); }
+    return;
+  }
+  box.replaceChildren();
+  if (M.text) box.append(h('p', { class: 'machline' }, 'memory: ', h('b', {}, `${(+L.free_gb).toFixed(1)} of ${gbt(L.total_gb)} GB free (${L.free_pct}%)`)));
+  const used = 100 - (L.free_exact != null ? L.free_exact : 100 * m.mem_avail_gb / (m.mem_total_gb || 1));
+  const holdAt = 100 - (L.hold_pct || 0), pauseAt = 100 - (L.pause_pct || 0);
+  box.append(mbar('mem', 'Memory in use', `new work held under ${L.hold_pct}% free · paused under ${L.pause_pct}%`, used, {
+    l: holdAt, hd: pauseAt, cls: used >= pauseAt ? 'bad' : used >= holdAt ? 'warn' : '',
+    ticks: [[holdAt, `hold new sessions under ${L.hold_pct}% free (${L.hold_gb} GB)`], [pauseAt, `pause a session under ${L.pause_pct}% free (${L.pause_gb} GB), lowest priority first`]],
+    sub: L.raised ? `Swap is full, so the lines are raised by half (usually ${L.base_hold_pct}% and ${L.base_pause_pct}%).` : null }));
+  const swap = swapBar(m);
+  if (swap) box.append(swap);
+  const pool = caps.available ? caps.pool : null;
+  if (pool) {
+    const hiAt = 100 * pool.now_high_gb / (pool.now_max_gb || 1);
+    box.append(mbar('pool', 'Queue sessions together', `${(+pool.used_gb).toFixed(1)} of ${gbt(pool.now_high_gb)} GB (${pool.high_pct}% of RAM)`,
+      100 * pool.used_gb / (pool.now_max_gb || 1), { l: hiAt, hd: 100, cls: 'q', ticks: [[hiAt, `slowed at ${gbt(pool.now_high_gb)} GB`]],
+        sub: `slowed at ${gbt(pool.now_high_gb)} GB · biggest process stopped at ${gbt(pool.now_max_gb)} GB` }));
+  }
+  renderGuard(box, m.guard);
+  if (!caps.available) box.append(h('div', { class: 'hold calm', title: caps.why || '' }, "This computer can't cap each session's memory. The two memory lines above are its only protection, checked every 3 minutes."));
+  const badge = (on, label, title, k) => h('span', { class: 'badge ' + (on ? 'on' : 'off'), title, 'data-k': k || null }, (on ? '● ' : '○ ') + label);
+  box.append(h('div', { class: 'badges' },
+    badge(m.awake, GF.say('badge.awake'), 'The PC stays awake while queue work is in flight'),
+    badge(m.watchdog, GF.say('badge.watchdog'), 'A frozen PC reboots itself (system-guard.sh)'),
+    badge(m.earlyoom || m.oomd, GF.say(m.earlyoom ? 'badge.oom' : 'badge.oomd'), 'Out-of-memory guard'),
+    caps.available ? badge(true, 'Session caps', capsTitle(caps), 'caps')
+      : h('span', { class: 'badge warn', 'data-k': 'caps', title: caps.why || 'no systemd memory control here' }, '○ No session caps here')));
+}
+// the Session caps badge's hover: each session's lines, P0's and the CPU by priority (#73)
+function capsTitle(caps) {
+  const sc = caps.session || {}, cpu = caps.cpu, list = (o, sep) => Object.entries(o || {}).map(([k, v]) => `${k} ${v}`).join(sep);
+  let t = `Each queue session slows at ${sc.high_pct}% of RAM (${gbt(sc.high_gb)} GB) and its biggest process is stopped at ${sc.max_pct}% (${gbt(sc.max_gb)} GB)`;
+  if (caps.p0_text) t += `. ${caps.p0_text}`;
+  if (!cpu) return t;
+  if (!cpu.available) return t + `. CPU not limited here (${cpu.why})`;
+  t += cpu.weights ? `. CPU by priority: P0 and "now" ${list(cpu.weights, ' · ').slice(3)}` : '. CPU: shared alike';
+  return t + (Object.keys(cpu.quota || {}).length ? `; at most ${list(cpu.quota, ', ')}` : '');
+}
+function renderServices() {
+  const box = $('services'); box.replaceChildren();
+  const g = S.godfather.session, ctx = S.godfather.context;
+  const row = (dotc, name, desc, extra) => h('div', { class: 'acct' }, h('div', { class: 'name' },
+    h('span', {}, h('span', { class: 'dot ' + dotc }), name), h('span', {}, desc)), extra || null);
+  const ctxEl = ctx && ctx.pct != null ? h('div', { class: 'prog ctx' }, 'Context ',
+    h('span', { class: 'track' }, h('span', { class: 'fill', style: `width:${Math.min(100, ctx.pct)}%` })),
+    `${ctx.pct}% · ${Math.round(ctx.used / 1000)}k of ${Math.round(ctx.size / 1000)}k`) : null;
+  box.append(row(g ? (g.state === 'busy' ? 'warn' : 'ok') : 'bad', 'Varys',
+    g ? `${g.state} · ${g.account || '?'} · ${g.mem_gb} GB` : 'not running (the timer restarts it)', ctxEl));
+  const bo = S.sessions.find(s => s.role === 'backoffice');  // #62: routine queue work, out of the chat
+  box.append(row(bo ? (bo.state === 'busy' ? 'warn' : 'ok') : '', 'Back office',
+    bo ? `${bo.state} · ${bo.account || '?'} · ${bo.mem_gb} GB` : 'closed · starts when routine work waits'));
+  const sw = S.slack_watch, sws = S.sessions.find(s => s.role === 'slack-watch');
+  box.append(row(!sw.on ? '' : sws ? 'ok' : 'bad', 'Slack watcher',
+    !sw.on ? 'off' : sws ? `every ${sw.every_min} min · last check ${ago(sw.last_check)} ago` : 'not running'));
+  box.append(row(S.timer === 'active' ? 'ok' : 'bad', 'Timer',
+    `${S.timer || 'unknown'} · last tick ${ago(S.last_tick)} ago${S.paused ? ' · dispatch PAUSED' : ''}`));
+  const l = S.sessions.find(s => s.role === 'launcher');
+  if (l) box.append(row('warn', 'Phone launcher', 'still running (Varys replaces it)'));
+}
+// #73, option A: its priority and what it gets over the usual ("memory ×1.5 · CPU first", "CPU ×2", "usual"); the hover
+// has the exact lines and its live share of the queue's CPU
+function limChip(L) {
+  if (!L) return null;
+  const parts = L.parts.length ? L.parts.flatMap(([k, v], i) => [i ? ' · ' : null, k + ' ', h('b', {}, v)]) : ['usual'];
+  return h('span', { class: 'lim' + (L.prio === 0 || L.now ? ' first' : '') }, L.prio != null ? [GF.prioBadge(L.prio), ' '] : null,
+    L.now ? [h('b', {}, 'now'), ' '] : null, ...parts);
+}
+function memCell(s) {
+  const c = s.cap, L = s.limits;
+  if (c && c.high_gb) {
+    const pct = Math.min(100, 100 * c.used_gb / c.high_gb);
+    const kills = c.kills ? `${c.kills} process${c.kills > 1 ? 'es' : ''} stopped${c.killed_at ? ' ' + clock(c.killed_at) : ''}` : '';
+    return h('span', { class: 'memcell', title: L ? L.text : `slowed at ${c.high_gb} GB, its biggest process stopped at ${c.max_gb} GB${c.swap_gb != null ? ', swap at most ' + c.swap_gb + ' GB' : ''}` },
+      `${c.used_gb.toFixed(2)} of ${gbt(c.high_gb)} GB`, h('span', { class: 'mini' }, h('i', { class: c.slowed || kills ? 'warn' : '', style: `width:${pct}%` })),
+      c.slowed ? h('small', { class: 'warn', title: 'Its own slow line is holding it back now (the kernel throttled it since the last tick); its own limit, not a machine emergency' },
+        'slowed by its cap' + (c.stalled != null ? ` · stalled ${Math.round(c.stalled)}%` : '')) : null, kills ? h('small', { class: 'bad' }, kills) : null, limChip(L));
+  }
+  const caps = ((S.machine.memory || {}).caps || {});
+  const why = s.role === 'godfather' ? 'no cap (Varys)' : s.role === 'yours' ? 'no cap (yours)'
+    : (s.role === 'worker' || s.role === 'planner') && caps.available ? 'no cap yet (the next tick sets it)' : 'no cap';
+  return h('span', { class: 'memcell', title: L ? L.text : null }, s.mem_gb.toFixed(2) + ' GB', h('small', {}, why), limChip(L));
+}
+function renderSessions() {
+  const box = $('sessions'); box.replaceChildren();
+  const order = { godfather: 0, backoffice: 1, publisher: 2, 'slack-watch': 3, launcher: 4, planner: 5, worker: 6, yours: 7 };
+  const rows = [...S.sessions].sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.name.localeCompare(b.name));
+  const tb = h('tbody');
+  for (const s of rows) {
+    tb.append(h('tr', { style: s.task ? 'cursor:pointer' : '', onclick: s.task ? () => openTask(s.task) : null },
+      h('td', {}, s.name, s.task ? h('span', { class: 'id', style: 'margin-left:6px' }, '#' + s.task) : null),
+      h('td', { class: 'wide' }, h('span', { class: 'role ' + s.role }, s.role === 'backoffice' ? 'back office' : s.role)),
+      h('td', { class: 'wide' }, s.account || '–'),
+      h('td', { class: 'wide' }, s.state + (s.since ? ' ' + ago(s.since) : '')),
+      h('td', { class: 'r' }, memCell(s))));
+  }
+  const pool = (((S.machine.memory || {}).caps || {}).available && S.machine.memory.caps.pool) || null;
+  const foot = pool ? h('tfoot', {}, h('tr', {}, h('td', {}, 'Queue sessions together'), h('td', { class: 'wide', colspan: 3 }), h('td', { class: 'r' },
+    h('span', { class: 'memcell' }, `${(+pool.used_gb).toFixed(2)} of ${gbt(pool.now_high_gb)} GB`,
+      h('span', { class: 'mini' }, h('i', { style: `width:${Math.min(100, 100 * pool.used_gb / (pool.now_high_gb || 1))}%` })))))) : null;
+  box.append(h('div', { style: 'overflow-x:auto' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Session'), h('th', { class: 'wide' }, 'Role'),
+    h('th', { class: 'wide' }, 'Account'), h('th', { class: 'wide' }, 'State'), h('th', { class: 'r' }, (((S.machine.memory || {}).caps || {}).cpu || {}).available && S.machine.memory.caps.available ? 'Memory · CPU · cap' : 'Memory · cap'))), tb, foot)));
+  const total = S.sessions.reduce((n, s) => n + s.mem_gb, 0);
+  $('sess-count').textContent = `${S.sessions.length} · ${total.toFixed(1)} GB`;
+}
+function renderFeed() {
+  const box = $('feed'); box.replaceChildren();
+  for (const e of S.events) {
+    box.append(h('div', {}, h('span', { class: 'w' }, clock(e.at)), h('span', { class: 'w' }, e.task_id ? '#' + e.task_id : ''),
+      h('span', { class: 'x' }, h('b', {}, e.kind), ' ', (e.text || '').replace(/\s+/g, ' ').slice(0, 220))));
+  }
+}
+function renderHeader() {
+  if (S.persona) { const hh = document.querySelector('header h1'); if (hh.textContent !== S.persona.name) hh.textContent = S.persona.name; }  // #43
+  const g = S.godfather.session, ctx = S.godfather.context;
+  const sub = $('sub'); sub.replaceChildren(
+    h('span', {}, h('span', { class: 'dot ' + (g ? 'ok' : 'bad') }), g ? `Varys ${g.state}` : 'Varys not running',
+      ctx && ctx.pct != null ? ` · context ${ctx.pct}%` : ''),
+    h('span', {}, `You: ${S.presence.state} (${S.presence.why})`),
+    h('span', { id: 'dispatch-state' }, GF.say(S.paused ? 'dispatch.paused' : 'dispatch.on')),
+    monLine(S.monitors) || '',  // no monitors: nothing (replaceChildren would write "null")
+    h('span', {}, `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`));
+  GF.renderAppLine($('app-line-host'), S.health, { after: () => load(true) });  // starting / online / shut down (#51)
+  const b = $('banner'); b.replaceChildren();
+  if (S.credential_banner) {  // #163: Varys's own account is signed out, so its chat can't say so
+    const cb = S.credential_banner;
+    b.append(h('div', { class: 'banner bad', id: 'cred-banner' }, cb.text, ' ',
+      h('button', { type: 'button', class: 'lim-edit', onclick: () => GF.openAddAccount(() => load(true), { renew: cb.account, kind: cb.kind }) },
+        cb.kind === 'token' ? 'New token' : 'Sign in again')));
+  }
+  if (S.launch_hold) b.append(h('div', { class: 'banner' }, 'Not starting anything new: ' + S.launch_hold));
+  for (const m of S.messages) if (m.source !== 'personalise') b.append(h('div', { class: 'banner' }, `Message for Varys (${m.source}): ${m.text}`));
+}
+
+// Home (#125): the monitors, as the first tab. Its code (/home.js) loads the first time it opens; on a phone it is the
+// page the dashboard opens on (HOME_FIRST=phone, the default) once there is a monitor; /#home and /#queue choose.
+function monLine(c) {
+  if (!c || !(c.on + c.draft + c.paused)) return null;
+  const bits = [`${c.on} monitor${c.on === 1 ? '' : 's'}`];
+  if (c.red) bits.push(`${c.red} red`);
+  if (c.amber) bits.push(`${c.amber} high or low`);
+  if (c.new) bits.push(`${c.new} new`);
+  if (c.draft) bits.push(`${c.draft} draft${c.draft === 1 ? '' : 's'}`);
+  return h('span', { id: 'mon-line' }, h('span', { class: 'dot ' + (c.red ? 'bad' : c.amber ? 'warn' : 'ok') }), bits.join(' · '));
+}
+let homeOn = false, homeJs = null, homeChosen = false;
+function loadHomeJs() {
+  if (window.GF.homeView) return Promise.resolve();
+  return homeJs || (homeJs = new Promise((resolve, reject) => {
+    const sc = document.createElement('script'); sc.src = '/home.js'; sc.onload = resolve;
+    sc.onerror = () => { homeJs = null; reject(new Error('could not load Home')); };
+    document.head.append(sc);
+  }));
+}
+async function showHome(on, remember) {
+  homeOn = on; homeChosen = homeChosen || !!remember;
+  document.body.classList.toggle('home-on', on);
+  $('home-host').hidden = !on;
+  $('home-btn').setAttribute('aria-pressed', String(on)); $('queue-btn').setAttribute('aria-pressed', String(!on));
+  if (remember) history.replaceState(null, '', on ? '#home' : location.pathname + location.search);
+  if (!on) return;
+  try { await loadHomeJs(); } catch (e) { toast(e.message, true); return; }
+  GF.homeView.mount($('home-host'), { open: (id) => openTask(id), after: () => load(true),
+    chat: (words) => GF.chatDraft(words) });  // the chat opens over Home, with the words in its box
+}
+function chooseHome() {  // once, after the first read: the address, else HOME_FIRST
+  if (homeChosen) return;
+  homeChosen = true;
+  if (location.hash === '#home') return showHome(true);
+  if (location.hash === '#queue') return;
+  const c = S.monitors || {}, first = c.home_first || 'phone';
+  if ((c.on + c.draft + c.paused) > 0 && (first === 'always' || (first === 'phone' && matchMedia('(max-width: 640px)').matches))) showHome(true);
+}
+function renderHomeTab() {
+  const c = S.monitors || {};
+  $('home-red').textContent = c.red ? `${c.red} red` : '';
+  GF.listsBadge($('lists-n'), S);  // #276: items on the running lists waiting on you
+}
+
+// a task opens as the shared pane (#64): intro, what it made, what it needs or its chat, history, a box to Varys
+async function openTask(id, at) {  // at: 'plan' opens it at Details › Plan (#80's /plan N)
+  GF.seen([id]).then(() => { if (S && S.away && S.away.items.some(i => i.id === id)) load(true); });  // you looked (#43)
+  await GF.openTaskPane(id, { after: () => load(true), acctVar, at, state: () => S });
+}
+
+// the side's buttons (#132): Needs you, Finished and, while something is broken, Problems; each opens its list (the
+// shared script's) as a dialog; closing Finished marks what it showed seen
+const sideUI = GF.mountSide($('side-btns'), { open: (id) => openTask(id), after: () => load(true) });
+
+// Rebuild the panels only when something that matters changed, or once a minute (so "5m ago", memory
+// and load stay current): every rebuild repaints the whole page, which is most of what it costs at rest.
+let lastSig = '', lastDraw = 0;
+async function load(force) {
+  try {
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    const next = await r.json();
+    if (next.error) throw new Error(next.error);
+    if (next.view && GF.keys) GF.keys.setting(next.view.keys);  // #359: a change in Settings reaches an open page
+    if (next.view) GF.linksSetting(next.view.links);  // #462
+    const m = next.machine || {}, g = next.godfather || {};
+    const sig = JSON.stringify([next.tasks, next.loose_needs, next.needs_view, next.away, next.workspaces, next.events && next.events[0] && next.events[0].id, next.paused, next.launch_hold,
+      next.off_hours && [next.off_hours.label, next.off_hours.state],
+      next.presence && next.presence.state, next.timer, m.level, m.awake, m.watchdog, m.earlyoom,
+      (next.accounts || []).map(a => [a.name, a.usage && a.usage.five_hour, a.usage && a.usage.seven_day, a.policy && a.policy.why, a.limits]), next.limits_audit,
+      (next.sessions || []).map(x => [x.name, x.state, x.task, x.cap && [x.cap.slowed, x.cap.kills, x.cap.high_gb, x.cap.stalled]]), g.session && g.session.state, g.context && g.context.pct,
+      m.memory && [m.memory.text, m.memory.settings, m.memory.caps && m.memory.caps.available, m.memory.lines && m.memory.lines.raised],
+      m.guard && [m.guard.fired, (m.guard.slowed || []).map(x => x.name), (m.guard.order || []).map(x => x.id)],  // #70
+      next.health && [next.health.state, (next.health.steps || []).map(x => x.ok), next.health.reason, next.health.paused, next.health.shutdown],
+      next.who && [next.who.preset, next.who.register, next.who.ask], next.monitors]);
+    if (homeOn && window.GF.homeView) GF.homeView.load();  // #125: Home re-reads itself, at most every 15 s
+    if (!force && sig === lastSig && Date.now() - lastDraw < 60000) return;
+    S = next; lastSig = sig; lastDraw = Date.now();
+    GF.useWho(S);  // the dashboard's words follow the language level (#59)
+    renderHeader(); sideUI.update(S); renderSched(); renderBoard(); if (GF.keys) GF.keys.repaint(); renderLimits(); renderMachine(); renderNodes(); renderServices(); renderSessions(); renderFeed();
+    renderHomeTab(); chooseHome();
+    sideUI.load(force);
+    GF.mountWho(S, () => load(true));  // never asked: "Who are you?" once (#59)
+  } catch (e) {
+    $('banner').replaceChildren(h('div', { class: 'banner' }, 'Could not read the queue: ' + e.message));
+  }
+}
+load();
+setInterval(() => { if (!GF.taskPaneOpen() && !document.hidden && !GF.statsOpen() && !GF.settingsOpen() && !GF.peopleOpen() && !GF.listsOpen() && !GF.pinsOpen() && !GF.scheduleOpen() && !(GF.homeView && GF.homeView.open())) load(); }, 5000);
+$('home-btn').onclick = () => showHome(true, true);  // #125
+$('queue-btn').onclick = () => showHome(false, true);
+addEventListener('hashchange', () => { if (location.hash === '#home' && !homeOn) showHome(true); else if (location.hash === '#queue' && homeOn) showHome(false); });
+GF.mountStats($('stats-btn'), { open: (id) => openTask(id) });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) load(true); });
+// #80: "/" in its boxes runs Varys's commands here; they list tasks from S, open a task's pane, reload after a change
+const chatUI = GF.mountChatPopup($('gf-dock-host'), { inline: true, state: () => S, open: (id, at) => openTask(id, at), after: () => load(true) });
+if (GF.APP.opened) setTimeout(() => chatUI.focus(), 60);  // opened as the app: the cursor waits in the chat box (#51)
+// #359: the keyboard layer (/keys.js): the board's order for j k h l is the lanes top to bottom, each lane's cards in order
+GF.keys && GF.keys.mount({
+  view: () => 'text', scroll: true, task: (id) => S && S.tasks.find(t => t.id === id),
+  openItem: (it) => GF.openLists(it.list, { item: it.id }), tickItem: (it) => SCENE.tickLater(it),
+  targets: () => [...document.querySelectorAll('#board .lane[data-lane]')].flatMap((lane) => lane.dataset.lane === 'lists' ? [...lane.querySelectorAll('[data-kind="lrow"]')].map((el) => {
+    const it = ((S && S.lists && S.lists.top) || []).find(x => x.list === el.dataset.list && String(x.n) === el.dataset.n);
+    return { key: `lrow:${el.dataset.list}/${el.dataset.n}`, kind: 'lrow', item: it, lane: 'lists', laneName: 'Lists', title: it ? it.text : '', el };
+  }).filter(x => x.item) : [...lane.querySelectorAll('.card[data-id]')].map((el) => {
+    const t = S && S.tasks.find(x => x.id === Number(el.dataset.id)), L = LANES.find(x => x[0] === lane.dataset.lane);
+    return { key: 'task:' + el.dataset.id, kind: 'task', id: Number(el.dataset.id), lane: lane.dataset.lane, laneName: L ? L[1] : lane.dataset.lane, title: t ? t.title : '', t, el };
+  })),
+  openTask: (id, at) => openTask(id, at), after: () => load(true), focusChat: () => { chatUI.open(true, true); return true; },
+});
+GF.mountAppMenu($('more-btn'), { state: () => S, after: () => load(true) });
+$('schedules-btn').onclick = () => GF.openSchedules(S, () => load(true));  // #43
+GF.mountPeople($('people-btn'), { open: (id) => openTask(id) });  // #69: people, projects, decisions
+GF.mountLists($('lists-btn'), { open: (id) => openTask(id), after: () => load() });
+SCENE.hooks.after = () => load(true);  // #392: the Lists lane's ticks read the board again; its words open the Lists page at the item
+SCENE.hooks.open = (slug, item) => GF.openLists(slug || null, item ? { item } : undefined);
+GF.mountPins($('pins-btn'), { open: (id) => openTask(id) });  // #390: pinned links  // #276: running lists, off the board
+GF.mountSchedule($('schedule-btn'), { open: (id) => openTask(id), after: () => load(true) });  // #137: the rules, then the order
+$('add-account').onclick = () => GF.openAddAccount(() => load(true));
+GF.mountSettings($('settings-btn'), { state: () => S, after: () => load(true) });  // #58: every setting, one front door
+GF.viewNow = () => 'the text view';  // Settings › View says which this window shows
+// #136: the strip. Back to the scene turns the text view off (Settings › Appearance › Text view) and opens the scene
+$('to-scene').onclick = async () => {
+  let j; try { j = await GF.post('/api/settings', { change: { TEXT_VIEW: 'off' } }); } catch (e) { j = { ok: false, error: 'Could not reach the PC' }; }
+  if (!j.ok) { toast(j.error || 'Not saved', true); return; }
+  location.href = '/';
+};
+$('strip-settings').onclick = () => GF.openSettings(S, { at: 'text_view', after: () => load(true) });  // Appearance › Text view
+</script>
+</body>
+</html>

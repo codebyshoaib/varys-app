@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# A stand-in for the Command Line Tools' clang (tests run setup's macOS path on Linux, #63): logs its arguments to
+# ~/mac-tools.log, checks that the source exists, and writes a placeholder where -o says, naming the -arch flags it
+# was given. ~/clang-fails makes it fail like a compile error.
+echo "clang $*" >> "$HOME/mac-tools.log"
+[ -e "$HOME/clang-fails" ] && { echo "GodfatherSaver.m:1:1: error: stand-in compile error" >&2; exit 1; }
+out=""; archs=(); src=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -arch) archs+=("$2"); shift ;;
+    -framework|-mmacosx-version-min|-isysroot) shift ;;
+    -*) ;;
+    *) src="$1" ;;
+  esac
+  shift
+done
+[ -n "$src" ] && [ -f "$src" ] || { echo "clang: error: no such file: $src" >&2; exit 1; }
+[ -n "$out" ] || { echo "clang: error: no -o" >&2; exit 1; }
+printf 'stand-in Mach-O bundle: %s\n' "${archs[*]}" > "$out"

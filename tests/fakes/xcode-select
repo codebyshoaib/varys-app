@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# A stand-in for xcode-select (#63): -p prints the Command Line Tools' folder, or fails as it does without them
+# while ~/no-command-line-tools exists.
+echo "xcode-select $*" >> "$HOME/mac-tools.log"
+if [ "${1:-}" = -p ]; then
+  [ -e "$HOME/no-command-line-tools" ] && { echo "xcode-select: error: unable to get active developer directory" >&2; exit 2; }
+  echo /Library/Developer/CommandLineTools
+fi
+exit 0

@@ -1,0 +1,24 @@
+__pycache__/
+*.pyc
+node_modules/
+/work/
+.DS_Store
+tests/onscreen/
+
+# Private: notes, plans, settings and data never go in this repository
+/CHANGELOG.md
+/REBRAND.md
+/design/
+/docs/media/
+/docs/*handoff*.md
+/docs/*checklist*.md
+/notes/
+/private/
+/NOTEBOOK.md
+/OPERATOR.md
+/tools/scrub*
+.env.*
+*.db
+*.sqlite
+*token*.json
+.credentials.json

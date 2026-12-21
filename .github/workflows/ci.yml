@@ -1,0 +1,83 @@
+# CI: every unit test (in sandboxes); the whole loop in containers;
+# and on macOS the platform layer on a real Mac, the unit tests, setup's launchd agents, the lock screen's screen saver
+# (#63: built, signed and loaded) and the stand-in loop.
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: unit tests
+        run: tests/run-unit.sh
+      - name: plugin manifest
+        run: python3 -c "import json; json.load(open('.claude-plugin/plugin.json')); json.load(open('.claude-plugin/marketplace.json'))"
+
+  python39:
+    # the oldest Python setup.sh accepts, in a container (setup-python has no 3.9 for the newest runners)
+    runs-on: ubuntu-latest
+    container: python:3.9-bookworm
+    steps:
+      - run: apt-get update && apt-get install -y tmux git procps iproute2 curl
+      - uses: actions/checkout@v4
+      - name: unit tests on Python 3.9
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE" && tests/run-unit.sh
+
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [fedora, ubuntu]
+    steps:
+      - uses: actions/checkout@v4
+      - name: the loop in a container with systemd (stand-in claude)
+        run: tests/e2e.sh ${{ matrix.distro }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.distro }}
+          path: tests/e2e/logs/
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install tmux
+      - name: the platform layer on a real Mac
+        run: python3 tests/unit/test_platform.py
+      - name: unit tests
+        run: tests/run-unit.sh
+      - name: setup writes launchd agents that plutil accepts
+        run: |
+          tests/sandbox.sh env GW="$PWD" bash -c '
+            set -e
+            mkdir -p ~/.claude ~/src ~/.local/bin
+            cp "$GW/tests/fakes/claude" ~/.local/bin/claude && chmod +x ~/.local/bin/claude
+            echo "{\"oauthAccount\": {\"emailAddress\": \"ci@example.com\"}}" > ~/.claude.json
+            export PATH="$HOME/.local/bin:$PATH"
+            printf "NAME=CI\nPROJECTS=~/src\nSTART=off\nUI_PORT=28781\nAPP_ICON=on\nAPP_AUTOSTART=on\n" > ~/answers.conf
+            "$GW/setup.sh" --answers ~/answers.conf
+            for p in ~/Library/LaunchAgents/local.varys.*.plist; do plutil -lint "$p"; done
+            # the desktop app (#51): the bundle and its login agent, checked on a real Mac
+            plutil -lint ~/Applications/Varys.app/Contents/Info.plist
+            test -x ~/Applications/Varys.app/Contents/MacOS/Varys
+            test -s ~/Applications/Varys.app/Contents/Resources/Varys.icns
+            grep -q "godfather\" open" ~/Applications/Varys.app/Contents/MacOS/Varys
+            "$GW/setup.sh" --uninstall
+            test ! -e ~/Applications/Varys.app && test ! -e ~/Library/LaunchAgents/local.varys.open.plist'
+      - name: the lock screen's screen saver (#63) builds, signs, loads and asks the dashboard
+        # setup.sh builds Varys.saver with the runner's Command Line Tools; plutil, codesign -v and lipo -archs check
+        # it; tests/macos/saver_loader.m loads it as legacyScreenSaver would, against a dashboard that must be asked for
+        # /lock/frame.svg; the view must drop its web view on stopAnimation and on com.apple.screensaver.willstop
+        run: tests/sandbox.sh env GW="$PWD" bash tests/macos/saver_ci.sh
+      - name: the loop with a stand-in claude (no services)
+        run: |
+          tests/sandbox.sh env E2E_ALLOW_HERE=1 SRC="$PWD" ANSWERS=tests/e2e/answers-noservices.conf bash tests/e2e/inside.sh

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# rc-ensure — keep the launcher and the Slack watcher running. rc-ensure --help says how.
+# A thin launcher (#263): the command is rc.py's, in Python on the sessions module.
+src="$0"; [ -L "$src" ] && src="$(readlink "$src")"
+exec "${RS_PYTHON:-python3}" "$(cd "$(dirname "$src")" && pwd -P)/rc.py" ensure "$@"

@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""A stand-in for Claude Code, for the end-to-end test: it plays Varys, a planner and a worker without a model.
+
+  claude --version | claude auth status | claude -p …        answers like the real one, briefly
+  claude --remote-control NAME -n NAME [--resume ID] [--settings F] [--model M] [--permission-mode P] [PROMPT]
+                                                            a "session" in the tmux pane rc-new opened
+  claude --bg … | attach ID | logs ID | stop ID | rm ID | agents --json [--all]
+                                                            Claude Code's background sessions (#263: the Windows backend);
+                                                            state in $HOME/.fake-claude/bg/<id>/, plain files polled
+
+A session writes what the queue watches: <config dir>/sessions/<pid>.json (busy, then idle) and a transcript under
+<config dir>/projects/ named NAME (so rc-new --resume NAME finds it). Then, by its role (OPQ_ROLE, as the queue
+starts it):
+  planner   q premise, q step, writes the plan the brief names, a q kb note when the brief names a KB page (#69), q plan … --size S
+  worker    q step; the first time q park with a question; resumed with the answer, q kb now, q done with a report
+  backoffice (#62)   does its items like the real one would, without Slack: a review → q ok, a Slack watch → q wake
+             --checked (no message), a schedule → q sched result "nothing new", anything else → q office done
+  godfather / anything else   waits, logging every line typed into it
+It stays in the pane, idle, until a line holding /exit (rc-close) or end of input. Everything it does is
+logged to $HOME/.fake-claude/log.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+HOME = Path.home()
+LOG_DIR = HOME / ".fake-claude"
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def log(msg: str):
+    with open(LOG_DIR / "log", "a") as f:
+        f.write(f"{time.strftime('%H:%M:%S')} [{os.getpid()} {os.environ.get('OPQ_ROLE', '-')}#{os.environ.get('OPQ_TASK', '-')}] {msg}\n")
+
+
+def cfg_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
+
+
+def ms() -> int:
+    return int(time.time() * 1000)
+
+
+# #163: a one-year token. Composed, never a literal (scrub_check flags sk-ant-… strings); FAKE_TOKEN_BAD in one makes it refused.
+TOKEN_PREFIX = "sk-" + "ant-" + "oat01-"
+
+
+def pinned_token() -> str:
+    """The token this run would use: the environment, else <config dir>/settings.json env (as the real CLI does)."""
+    tok = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or ""
+    if not tok:
+        try:
+            tok = (json.loads((cfg_dir() / "settings.json").read_text()).get("env") or {}).get("CLAUDE_CODE_OAUTH_TOKEN") or ""
+        except (OSError, ValueError, AttributeError):
+            tok = ""
+    return tok
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] in (["--version"], ["-v"]):
+        print("2.1.0 (Claude Code)")
+        return 0
+    if argv[:1] == ["--bg-host"]:
+        return bg_host(argv[1:])
+    if argv[:1] in (["agents"], ["attach"], ["logs"], ["stop"], ["rm"]):
+        return bg_verb(argv[0], argv[1:])
+    if "--bg" in argv or "--background" in argv:
+        return bg_start(argv)
+    tok = pinned_token()
+    if argv[:2] == ["auth", "status"]:
+        if tok:
+            print(json.dumps({"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "firstParty"}, indent=2))
+        else:
+            print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"}, indent=2))
+        return 0
+    if argv[:1] == ["setup-token"]:
+        return setup_token()
+    if not argv and not tok and not (cfg_dir() / ".credentials.json").exists():
+        return login()  # a fresh config folder: the login walk-through (#43: q account add drives it in tmux)
+    if "-p" in argv or "--print" in argv:
+        log(f"print mode: {argv}" + (" (on a token)" if tok else ""))
+        if tok and (not tok.startswith(TOKEN_PREFIX) or "BAD" in tok):
+            print("API Error: 401 OAuth token is invalid", file=sys.stderr)
+            return 1
+        print("ok")
+        return 0
+    if "--remote-control" in argv and tok:
+        log("remote-control asked for on a token seat")  # #163: rc-new should never ask on one
+    return session(argv)
+
+
+def setup_token() -> int:
+    """#163: `claude setup-token`: a sign-in link, a code back, then a one-year token printed once (wrapped, coloured)."""
+    print("\nBrowser didn't open? Use the url below to sign in (c to copy)\n\n"
+          "https://claude.ai/oauth/authorize?code=true&client_id=fake-client&response_type=code&redirect_uri=https%3A%2F%2Fconsole.anthropic.com"
+          "%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&state=fake-token-state-123\n\nPaste code here if prompted > ", end="", flush=True)
+    while True:
+        try:
+            code = input().strip()
+        except EOFError:
+            return 1
+        if code.startswith("FAKE-CODE") or re.match(r"^[A-Za-z0-9_-]{6,}#[A-Za-z0-9_-]{4,}$", code):
+            body = (os.environ.get("FAKE_TOKEN_BODY") or ("T" + uuid.uuid4().hex * 3)[:95]).ljust(95, "x")[:95]
+            tok = TOKEN_PREFIX + body
+            log(f"setup-token made a token in {cfg_dir()}")
+            print("\n\x1b[32m✓\x1b[39m Long-lived authentication token created successfully!\n\nYour OAuth token (valid for 1 year):\n\n"
+                  f"\x1b[1m{tok[:70]}\n{tok[70:]}\x1b[22m\n\nStore this token securely. You won't be able to see it again.\n\n"
+                  "Use this token by setting: export CLAUDE_CODE_OAUTH_TOKEN=<token>", flush=True)
+            return 0
+        print("\nOAuth error: Invalid code. Paste code here if prompted > ", end="", flush=True)
+
+
+def login() -> int:
+    """What a fresh Claude Code shows: a text-style choice, the login method, a sign-in link, a prompt for the code.
+    A code of the right shape logs in (writes <config>/.credentials.json); anything else is refused."""
+    print("Let's get started.\n\nChoose the text style that looks best with your terminal\n > 1. Dark mode\n   2. Light mode", flush=True)
+    input()
+    print("\nSelect login method:\n > 1. Claude account with subscription · Pro, Max, Team, or Enterprise\n   2. Anthropic Console account", flush=True)
+    input()
+    print("\nBrowser didn't open? Use the url below to sign in (c to copy)\n\n"
+          "https://claude.ai/oauth/authorize?code=true&client_id=fake-client&response_type=code&redirect_uri=https%3A%2F%2Fconsole.anthropic.com"
+          "%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&state=fake-state-1234567890\n\nPaste code here if prompted > ", end="", flush=True)
+    while True:
+        code = input().strip()
+        if re.match(r"^[A-Za-z0-9_-]{6,}#[A-Za-z0-9_-]{4,}$", code) or code.startswith("FAKE-CODE"):
+            d = cfg_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            (d / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "fake-at", "refreshToken": "fake-rt",
+                                                                               "expiresAt": int(time.time() * 1000) + 3600_000}}))
+            log(f"logged in: {d}")
+            print("\nLogin successful. Press Enter to continue…", flush=True)
+            input()
+            print("> ", end="", flush=True)
+            for line in sys.stdin:
+                if "/exit" in line:
+                    return 0
+            return 0
+        print("\nOAuth error: Invalid code. Paste code here if prompted > ", end="", flush=True)
+
+
+def relogin():
+    """/login typed into a session: the method, a link, a code; a good code writes a login with a new end date."""
+    print("\nSelect login method:\n > 1. Claude account with subscription · Pro, Max, Team, or Enterprise\n   2. Anthropic Console account", flush=True)
+    sys.stdin.readline()
+    print("\nBrowser didn't open? Use the url below to sign in (c to copy)\n\n"
+          "https://claude.ai/oauth/authorize?code=true&client_id=fake-client&response_type=code&scope=user%3Ainference"
+          "&state=fake-relogin-123\n\nPaste code here if prompted > ", end="", flush=True)
+    while True:
+        code = sys.stdin.readline().strip()
+        if code.startswith("FAKE-CODE") or re.match(r"^[A-Za-z0-9_-]{6,}#[A-Za-z0-9_-]{4,}$", code):
+            d = cfg_dir()
+            (d / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+                "accessToken": "fake-at2", "refreshToken": "fake-rt2", "expiresAt": ms() + 3600_000,
+                "refreshTokenExpiresAt": ms() + 28 * 86400_000}}))
+            log(f"logged in again: {d}")
+            print("\nLogin successful.", flush=True)
+            return
+        if not code:
+            continue
+        print("\nOAuth error: Invalid code. Paste code here if prompted > ", end="", flush=True)
+
+
+def parse(argv: list[str]) -> tuple[dict, str]:
+    opts, rest, it = {}, [], iter(argv)
+    with_value = {"--remote-control", "-n", "--name", "--resume", "--settings", "--model", "--permission-mode"}
+    for a in it:
+        if a in with_value:
+            opts[a] = next(it, "")
+        elif a.startswith("-"):
+            opts[a] = True
+        else:
+            rest.append(a)
+    return opts, " ".join(rest)
+
+
+def q(*args) -> str:
+    r = subprocess.run(["q", *args], capture_output=True, text=True, timeout=120)
+    log(f"q {' '.join(args)[:120]} → {r.returncode} {(r.stdout + r.stderr).strip()[:200]}")
+    return r.stdout
+
+
+def back_office(text: str):
+    """#62: the stand-in back office does each item it is given, as the brief says (no model, no Slack: nothing found)."""
+    for line in text.splitlines():
+        m = re.match(r"\s*\((\d+)\)\s+(.*)", line)
+        if not m:
+            continue
+        n, item = m.group(1), m.group(2)
+        if (r := re.match(r"review finished #(\d+)", item)):
+            q("ok", r.group(1), "a stand-in review: report read")
+        elif (r := re.match(r"slack watch #(\d+)", item)):
+            q("wake", r.group(1), "--checked")
+        elif (r := re.match(r"schedule #(\d+)", item)):
+            q("sched", "result", r.group(1), "nothing new")
+        else:
+            q("office", "done", n, "a stand-in looked at it")
+
+
+def session(argv: list[str]) -> int:
+    opts, prompt = parse(argv)
+    name = opts.get("-n") or opts.get("--remote-control") or "session"
+    resume = opts.get("--resume")
+    sid = resume if resume else str(uuid.uuid4())
+    cwd = os.getcwd()
+    d = cfg_dir()
+    proj = d / "projects" / re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    proj.mkdir(parents=True, exist_ok=True)
+    transcript = proj / f"{sid}.jsonl"
+    sess = d / "sessions" / f"{os.getpid()}.json"
+    sess.parent.mkdir(parents=True, exist_ok=True)
+    started = ms()
+
+    def status(s: str):
+        sess.write_text(json.dumps({"pid": os.getpid(), "sessionId": sid, "cwd": cwd, "startedAt": started,
+                                    "status": s, "statusUpdatedAt": ms(), "name": name}))
+
+    def say(role: str, text: str):
+        with open(transcript, "a") as f:
+            f.write(json.dumps({"type": role, "sessionId": sid, "cwd": cwd, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+                                "message": {"role": role, "content": text}}) + "\n")
+
+    status("busy")
+    if not resume:
+        with open(transcript, "a") as f:
+            f.write(json.dumps({"type": "custom-title", "customTitle": name, "sessionId": sid}) + "\n")
+    log(f"session {name} {'resumed ' + sid if resume else 'started'} in {cwd}; prompt: {prompt[:100]!r}")
+    m = re.search(r"in a file: (\S+) \. Read", prompt)  # a long brief arrives as a pointer to a file
+    if m:
+        prompt = Path(m.group(1)).read_text()
+    if prompt:
+        say("user", prompt)
+    role, task = os.environ.get("OPQ_ROLE", ""), os.environ.get("OPQ_TASK", "")
+    # A real session takes a while: give the dispatcher time to record the launch before reporting back
+    # (the dispatcher writes "planning" / "running" only once rc-new returns).
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_DELAY", "12")) if role in ("planner", "worker") else 0)
+    try:
+        if role == "planner" and task:
+            plan = re.search(r"Write the plan to (\S+\.md)", prompt)
+            path = Path(plan.group(1)) if plan else HOME / f"plan-{task}.md"
+            q("premise", task, "A demo task, planned by a stand-in for Claude so the whole loop can be tested.")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"# #{task} plan\n\n## What\nThe demo task.\n\n## Approach\nAsk one question, then finish.\n\n"
+                            "## Size\nS\n\n## Needs the operator\nOne answer.\n")
+            q("step", task, "Wrote the plan", "--why", "a stand-in planner, no model")
+            if "WHAT GODFATHER KNOWS" in prompt:  # #69: the brief carried a page; add what was learned, as the brief asks
+                page = re.search(r"^(.+?) \((?:project|person)\)", prompt.split("WHAT GODFATHER KNOWS", 1)[1], re.M)
+                if page:
+                    q("kb", "note", page.group(1).strip(), "The stand-in planner saw this page in its brief", "--source", f"task:{task}")
+            q("plan", task, "--file", str(path), "--what", "Demo: ask one question, then finish", "--why", "to test the whole loop",
+              "--needs", "one answer", "--size", "S")
+            say("assistant", "Plan written.")
+        elif role == "worker" and task:
+            marker = LOG_DIR / f"parked-{task}"
+            q("step", task, "Picked up the demo", "--why", "a stand-in worker, no model")
+            if not marker.exists():
+                marker.write_text(prompt[:200])
+                q("park", task, "The demo report needs one word; a stand-in question.", "--ask", "Which word should the demo report use?",
+                  "--option", "Done", "--option", "Finished")
+                say("assistant", "Parked with a question.")
+            else:
+                q("step", task, "Used the answer", "--why", prompt.strip().splitlines()[-1][:60] if prompt.strip() else "resumed")
+                q("kb", "now", "Demo project", "The stand-in worker finished the demo")  # #69 (a no-op without the page)
+                q("done", task, "--outcome", "The stand-in worker finished after the answer",
+                  "--report", f"The stand-in worker finished after the answer: {prompt.strip()[:120]!r}.")
+                say("assistant", "Done.")
+        elif role == "backoffice":
+            back_office(prompt)
+            say("assistant", "Done.")
+        elif os.environ.get("FAKE_CLAUDE_QUIET") != "1":
+            say("assistant", "Ready.")
+    except Exception as e:  # noqa: BLE001
+        log(f"error: {type(e).__name__}: {e}")
+    status(os.environ.get("FAKE_CLAUDE_STATUS", "idle"))  # the demo keeps its workers "busy"
+    for line in sys.stdin:
+        log(f"typed into {name}: {line.strip()[:160]!r}")
+        if "/exit" in line:
+            break
+        if line.strip() == "/login":  # #163: q account renew on a sign-in account signs it in again from a session
+            relogin()
+            continue
+        if line.strip():
+            status("busy")
+            say("user", line.strip())
+            if role == "backoffice":
+                back_office(line)
+            say("assistant", "Noted.")
+            status("idle")
+    sess.unlink(missing_ok=True)
+    log(f"session {name} ended")
+    return 0
+
+# ── Claude Code's background sessions (#263), as plain files so the same stand-in runs on Windows too ───────────────
+BG = HOME / ".fake-claude" / "bg"
+RULE = "─" * 24
+
+
+def bg_meta(d: Path) -> dict:
+    try:
+        return json.loads((d / "meta.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def bg_active(d: Path, m: dict) -> bool:
+    """Not ended, and its host has beaten in the last few seconds."""
+    try:
+        return not m.get("exited") and time.time() - (d / "beat").stat().st_mtime < 4
+    except OSError:
+        return False
+
+
+def bg_find(ref: str):
+    """(dir, meta) of the session with this id, or this name (exactly), else part of a name."""
+    rows = [(d, bg_meta(d)) for d in sorted(BG.glob("*")) if d.is_dir()]
+    for key in ("id", "name"):
+        for d, m in rows:
+            if m.get(key) == ref:
+                return d, m
+    for d, m in rows:
+        if ref and ref in (m.get("name") or ""):
+            return d, m
+    return None, {}
+
+
+def bg_start(argv: list[str]) -> int:
+    """claude --bg [flags] [prompt]: a host process of its own keeps the session; prints what the real one prints."""
+    if os.environ.get("FAKE_CLAUDE_UNTRUSTED") == "1":
+        print(f"Workspace not trusted. Run `claude` in {os.getcwd()} once and accept the trust prompt, then retry.")
+        return 1
+    rest, it, name = [], iter(argv), ""
+    for a in it:
+        if a in ("--bg", "--background"):
+            continue
+        if a == "--effort":
+            next(it, None)
+        elif a in ("--name", "-n"):
+            name = next(it, "")
+            rest += ["-n", name]
+        else:
+            rest.append(a)
+    opts, prompt = parse(rest)
+    name = name or opts.get("--remote-control") or (prompt.split() or ["session"])[0]
+    bid = uuid.uuid4().hex[:8]
+    d = BG / bid
+    d.mkdir(parents=True)
+    (d / "inbox").write_bytes(b"")
+    (d / "beat").write_text("")
+    kw = {"creationflags": 0x00000008 | 0x00000200} if os.name == "nt" else {"start_new_session": True}
+    with open(d / "host.err", "w") as err:
+        host = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--bg-host", bid, *rest], stdin=subprocess.DEVNULL,
+                                stdout=err, stderr=err, cwd=os.getcwd(), env=os.environ.copy(), **kw)
+    (d / "meta.json").write_text(json.dumps({"id": bid, "pid": host.pid, "cwd": os.getcwd(), "name": name, "startedAt": ms(),
+                                             "sessionId": str(uuid.uuid4())}))
+    for _ in range(50):  # the first screen is there before this returns
+        if (d / "screen.txt").exists():
+            break
+        time.sleep(0.1)
+    log(f"bg start {bid} {name}")
+    print(f"backgrounded · {bid} · {name}\n  claude agents             list sessions\n  claude attach {bid}    open in this terminal\n"
+          f"  claude logs {bid}      show recent output\n  claude stop {bid}      stop this session")
+    return 0
+
+
+class Inbox:
+    """The host's stand-in for a terminal: bytes arrive in the inbox file; Enter submits the draft as a line; the screen file
+    shows the conversation and the prompt box the way Claude Code's does (a rule, ❯ and the draft, a rule)."""
+
+    def __init__(self, d: Path, name: str, prompt: str):
+        self.d, self.name, self.off = d, name, 0
+        self.pend, self.draft, self.paste, self.lines = "", "", False, []
+        self.hist = [f"❯ {prompt.splitlines()[0][:100]}"] if prompt else []
+        self.draw()
+
+    def draw(self):
+        box = self.draft.replace("\n", " ⏎ ") if self.draft else '\x1b[2mTry "fix a bug"\x1b[0m'
+        rows = [" ▐▛███▛█   Claude Code (stand-in)", "", *self.hist, "", f"{RULE} {self.name} ─", f"❯ {box}", RULE, "  ⏵⏵ stand-in"]
+        (self.d / "screen.txt").write_text("\n".join(rows), encoding="utf-8")
+
+    def pump(self):
+        try:
+            with open(self.d / "inbox", "rb") as f:
+                f.seek(self.off)
+                data = f.read()
+        except OSError:
+            return
+        if not data:
+            return
+        self.off += len(data)
+        text = self.pend + data.decode("utf-8", "replace")
+        self.pend, i = "", 0
+        while i < len(text):
+            c = text[i]
+            if self.paste and text.startswith("\x1b[201~", i):
+                self.paste, i = False, i + 6
+            elif c == "\x1b":
+                m = re.match(r"\x1b\[([0-9;?]*)([A-Za-z~])", text[i:])
+                if not m:
+                    if text[i:].startswith("\x1b[") and len(text) - i < 12:
+                        self.pend = text[i:]  # an escape sequence split across two reads
+                        break
+                    i += 1
+                    continue
+                if m.group(0) == "\x1b[200~":
+                    self.paste = True
+                i += len(m.group(0))
+            elif c in "\r\n" and not self.paste:
+                self.lines.append(self.draft)
+                self.draft, i = "", i + 1
+            elif c == "\x7f":
+                self.draft, i = self.draft[:-1], i + 1
+            elif c == "\x03":
+                self.draft, i = "", i + 1
+            elif c >= " " or c == "\n":
+                self.draft, i = self.draft + c, i + 1
+            else:
+                i += 1
+        self.draw()
+
+    def readline(self) -> str:
+        while True:
+            self.pump()
+            if (self.d / "stop").exists() or not self.d.exists():  # stopped, or removed (rm)
+                return ""
+            if self.lines:
+                line = self.lines.pop(0)
+                if line.strip():
+                    self.hist += [f"❯ {line.splitlines()[0][:100]}", "● Noted."]
+                    self.draw()
+                return line + "\n"
+            time.sleep(0.1)
+
+    def __iter__(self):
+        return iter(self.readline, "")
+
+
+def bg_host(argv: list[str]) -> int:
+    """The process behind one background session: the fake session loop, typed into through the inbox file."""
+    import threading
+    bid, rest = argv[0], argv[1:]
+    d = BG / bid
+    for _ in range(50):
+        m = bg_meta(d)
+        if m:
+            break
+        time.sleep(0.1)
+
+    def beat():
+        while True:
+            try:
+                (d / "beat").write_text(str(time.time()))
+            except OSError:
+                return
+            time.sleep(0.5)
+    threading.Thread(target=beat, daemon=True).start()
+    opts, prompt = parse(rest)
+    sys.stdin = Inbox(d, m.get("name") or "session", prompt)
+    try:
+        return session(rest)
+    finally:
+        m = bg_meta(d)
+        if m:
+            m["exited"] = True
+            (d / "meta.json").write_text(json.dumps(m))
+
+
+def bg_verb(verb: str, argv: list[str]) -> int:
+    if verb == "agents":
+        out = []
+        if (BG / "interactive.json").exists():  # a test's stand-in for a person's own (not background) session
+            out.append(json.loads((BG / "interactive.json").read_text()))
+        for d in sorted(BG.glob("*")):
+            m = bg_meta(d) if d.is_dir() else {}
+            if not m or (not bg_active(d, m) and "--all" not in argv):
+                continue
+            sf = cfg_dir() / "sessions" / f"{m.get('pid')}.json"
+            try:
+                status = json.loads(sf.read_text()).get("status", "idle")
+            except (OSError, ValueError):
+                status = "idle"
+            out.append({"pid": m["pid"], "id": m["id"], "cwd": m["cwd"], "kind": "background", "startedAt": m["startedAt"],
+                        "sessionId": m["sessionId"], "name": m["name"], "status": status,
+                        "state": "done" if bg_active(d, m) else "stopped"})
+        print(json.dumps(out))
+        return 0
+    d, m = bg_find(argv[0] if argv else "")
+    if not m:
+        print(f"no background session matches '{argv[0] if argv else ''}'", file=sys.stderr)
+        return 1
+    if verb == "logs":
+        raw = (d / "screen.txt").read_bytes() if (d / "screen.txt").exists() else b""
+        sys.stdout.write(raw[-2000:].decode("utf-8", "replace").replace("\n", "\r\n"))
+        return 0
+    if verb in ("stop", "rm"):
+        (d / "stop").write_text("")
+        m["exited"] = True
+        (d / "meta.json").write_text(json.dumps(m))
+        if verb == "rm":
+            time.sleep(0.6)  # the host sees the stop flag and ends first
+            shutil.rmtree(d, ignore_errors=True)
+        print(("stopped " if verb == "stop" else "removed ") + m["id"])
+        return 0
+    # attach: the screen as it is now, then whatever arrives on stdin goes to the session until the input ends
+    screen = (d / "screen.txt").read_text(encoding="utf-8") if (d / "screen.txt").exists() else ""
+    out = sys.stdout
+    out.write("\x1b[?1049h\x1b[2J\x1b[H\n  \x1b[2mAttaching…\x1b[0m\n\x1b[?25l\x1b[2J\x1b[H" + screen.replace("\n", "\r\n") + "\r\n")
+    out.flush()
+    while True:
+        try:
+            data = os.read(0, 4096)
+        except OSError:
+            break
+        if not data:
+            break
+        with open(d / "inbox", "ab") as f:
+            f.write(data)
+    out.write("\x1b[?1049l")
+    out.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

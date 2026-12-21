@@ -1,0 +1,6 @@
+# A throwaway Fedora with systemd, for tests/e2e.sh. Nothing from the host but the repo (mounted read-only).
+FROM registry.fedoraproject.org/fedora:41
+RUN dnf install -y --setopt=install_weak_deps=False systemd dbus-broker python3 tmux git procps-ng iproute \
+      util-linux which findutils diffutils curl && dnf clean all
+RUN useradd -m -s /bin/bash tester && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/tester
+CMD ["/usr/sbin/init"]

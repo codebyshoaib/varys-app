@@ -1,0 +1,1770 @@
+#!/usr/bin/env python3
+"""q-dispatch — one tick of the operator queue: Varys's hands. The varys timer runs it
+every 3 minutes; `q now` / `q add --now` run one straight away. No LLM: it does the mechanics so
+Varys's context is spent only on decisions.
+
+  q-dispatch            tick
+  q-dispatch --dry-run  say what a tick would do, change nothing
+  q-dispatch --explain  the machine, the accounts' room and the line in the order it starts (#137)
+  q-dispatch --explain --json   the same as the Schedule view reads it: {rules, line, running, not_in_line}
+  q-dispatch --godfather-now   start Varys now if it's down: one forced start that skips the 10 minutes
+                        between start attempts, at most once a minute (`varys open`, the dashboard's wake, #51)
+
+Shut down (#51: `q shutdown`, the dashboard's ⋯ menu): a tick then only tends the sessions already running (closes
+the ones that reported, notices the ones that died) and starts nothing: not Varys, not the publisher, no
+schedules. It stays so, across reboots, until the app is opened or `q start`.
+
+A tick, in order:
+  1. sessions  close planners and workers that reported, once idle; nudge one that went quiet
+               without reporting (not while it has a shell running in the background, up to BG_IDLE_MAX_MIN, #328),
+               then park it; restart one whose session died; stop one that ran
+               past its size's time limit
+  2. limits    an account past its HARD_CAP: pause the queue sessions running on it (they resume on
+               the same account once it's back under LAUNCH_CAP). Main's last 10% stays free.
+  3. machine   the memory guard's rules (opq.guard_rules, #70; the dashboard and q health read the same list). A pause
+               rule fired (free memory under MEM_CRITICAL_PCT of RAM, raised by half while swap is full; or stalls
+               outside the queue's own slice at PSI_CRITICAL with free memory under MEM_LAUNCH_PCT too): pause queue
+               sessions, lowest priority first, then the newest by first start, up to 2 a tick until free memory is
+               back over the line (the stall rule: one, never P0 or "now"); P0 and "now" work only when nothing lower
+               runs. The paused session's own scope is stopped too. Each event: "Rule: … Chosen: … Not touched: …".
+               Then each queue session's kernel cap and the queue slice's are set to the settings (#57), and each
+               one's throttle count is noted ("slowed by its cap" while it rises). #73: the caps follow each task's
+               priority: P0 and "now" work SESSION_P0_MEM_X times the lines, and a CPU weight by priority (a lower
+               stop line steps down only as the session's use allows)
+  4. varys start it (resuming its conversation) if it isn't running
+  5. launch    planners for new tasks (any time); workers for approved ones only inside off-hours
+               (OFF_HOURS, default 19:00-07:00; OFF_DAYS and OFF_DATES, whole days off): the operator's priorities
+               first, then auto by score.
+               In on-hours only the operator's own moves ("now", past the target) and resumes start. An account's load is its busy sessions (the operator's own
+               included) plus the queue's; nothing starts on an account at its LAUNCH_CAP, or anywhere
+               while a hold rule fired; P0, "now" and resumes of paused P0 work go past CPU load and stalls (#70),
+               and P0 / "now" work a memory or slice line holds makes room: one lower session paused a tick. The account whose weekly allowance is likeliest to go unused
+               before it resets goes first. Each tick leaves one line in ticks.jsonl (free slots, the hold,
+               each waiting task and why, what started and why the rest didn't) for `q perf` / `q misses`,
+               and one in samples.jsonl (each account's 5-hour and weekly %, sessions, load, free memory;
+               kept 14 days) for the dashboard's Stats view.
+  6. awake     hold off sleep while queue work is in flight
+  7. lists     (#62) each item once onto a list: "for you" (plans, questions, reminders, a dead login, an urgent
+               step, the welcome-back), which Varys adds to its next reply to the operator (its hook) or says
+               in one short message when the heartbeat (#198) brings it: one line once they've been quiet in its
+               chat for FRONT_QUIET_MIN, at the desk or away, at most once every HEARTBEAT_MIN, a phone push asked for
+               while they're away, quiet hours at the desk only (urgent ones at the next pause; never into a
+               half-typed prompt), plus (#328) one separate line for Varys, "N for you to act on", for work it can do
+               itself (needs of kinds it may approve, parks that only looked stuck, idle slots, approved work held only by
+               off-hours; opq_act; #337: also covered needs, any kind but money and credentials, whose brief, notes, plan or an OPERATOR.md
+               exception carries the operator's words, named at once, off-hours or on), at most every HEARTBEAT_MIN, HEARTBEAT_ACT=off to
+               stop it, the tick never approves;
+               or the back office's (reviews, Slack watches due a look, misses, scheduled
+               asks), which varys-back does out of the chat. Before this, the tick fires wake-up times that came
+  8. operator  one Slack DM listing anything newly waiting on them
+  (first, shut down or not: the phone link, #197: its forward put back if it dropped; tend_link)
+(Before 4, with the schedules: the knowledge base (#69, opq_kb.tick): tasks linked to the people and projects they
+name, the operator's decisions logged from their events, Varys's memory folder read in one way. Then the
+monitors (#125, opq_monitor.tick): each one due runs as a plain query, no model; its reading is kept and judged; red
+goes on the for-you list once per red spell; the morning line once a day.)
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import opq  # noqa: E402
+import portable  # noqa: E402  (the session tools' modules: opq puts their folder on the path)
+import sessions  # noqa: E402
+import opq_pickup  # noqa: E402  #137: the one place that decides the pick-up order
+
+DRY = "--dry-run" in sys.argv
+EXPLAIN = "--explain" in sys.argv
+GF_NOW = "--godfather-now" in sys.argv
+GF = opq.GODFATHER
+PUB = opq.PUBLISHER
+BACK = opq.BACKOFFICE
+AWAKE_UNIT = "godfather-awake"
+LIVE = ("running", "planning")
+
+
+def log(msg):
+    line = f"{time.strftime('%F %T')} {'[dry] ' if DRY else ''}{msg}"
+    print(line)
+    if not DRY:
+        opq.STATE_DIR.mkdir(parents=True, exist_ok=True)
+        with open(opq.STATE_DIR / "dispatch.log", "a") as f:
+            f.write(line + "\n")
+
+
+def rc(cmd: list[str], account: str | None = None, extra_env: dict | None = None, timeout=180):
+    env = opq.account_env(account) if account else {}
+    env.update(extra_env or {})
+    if DRY:
+        log("would run: " + " ".join(opq.quote(c) for c in cmd) + (f"  [account {account}]" if account else ""))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    return opq.sh(cmd, env=env, timeout=timeout)
+
+
+def type_message(session: str, text: str) -> bool | None:
+    """Send one message into a session (opq.type_into: a bracketed paste, under the lock the dashboard's chat shares).
+    False: not typed (gone, or something half-typed in Varys's prompt)."""
+    if DRY:
+        log(f"would type into {session}: {text[:200]}")
+        return None
+    return opq.type_into(session, text)
+
+
+tmux_type = type_message  # its name before #263 (0.7), for a branch written before; remove in 1.1
+
+
+def pane_tail(session: str, n=12) -> str:
+    lines = [l.rstrip() for l in (sessions.read(session) or "").splitlines() if l.strip()]
+    return "\n".join(lines[-n:])
+
+
+def close(name: str, account: str | None, now_flag=False):
+    cmd = [str(opq.BIN / "rc-close"), name] + (["--now"] if now_flag else [])
+    r = rc(cmd, account, timeout=120)
+    log(f"close {name}: {(r.stdout or r.stderr).strip().splitlines()[-1:] or ['ok']}")
+
+
+def idle_secs(s: dict) -> float:
+    if not s or s.get("status") == "busy":
+        return 0
+    return opq.now() - (s.get("statusUpdatedAt") or s.get("updatedAt") or 0) / 1000
+
+
+def quiet(s: dict | None) -> bool:
+    """Safe to close a leftover: idle for more than 20 s, or no Claude came up in it at all (a startup prompt).
+    Busy, or running a shell command ("shell"), is left alone."""
+    return bool(s) and s.get("status") in ("idle", "starting") and idle_secs(s) > 20
+
+
+def requeue_status(t) -> str:
+    """Where a session-less task goes back to: a planner's task to the inbox, a worker's to ready."""
+    return "inbox" if t["status"] == "planning" else "ready"
+
+
+def pause(con, t, why: str, detail: str | None = None):
+    """Stop a queue session to free usage or memory, keeping its transcript: it resumes, on the same
+    account, when there's room again. Not rc-close: that would release the bead claim and remove a
+    clean worktree the worker is coming back to. `detail` is the event's text when there's more to say than the
+    hold (#70: "Rule: … Chosen: … Not touched: …"). A pause for memory also stops what the session left running in
+    its own scope (#70: a background job kept 1.2 GB 30 min after #67's pause), so the pause gives back what it counts."""
+    name = t["session"]
+    log(f"#{t['id']} paused ({why}): {name} on {t['session_account']}" + (f" · {detail}" if detail else ""))
+    scope = opq.pane_cgroup(name) if why.startswith("machine:") else ""
+    if DRY:
+        return
+    sessions.keys(name, "Escape")
+    time.sleep(2)
+    sessions.close(name)
+    stop_scope(name, scope)
+    opq.update(con, t["id"], status=requeue_status(t), hold=why, nudged_at=None, carry_on=1,
+               resume_prompt=f"You were paused ({why}) and are now resumed. Check where you were (git status, your "
+                             "last steps; anything you had running in the background was stopped), carry on, and finish "
+                             "as your brief says.")
+    opq.event(con, t["id"], "paused", detail or why, "dispatcher")
+
+
+def stop_scope(name: str, path: str):
+    """#70 option 2, approved: after a memory pause, stop the session's own scope (vyq-<name>.scope, the one rc-new made
+    for it in the queue's slice), so processes it left behind give their memory back. Only that scope: never one
+    shared with anything else (the tmux server runs in an rc-… scope of its own; sessions.start). --no-block: the
+    tick doesn't wait out a process slow to stop."""
+    unit = path.rstrip("/").rsplit("/", 1)[-1] if path else ""
+    if not (unit.startswith("vyq-") and unit.endswith(".scope") and f"/{opq.QUEUE_SLICE}/" in path):
+        return
+    try:
+        r = rc(["systemctl", "--user", "stop", "--no-block", unit], timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"{name}: stopping {unit} failed: {type(e).__name__}: {e}")
+        return
+    if r.returncode != 0:
+        log(f"{name}: stopping {unit} failed: {(r.stderr or r.stdout).strip()[-200:]}")
+
+
+# ── 1. sessions ───────────────────────────────────────────────────────────────────────────────
+
+CRASH_FORGET_S = 6 * 3600   # #263: a crash older than this no longer counts toward "kept dying"
+CRASH_LONG_RUN_S = 3600     # a run that lasted this long before it died starts the count over
+
+
+def count_deaths(con, t, bump=True) -> int:
+    """#263: how many times in a row this task's session died without reporting. Its own counter, not `attempts`
+    (which counts every launch, so a task resumed after a pause, an answer or a restart reached 3 and was parked as
+    "kept dying" on its next death). A death after a run of an hour starts the count at 1; one 6 hours old is forgotten."""
+    key = f"deaths:{t['id']}"
+    n, at = 0, 0.0
+    try:
+        a, b = (opq.kv_get(con, key, "") or "0:0").split(":")
+        n, at = int(a), float(b)
+    except ValueError:
+        pass
+    if opq.now() - at > CRASH_FORGET_S:
+        n = 0
+    elif n and con.execute("SELECT 1 FROM events WHERE task_id=? AND kind='step' AND at>?", (t["id"], at)).fetchone():
+        n = 0  # it wrote a step after the last death: it got somewhere
+    if opq.now() - (t["started_at"] or opq.now()) > CRASH_LONG_RUN_S:
+        n = 0
+    n += 1
+    if bump and not DRY:
+        opq.kv_set(con, key, f"{n}:{opq.now()}")
+    return n
+
+
+def declared_wait(con, t) -> str:
+    """#263: why this worker said it is waiting (q wait N <what>), while the time it named lasts; '' otherwise."""
+    raw = opq.kv_get(con, f"wait:{t['id']}", "") or ""
+    until, _, why = raw.partition("|")
+    try:
+        if raw and float(until) > opq.now():
+            return why or "something outside the session"
+    except ValueError:
+        pass
+    return ""
+
+
+def tend_sessions(con, cfg, usage_by_acct):
+    up = opq.open_sessions()
+    max_h = {k: float(v) for k, v in opq.kv_list(cfg["MAX_HOURS"]).items()}
+    nudge_s, giveup_s = float(cfg["IDLE_NUDGE_MIN"]) * 60, float(cfg["IDLE_GIVEUP_MIN"]) * 60
+    rows = con.execute("SELECT * FROM tasks WHERE session IS NOT NULL AND NOT (node IS NOT NULL AND status='running') AND status IN "  # #263: a node's own
+                       "('running','planning','plan_ready','done_check','done','parked','dropped','ready','inbox')").fetchall()
+    for t in rows:
+        name, acct = t["session"], t["session_account"]
+        alive = name in up
+        s = opq.claude_in(name) if alive else None
+        if t["status"] not in LIVE:
+            if not alive:
+                continue
+            if t["status"] in ("ready", "inbox") and not t["resume_prompt"]:
+                # #20: a planner left open after `q revise` (back in the inbox, so launch() waited on it forever:
+                # p14, 4 Nov) or a session that isn't the one the next launch uses: close it once idle
+                if t["hands"] == "mine" or (t["status"] == "ready" and name == launch_name(t)):
+                    continue
+                if quiet(s):
+                    log(f"#{t['id']}: closing {name}, left open from an earlier stage (the task is {t['status']} now)")
+                    close(name, acct or s.get("account"))
+                continue
+            if t["status"] == "dropped":
+                close(name, acct, now_flag=True)
+            elif s and s.get("status") != "busy" and idle_secs(s) > 20:
+                close(name, acct)
+            continue
+        planner = t["status"] == "planning"
+        who = "planner" if planner else "worker"
+        if not alive:
+            n = count_deaths(con, t)
+            if n >= 3:
+                if not DRY:
+                    opq.update(con, t["id"], status="parked", park_reason=f"The {who}'s session ended {n} times in a row without reporting. Its steps and last words: q show {t['id']}; its transcript is on account {acct} (session {name}; read it, don't open a copy with /resume).")
+                    opq.event(con, t["id"], "parked", f"{who} kept dying", "dispatcher")
+                log(f"#{t['id']} parked: {who} died {n} times")
+            else:
+                if not DRY:
+                    opq.update(con, t["id"], status=requeue_status(t), carry_on=1, resume_prompt="Your session ended before you reported (a crash or a restart). Check where you were, carry on, and finish as your brief says.")
+                    opq.event(con, t["id"], "requeued", f"{who} session ended without reporting", "dispatcher")
+                log(f"#{t['id']} {who} {name} gone without reporting; requeued to resume")
+            continue
+        if s and s.get("status") == "starting" and opq.now() - (t["started_at"] or 0) > 240:
+            log(f"#{t['id']} {name} never came up; restarting it")
+            if not DRY:
+                sessions.close(name)
+                opq.update(con, t["id"], status=requeue_status(t))
+                opq.event(con, t["id"], "requeued", f"{who} didn't start:\n" + pane_tail(name), "dispatcher")
+            continue
+        hours = (opq.now() - (t["started_at"] or opq.now())) / 3600
+        limit = float(cfg["PLAN_HOURS"]) if planner else max_h.get(t["size"] or "M", 4)
+        if hours > limit:
+            log(f"#{t['id']} {who} ran {hours:.1f}h, over its {limit:g}h limit; stopping and parking it")
+            if not DRY:
+                opq.update(con, t["id"], status="parked", park_reason=f"The {who} ran {hours:.1f}h, past its {limit:g}h limit, so it was stopped. Last screen:\n{pane_tail(name)}\nResume: q answer {t['id']} \"carry on\" (or q redo / q drop).")
+                opq.event(con, t["id"], "parked", f"over time ({hours:.1f}h)", "dispatcher")
+            close(name, acct, now_flag=True)
+            continue
+        idle = idle_secs(s)
+        u = usage_by_acct.get(acct) or {}
+        if u.get("ok") and (u.get("five_hour", 0) >= 98 or u.get("locked")):
+            continue  # waiting out a usage limit; it carries on when the window resets
+        if idle <= nudge_s:
+            continue
+        # #328: a worker with a shell still running in the background (a CI watch, a long test) isn't stopped: it is
+        # waiting. Not idle for up to BG_IDLE_MAX_MIN; past that the nudges and the park come as before, naming the job.
+        waiting = declared_wait(con, t)
+        if waiting:
+            continue  # #263: the worker said (q wait) it is waiting on something outside the session
+        bg = opq.background_shells(s.get("pid")) if s else []
+        bg_max = float(cfg.get("BG_IDLE_MAX_MIN") or opq.DEFAULTS["BG_IDLE_MAX_MIN"]) * 60
+        if bg and idle <= bg_max:
+            if opq.kv_get(con, f"bg_wait:{t['id']}") != "1":
+                log(f"#{t['id']} {name} idle {int(idle / 60)}m with a background job running ({bg[0][:60]}); not stopped")
+                if not DRY:
+                    opq.kv_set(con, f"bg_wait:{t['id']}", "1")
+            continue
+        if not DRY and opq.kv_get(con, f"bg_wait:{t['id']}"):
+            opq.kv_set(con, f"bg_wait:{t['id']}", "")
+        # Nudge a session that stopped without reporting. One that reacts to the nudge (its status
+        # changed since) is alive — perhaps waiting on a long background job — and may be nudged
+        # again, up to 3 times. One that doesn't react at all within IDLE_GIVEUP_MIN is parked.
+        nudges = int(opq.kv_get(con, f"nudges:{t['id']}", 0) or 0)
+        last_change = (s.get("statusUpdatedAt") or 0) / 1000
+        responded = bool(t["nudged_at"]) and last_change > t["nudged_at"]
+        finish = (f"q plan {t['id']} --file <plan> --what \"…\" --why \"…\"" if planner
+                  else f"q done {t['id']} --outcome \"<15 words>\" --details-file <your report>")
+        if not t["nudged_at"] or (responded and nudges < 3):
+            log(f"#{t['id']} {name} idle {int(idle / 60)}m without reporting; nudge {nudges + 1}")
+            if not DRY:
+                opq.update(con, t["id"], nudged_at=opq.now())
+                opq.kv_set(con, f"nudges:{t['id']}", nudges + 1)
+                opq.event(con, t["id"], "nudged", f"idle {int(idle / 60)}m", "dispatcher")
+            type_message(name, f"[queue] You've stopped without reporting task #{t['id']}. If it's finished: {finish}. "
+                      f"If you're blocked: q park {t['id']} \"<why, 30 words>\" --ask \"<the question>\" --option \"…\" --option \"…\". If you're waiting on a CI run or another job, "
+                      f"say so with q wait <minutes> \"<what>\" (it isn't nudged for that long) and keep waiting. Otherwise carry on — nobody is watching this session to answer.")
+        elif responded or opq.now() - t["nudged_at"] > giveup_s:
+            why = "kept stopping without reporting after 3 nudges" if responded else "didn't react to a nudge"
+            log(f"#{t['id']} {name} {why}; parking it")
+            if not DRY:
+                opq.update(con, t["id"], status="parked", park_reason=f"The {who} {why}."
+                           + (f" A background job was still running ({bg[0][:80]}), past BG_IDLE_MAX_MIN." if bg else "")
+                           + f" Its last screen:\n{pane_tail(name)}\n"
+                           f"Its steps: q show {t['id']} (session {name} on account {acct}; don't open a copy with /resume). Then q answer {t['id']} \"…\" to resume it, or q drop {t['id']}.")
+                opq.event(con, t["id"], "parked", why, "dispatcher")
+    close_leftovers(con, up)
+
+
+def close_leftovers(con, up):
+    """#20: a queue session (p<id>-… / q<id>-…) its task no longer names, e.g. the planner of an approved plan
+    (approval clears the task's session, so nothing closed it). Closed once idle; the operator's own tasks and
+    busy sessions are left alone."""
+    named = {r["session"] for r in con.execute("SELECT session FROM tasks WHERE session IS NOT NULL")}
+    for name in up:
+        m = re.match(r"^[pq](\d+)-", name)
+        if not m or name in named:
+            continue
+        t = con.execute("SELECT * FROM tasks WHERE id=?", (int(m.group(1)),)).fetchone()
+        if not t or t["hands"] == "mine":
+            continue
+        s = opq.claude_in(name)
+        if quiet(s):
+            log(f"#{t['id']}: closing {name}, a session of an earlier stage (the task is {t['status']} now)")
+            close(name, s.get("account"))
+
+
+# ── 1b. logins ────────────────────────────────────────────────────────────────────────────────
+
+LOGIN_RETRY = 1800   # one renewal try per account per 30 minutes
+
+
+def tend_logins(con, cfg, usage_by_acct):
+    """#20: an account whose usage check says its login is dead (401, or a token past its date: second, 4 Nov,
+    fixed by hand) gets one renewal try every 30 minutes: a short `claude -p` on that account, then a short tmux
+    session (opq.refresh_login). If neither takes, nothing new starts there (usage_policy: "login expired:
+    /login needed") and Varys hears once. A refresh token past its own date skips straight to that. Running
+    sessions carry on."""
+    for a in opq.accounts():
+        name, d = a["name"], a["dir"]
+        u = usage_by_acct.get(name) or {}
+        if a.get("seat") and u.get("auth") == "vampire-down":
+            continue  # #334: a pool that isn't answering is no login to renew
+        st = opq.login_state(d)
+        if not u.get("auth"):
+            if st.get("blocked") and u.get("ok"):
+                log(f"login: {name} works again")
+            # keep only the last try's time, while it still counts against the 30 minutes
+            keep = {"tried_at": st["tried_at"]} if st.get("tried_at") and opq.now() - st["tried_at"] < LOGIN_RETRY else None
+            if st and st != (keep or {}) and not DRY:
+                opq.set_login_state(d, keep)
+            continue
+        if u["auth"] in ("refresh-expired", "token-refused"):  # #163: a refused token: a renewal can't help either
+            if not st.get("blocked"):
+                log(f"login: {name} needs " + ("a new token" if u["auth"] == "token-refused" else "/login")
+                    + f" ({u.get('error')}); nothing new starts there")
+                if not DRY:
+                    opq.set_login_state(d, {**st, "blocked": True, "how": u.get("error"), "tried_at": opq.now()})
+            usage_by_acct[name] = {**u, "login_blocked": True}
+            continue
+        if opq.now() - (st.get("tried_at") or 0) < LOGIN_RETRY:
+            continue
+        u2 = opq.usage(d, max_age=0)  # read again first: a live session on it may have renewed it meanwhile
+        if not u2.get("auth"):
+            usage_by_acct[name] = u2
+            if not DRY:
+                opq.set_login_state(d, None)
+            continue
+        if DRY:
+            log(f"would renew {name}'s login ({u2.get('error')})")
+            continue
+        ok, how = opq.refresh_login(name, cfg)
+        blocked = bool(opq.usage(d, max_age=0).get("auth"))
+        opq.set_login_state(d, {"tried_at": opq.now(), "blocked": blocked, "how": how,
+                                "poked": st.get("poked") if blocked else None})
+        usage_by_acct[name] = opq.usage(d)
+        log(f"login: {name}: {how}" + ("; still refused, so nothing new starts there until /login" if blocked else "; usage reads again"))
+
+
+def tend_login_guard(con, cfg):
+    """#430: a session that was running when the operator signed in again can write its OLD login back over the new one
+    (opq_loginguard). A hold (q account renew parked first) keeps its account's sessions parked; a sign-in that landed some
+    other way (/login in a terminal: the sign-in end date a day or more later) parks them once so they resume on the new login;
+    a date a day or more EARLIER means an old login was written back: its sessions are parked and the operator is told once."""
+    import opq_loginguard as lg
+    for a in opq.accounts():
+        name, d = a["name"], a["dir"]
+        if a.get("seat") or opq.plat.has_token(d):
+            continue  # a pool seat or a one-year token has no sign-in to protect
+        why = None
+        h = lg.held(name)
+        if h:
+            why = f"login: {h.get('why') or 'signing in again'}"
+        ev = None if DRY else lg.note_login(name, d)
+        if ev == "new":
+            log(f"login: {name} signed in again outside the queue: its sessions are parked once, to resume on the new sign-in")
+            why = why or f"login: {name} signed in again; resuming on the new sign-in"
+        elif ev == "back":
+            log(f"login: {name}'s sign-in date went BACK: an older login was written over a newer one")
+            why = why or f"login: {name}'s sign-in was overwritten by an older session"
+            key = f"login_back:{name}:{int(time.time() // 86400)}"
+            if not DRY and not opq.kv_get(con, key):
+                opq.front_add(con, f"{name}'s sign-in was overwritten by an older Claude session (its end date went back). Its queue sessions are "
+                                   f"parked. Sign in again with q account renew {name}; it parks sessions first, and close your own open Claude "
+                                   "sessions on that account before you do. Tell the operator once, in one line.", urgent=True)
+                opq.kv_set(con, key, "1")
+        if not why:
+            continue
+        for t in live_tasks(con):
+            if t["session_account"] == name:
+                pause(con, t, why)
+
+
+# ── 1c. the credential watch (#163) ───────────────────────────────────────────────────────────
+# Sign-ins end about four weeks after signing in, used or not (main died 15 Nov 11:32; the tick noticed at 11:38, after the
+# fact); a one-year token ends a year after it was made, or when it's refused. Every tick reads each account's end date
+# (opq_seats, the original's watch) and says it once at 5 days, once at 1 day and once when it's dead: on the "for you" list
+# (urgent from 1 day on), on Needs you and on the account's row (both read opq.credential live). A new sign-in or token
+# re-arms the levels. The state is STATE_DIR/credential-alerts.json.
+
+def tend_link(con, cfg):
+    """#197: the phone link (opq_remote), on by default wherever its private network is logged in here (the operator,
+    20 Nov: nothing to do but turn it on in the phone). Each tick: the forward is put back if it dropped (a reboot that
+    lost it, its daemon reset), left alone when 443 forwards elsewhere, nothing at all without it. A change of state goes
+    in the log once; the address goes on the "for you" list the first time the link is up for a name, and the one step
+    left (a permission, a step in its admin console) once too."""
+    import opq_remote
+    e = opq_remote.ensure(con, cfg, dry=DRY)
+    key = f"{e['state']}|{e['host']}"
+    if e["did"] or opq.kv_get(con, "link_state") != key:
+        log(f"phone link: {e['line']}" + (f" ({'would have ' if DRY else ''}{e['did']})" if e["did"] else "")
+            + (f"; next: {e['next']}" if e["state"] not in ("up", "off", "absent") else ""))
+        if not DRY:
+            opq.kv_set(con, "link_state", key)
+    if DRY:
+        return
+    if e["state"] == "up" and opq.kv_get(con, "link_told") != e["host"]:
+        opq.front_add(con, f"the phone link is on: https://{e['host']}. Tell the operator once, in one line: {e['next']} "
+                           "That opens Varys's phone app. q remote off turns it off.")
+        opq.kv_set(con, "link_told", e["host"])
+    elif e["state"] in ("denied", "failed") and opq.kv_get(con, "link_told") != key:
+        opq.front_add(con, f"the phone link needs one step on this computer: {e['next']} Tell the operator once, in one line.")
+        opq.kv_set(con, "link_told", key)
+
+
+def watch_credentials(con, cfg, usage_by_acct, now=None):
+    """Each account's sign-in or token, once per level per credential: 5 days, 1 day, dead (CREDENTIAL_WARN_DAYS)."""
+    import opq_seats
+    return opq_seats.run_watch(con, cfg, usage_by_acct, now=now, dry=DRY, log=log)
+
+
+# ── 2 & 3. limits and the machine ─────────────────────────────────────────────────────────────
+
+def live_tasks(con):
+    return opq.live_tasks(con)
+
+
+def enforce_limits(con, cfg, usage_by_acct):
+    for a in opq.accounts():
+        pol = opq.usage_policy(a["name"], usage_by_acct.get(a["name"]) or {}, cfg)
+        if not pol["hard"]:
+            continue
+        for t in live_tasks(con):
+            if t["session_account"] == a["name"]:
+                pause(con, t, pol["why"])
+
+
+def enforce_machine(con, cfg, res, rules=None):
+    """#70: when a pause rule fired (opq.guard_rules), pause queue sessions in the guard's order (opq.pause_order): work
+    that isn't P0 or "now" first, the lowest priority first, then the newest by its first start. P0 and "now" work only
+    when nothing lower runs, and never for the stall rule. Free memory short: until the memory the paused ones give back
+    brings it over the pause line, at most MACHINE_PAUSES a tick (the next tick sees again). The stall rule: one a tick.
+    Each pause's event names the rule, the choice and what was left alone."""
+    rules = rules if rules is not None else opq.guard_rules(res, cfg)
+    rule = opq.fired_rule(rules, "pause")
+    if not rule:
+        return
+    live = live_tasks(con)
+    if not live:
+        return
+    order = opq.pause_order(live)
+    low = [t for t in order if not opq.kept_back(t)]
+    kept = [t for t in order if opq.kept_back(t)]
+    if rule["key"] == "stall_pause":
+        if not low:
+            log(f"machine: {rule['why']}; only P0 / \"now\" work runs, which the stall rule never pauses")
+            return
+        pick, most = low, 1
+    else:
+        pick, most = (low or kept), MACHINE_PAUSES
+    ml = opq.memory_lines(res, cfg)
+    total = ml["total_gb"] or 1
+    free = float(res.get("mem_avail_gb") or 0)
+    for n, t in enumerate(pick[:most]):
+        pause(con, t, f"machine: {rule['why']}", pause_detail(rule["rule"], t, pick[n:], kept if pick is low else []))
+        free += opq.session_mem_gb(t["session"])
+        if rule["key"] == "stall_pause" or 100 * free / total >= ml["pause_pct"]:
+            break
+
+
+def pause_detail(rule_sentence: str, t, candidates: list, untouched: list, room_for=None) -> str:
+    """'Rule: … Chosen: … Not touched: …': why this session, in the words of the guard's rules (#70)."""
+    p = opq.prio_of(t)
+    same = [x for x in candidates if opq.prio_of(x) == p and opq.kept_back(x) == opq.kept_back(t)]
+    of = f"the newest of {len(same)}" if len(same) > 1 else "the only one"
+    if opq.kept_back(t):
+        chosen = f"P0 work, since nothing lower runs; {of}" if p == 0 else f'"now" work (P{p}), since nothing lower runs; {of}'
+    else:
+        chosen = f"the lowest priority running (P{p}), {of}"
+    lead = f"To make room for {opq.task_tag(room_for)}: {rule_sentence}." if room_for is not None else f"Rule: {rule_sentence}."
+    out = f"{lead} Chosen: {chosen}."
+    if untouched:
+        out += " Not touched: " + ", ".join(opq.task_tag(x) for x in sorted(untouched, key=lambda x: x["id"])) + "."
+    return out
+
+
+MACHINE_PAUSES = 2  # queue sessions paused at most a tick for memory (7 Nov: one a tick wasn't enough)
+
+
+def apply_caps(con, cfg):
+    """#57: each queue session's kernel cap (slowed at SESSION_MEM_HIGH_PCT of RAM, its biggest process stopped at
+    SESSION_MEM_MAX_PCT, swap at most SESSION_SWAP_MAX_PCT) and all of them together (varys-queue.slice), set again
+    when the settings changed; a session started before #57 (still in tmux's own scope) is capped where it is. Not on a
+    computer without systemd cgroups (opq.caps_state): there the guard lines are the only protection.
+    #73: each session's limits follow its task (tasks.session): P0 and "now" work SESSION_P0_MEM_X times the lines, and
+    with the cpu controller a CPU weight by priority (SESSION_CPU_WEIGHTS) and any quota (SESSION_CPU_QUOTA); a priority
+    changed since the last tick moves them. A lower stop line steps down only as the session's use allows (opq.scope_plan)."""
+    if not opq.caps_state()["available"]:
+        return
+    for line in opq.apply_limits(con, cfg, run=rc):
+        log(line)
+    pool, pw = opq.pool_state(cfg), opq.pool_caps(cfg)
+    if (pool["high"], pool["max"]) != (pw["high"], pw["max"]):
+        pv = [f"MemoryHigh={opq.systemd_size(pw['high'])}", f"MemoryMax={opq.systemd_size(pw['max'])}"]
+        r = rc(["systemctl", "--user", "set-property", "--runtime", opq.QUEUE_SLICE, *pv])
+        log(f"memory cap: {opq.QUEUE_SLICE} → " + " ".join(pv) + ("" if r.returncode == 0 else f" failed: {(r.stderr or r.stdout).strip()[-200:]}"))
+
+
+def note_kills(con):
+    """A queue session whose cap stopped a process (the kernel's oom_kill in its scope): one event on its task, so the
+    timeline says so. Claude itself carries on and sees its command fail."""
+    if not opq.caps_state()["available"]:
+        return
+    for name, pane in opq.open_sessions().items():
+        if opq.session_role(name) not in ("worker", "planner"):
+            continue
+        cap = opq.cgroup_cap(opq.plat.cgroup_of(pane))
+        if not cap or not cap["kills"]:
+            continue
+        key = f"kills:{cap['unit']}"
+        seen = int(opq.kv_get(con, key, 0) or 0)
+        if cap["kills"] <= seen:
+            continue
+        n = cap["kills"] - seen
+        t = con.execute("SELECT id FROM tasks WHERE session=?", (name,)).fetchone()
+        text = (f"its memory cap stopped {n} process{'es' if n > 1 else ''} (the biggest, at {opq.fmt_gb(cap['max_gb'])} GB); "
+                "the session carries on")
+        log(f"{name}: {text}")
+        if not DRY:
+            opq.kv_set(con, key, cap["kills"])
+            opq.kv_set(con, f"killed_at:{cap['unit']}", opq.now())
+            opq.event(con, t["id"] if t else None, "mem-cap", text, "dispatcher")
+
+
+def note_throttle(con):
+    """#70: each queue session's memory.events "high" count, once a tick (opq.note_throttle): a session counts as slowed
+    by its own cap while that count goes up. Never stops a tick."""
+    if not opq.caps_state()["available"]:
+        return
+    counts = {}
+    for sc in opq.queue_scopes():
+        if sc["unit"]:
+            c = opq.plat.read_cgroup(sc["path"])
+            if c:
+                counts[sc["unit"]] = int((c.get("events") or {}).get("high", 0))
+    if not DRY:
+        opq.note_throttle(con, counts)
+
+
+# ── 4. godfather ──────────────────────────────────────────────────────────────────────────────
+
+def godfather_env():
+    return {"OPQ_UNATTENDED": "1", "OPQ_ROLE": "godfather", "OPQ_SESSION": GF}
+
+
+def shut_down(con) -> bool:
+    return bool(opq.kv_get(con, "shutdown"))
+
+
+def ensure_godfather(con, cfg, force: bool = False) -> dict | None:
+    """Varys's session, started (resuming its conversation) when it's down: by a tick at most once every 10
+    minutes and never while shut down; forced (`--godfather-now`) at most once a minute. One start at a time."""
+    opq.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with portable.locked(opq.STATE_DIR / "godfather-start.lock"):
+        return _ensure_godfather(con, cfg, force)
+
+
+def _ensure_godfather(con, cfg, force: bool) -> dict | None:
+    if "q-chief" in opq.open_sessions():  # the first release's orchestrator; Varys replaces it
+        log("retiring q-chief: Varys takes over")
+        if not DRY:
+            sessions.close("q-chief")
+    s = opq.claude_in(GF)
+    if s and s.get("status") == "starting":
+        created = sessions.created(GF)
+        if created and opq.now() - created > 180:
+            log(f"godfather: stuck at startup for 3+ min; its screen:\n{pane_tail(GF)}")
+            if not DRY:
+                sessions.close(GF)
+        return None
+    if s:
+        return s
+    if force:
+        forced = float(opq.kv_get(con, "godfather_force_at", 0) or 0)
+        if opq.now() - forced < 60:
+            print(f"godfather: a start was forced {int(opq.now() - forced)}s ago; at most one a minute")
+            return None
+        if not DRY:
+            opq.kv_set(con, "godfather_force_at", opq.now())
+    else:
+        if shut_down(con):
+            return None
+        last = float(opq.kv_get(con, "godfather_start_at", 0) or 0)
+        if opq.now() - last < 600:
+            return None
+    if not opq.GODFATHER_DIR.is_dir():
+        log("godfather: no folder yet (run install.sh)")
+        return None
+    acct = cfg["GODFATHER_ACCOUNT"]
+    if not DRY:
+        opq.kv_set(con, "godfather_start_at", opq.now())
+    base = [str(opq.BIN / "rc-new"), GF, "--dir", str(opq.GODFATHER_DIR), "--trust",
+            "--permission-mode", "bypassPermissions", "--settings", str(opq.WORKER_SETTINGS), "--model", cfg["GODFATHER_MODEL"]]
+    hello = ("[queue] You've been restarted. The snapshot above is the queue as it stands; check NOTEBOOK.md (In flight). What's on "
+             "the operator's \"for you\" list comes with their next message: don't announce it now.")
+    r = None
+    kind = "fresh"
+    if opq.kv_get(con, "godfather_has_history") == "1":
+        r = rc(base + ["--resume", GF, "--prompt", hello], acct, godfather_env())
+        kind = "resume"
+        if r.returncode != 0:
+            log(f"godfather: resume failed ({(r.stderr or r.stdout).strip()[-200:]}); starting fresh")
+            r, kind = None, "fresh"
+    if r is None:
+        r = rc(base + ["--prompt", "[queue] First start. Read CLAUDE.md and NOTEBOOK.md; the snapshot above is the queue. "
+                       "Then handle anything waiting and tell the operator in one line that you're up."], acct, godfather_env())
+    if r.returncode == 0:
+        if not DRY:
+            opq.kv_set(con, "godfather_has_history", "1")
+            opq.kv_set(con, "godfather_start_kind", kind)  # the dashboard's "resuming its conversation" (#51)
+        log(f"godfather started on {acct}" + (" (now: the app was opened)" if force else ""))
+    else:
+        log(f"godfather failed to start: {(r.stderr or r.stdout).strip()[-300:]}")
+    return None  # give it a tick to come up before poking it
+
+
+# ── 5. launch ─────────────────────────────────────────────────────────────────────────────────
+
+# #163: what a session on a one-year-token seat is told it can't do (nothing on a sign-in account)
+SEAT_NOTE = ("ON A ONE-YEAR-TOKEN SEAT: this session runs on @@ACCOUNT@@, which signs in with a one-year token. It has no "
+             "claude.ai connectors (Docs, Drive, claude.ai Slack, Gmail …) and no Remote Control. If the work needs one, don't "
+             "work around it: `q set @@ID@@ login_only=1`, then park saying so (it restarts on a sign-in account). Never print "
+             "the environment (env, printenv) or an account folder's settings.json: they hold the token.\n")
+
+
+def fill(tpl_name: str, t, con=None, acct: str | None = None) -> str:
+    tpl = (opq.SKILL_DIR / "scripts" / tpl_name).read_text()
+    seat = SEAT_NOTE.replace("@@ACCOUNT@@", acct) if acct and opq.is_token_account(acct) else ""
+    tpl = tpl.replace("@@SEAT@@\n", seat).replace("@@SEAT@@", seat)
+    # who reads what the session writes, in the operator's language level (#59); nothing for technical
+    reg = opq.register_brief(opq.register_of(), "planner" if tpl_name.startswith("planner") else "worker")
+    tpl = tpl.replace("@@REGISTER@@\n", reg + "\n" if reg else "").replace("@@REGISTER@@", reg)
+    # its workspace's tracker (what the briefs say about beads, or nothing) and how it makes changes (#43)
+    for k, v in opq.workspace_texts(con or opq.db(), t).items():
+        tpl = tpl.replace(f"@@{k}@@", v)
+    try:  # #69: what the knowledge base holds on the people and projects this task names (≤ 25 lines; nothing if none)
+        import opq_kb
+        kb = opq_kb.brief_block(con or opq.db(), t)
+    except Exception as e:  # noqa: BLE001 — a brief is never held up by the KB
+        log(f"#{t['id']}: kb block: {type(e).__name__}: {e}")
+        kb = ""
+    tpl = tpl.replace("@@KB@@\n", kb + "\n\n" if kb else "").replace("@@KB@@", kb)
+    return (tpl.replace("@@ID@@", str(t["id"])).replace("@@TITLE@@", t["title"])
+            .replace("@@STAKE@@", t["stake"] or "?").replace("@@SIZE@@", t["size"] or "?")
+            .replace("@@HANDS@@", t["hands"] or "solo").replace("@@DUE@@", t["due"] or "none")
+            .replace("@@PLANS@@", str(opq.DATA_DIR / "plans"))
+            .replace("@@BRIEF@@", (t["brief"] or t["body"]).strip()))
+
+
+def accounts_view(con, cfg, presence_state, usage_by_acct):
+    """Each account's room for new work: moved to opq_pickup (#137), which the Schedule view reads too."""
+    return opq_pickup.accounts_view(con, cfg, presence_state, usage_by_acct)
+
+
+# A first message longer than this goes through a file: rc-new puts --prompt inside a tmux command, and
+# tmux refuses a long one ("command too long": #9 three times and #10 once on 3 Nov, with 11-12k briefs;
+# #8's 8.9k worked). The session gets a short pointer that keeps the brief's "[Queue task …]" header. 7000 since #134
+# (the card fields made the worker brief longer; still well under the 8.9k that worked).
+PROMPT_INLINE_MAX = 7000
+
+
+# #263: a ' costs about 13 bytes on that command line (quoted for the login shell, then for the session); tmux takes
+# about 16 KB in all (measured 27 Nov: 16,055 bytes went, 17,055 didn't), and the environment and flags need room too.
+PROMPT_QUOTED_MAX = 12000
+
+
+def prompt_arg(t, role: str, text: str) -> str:
+    """The --prompt to pass: the text itself, or for a long one (or one full of quotes), a pointer to a file holding it."""
+    if len(text) <= PROMPT_INLINE_MAX and len(text) + 12 * text.count("'") <= PROMPT_QUOTED_MAX:
+        return text
+    path = opq.DATA_DIR / "briefs" / f"{t['id']}-{role}-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    if not DRY:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o600)
+    head = text.split("]", 1)[0] + "]" if text.startswith("[") and "]" in text[:200] else "[queue]"
+    what = "brief" if head.startswith("[Queue task") else "message"
+    return (f"{head} Your {what} is long ({len(text):,} characters), so it is in a file: {path} . Read that whole file "
+            f"now and follow it exactly, as if it had been typed here: it is your full {what}.")
+
+
+def launch_name(t) -> str:
+    """The background session's name the next launch of this task uses."""
+    planner = t["status"] == "inbox"
+    if t["resume_prompt"] and t["session"]:
+        return t["session"]
+    return f"{'p' if planner else 'q'}{t['id']}-{opq.slug(t['title'])}"
+
+
+def kill_session(name: str):
+    sessions.close(name)
+
+
+def cap_flags(cfg, t=None) -> list[str]:
+    """rc-new's memory-cap flags for a planner or worker (#57): its own scope in the queue's slice, slowed at
+    SESSION_MEM_HIGH_PCT of RAM, its biggest process stopped at SESSION_MEM_MAX_PCT. Never for Varys, the
+    publisher or the operator's sessions; none where this computer can't cap (the guards are the protection there).
+    #73: the task's own limits (P0 and "now" ×SESSION_P0_MEM_X), and with the cpu controller its CPU weight and quota."""
+    cs = opq.caps_state()
+    if not cs["available"]:
+        return []
+    c = opq.session_caps(cfg, None, t)
+    out = ["--slice", opq.QUEUE_SLICE, "--mem-high", opq.systemd_size(c["high"]), "--mem-max", opq.systemd_size(c["max"]),
+           "--swap-max", opq.systemd_size(c["swap"])]
+    if cs.get("cpu"):
+        cpu = opq.session_cpu(cfg, t)
+        out += (["--cpu-weight", str(cpu["weight"])] if cpu["weight"] else []) + (["--cpu-quota", cpu["quota"]] if cpu["quota"] else [])
+    return out
+
+
+_EFFORT_OK: list = []
+
+
+def effort_flag(level: str) -> list:
+    """#316: ["--effort", level] when the installed rc-new knows the flag (asked once), else nothing: an older rc-new
+    would refuse the launch, and a session on its account's own effort is better than none."""
+    if not _EFFORT_OK:
+        try:
+            r = subprocess.run([str(opq.BIN / "rc-new"), "--help"], capture_output=True, text=True, timeout=20)
+            _EFFORT_OK.append("--effort" in (r.stdout + r.stderr))
+        except (OSError, subprocess.SubprocessError):
+            _EFFORT_OK.append(False)
+    return ["--effort", level] if _EFFORT_OK[0] else []
+
+
+def launch(con, cfg, t, acct) -> bool:
+    planner = t["status"] == "inbox"
+    resuming = bool(t["resume_prompt"] and t["session"])
+    name = launch_name(t)
+    if name in opq.open_sessions():
+        log(f"#{t['id']}: {name} is still open; waiting for it to close")
+        LAUNCH_WHY[t["id"]] = f"its session {name} is still open"
+        return False
+    model = t["model"] if (t["model"] and not planner) else cfg["PLANNER_MODEL" if planner else "WORKER_MODEL"]
+    folder = opq.task_folder(con, t)  # its --dir, else its workspace's folder (#43)
+    cmd = [str(opq.BIN / "rc-new"), name, "--dir", folder,
+           "--permission-mode", "bypassPermissions", "--settings", str(opq.WORKER_SETTINGS), "--model", model]
+    cmd += effort_flag(opq.effort_for(cfg, "planner" if planner else "worker", t))  # #316
+    if opq.trusted_folder(folder, cfg, con):  # #11 sat at "trust this folder?" for 50 min (p11, 3 Nov)
+        cmd.append("--trust")
+    cmd += cap_flags(cfg, t)
+    brief = fill("planner-brief.md" if planner else "worker-brief.md", t, con, acct)
+    role = "planner" if planner else "worker"
+    cmd += (["--resume", name, "--prompt", prompt_arg(t, role, t["resume_prompt"])] if resuming
+            else ["--prompt", prompt_arg(t, role, brief)])
+    env = {"OPQ_UNATTENDED": "1", "OPQ_TASK": str(t["id"]), "OPQ_ROLE": "planner" if planner else "worker", "OPQ_SESSION": name}
+    vseat = next((a.get("seat") for a in opq.accounts() if a["name"] == acct), None)
+    if vseat and not DRY:  # #334: a Vampire seat is leased now, its token goes in the folder the session starts in
+        import opq_vampire
+        ok, why = opq_vampire.ensure(acct, opq.account_dir(acct), vseat)
+        if not ok:
+            log(f"#{t['id']}: {why}")
+            LAUNCH_WHY[t["id"]] = why
+            return False
+    if planner and not DRY:
+        (opq.DATA_DIR / "plans").mkdir(parents=True, exist_ok=True)
+    r = rc(cmd, acct, env)
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout).strip()[-400:]
+        log(f"#{t['id']}: launch on {acct} failed: {err}")
+        LAUNCH_WHY[t["id"]] = f"launch on {acct} failed: {err.splitlines()[0][:120] if err else '?'}"
+        if not DRY:
+            opq.event(con, t["id"], "launch-failed", err, "dispatcher")
+            fails = int(opq.kv_get(con, f"launchfails:{t['id']}", 0) or 0) + 1  # #263: its own count, not attempts
+            opq.kv_set(con, f"launchfails:{t['id']}", fails)
+            if r.returncode == 2:
+                # rc-new stopped at a question in the terminal (folder trust, the bypass-mode warning) and left the
+                # session open, so every later launch would wait on it: close it and ask the operator
+                kill_session(name)
+                retry = (f"q set {t['id']} status=inbox (its plan is written again)" if planner
+                         else f"q answer {t['id']} \"carry on\"")
+                opq.update(con, t["id"], status="parked", park_reason=(
+                    f"Couldn't start: Claude asked a question at startup in {folder} (a 'trust this folder?' or bypass-mode "
+                    f"prompt), so the session was closed. If the folder is yours, add it (or a folder above it) to TRUST_DIRS "
+                    f"in ~/.config/varys/config, or answer the question once in a terminal there; then {retry}.\n"
+                    f"Its screen:\n{err}"))
+                opq.event(con, t["id"], "parked", "a question at startup (trust)", "dispatcher")
+            elif fails >= 3:
+                opq.kv_set(con, f"launchfails:{t['id']}", 0)
+                opq.update(con, t["id"], status="parked", park_reason=f"Couldn't start a session 3 times. Last error:\n{err}")
+        return False
+    what = "planner" if planner else "worker"
+    log(f"#{t['id']} {what} {'resumed' if resuming else 'started'} as {name} on {acct} ({model})")
+    if not DRY:
+        if resuming:
+            opq.refresh_approvals(con, t)  # it may have waited in Up next since the operator approved its steps
+        # #70: a resume keeps the run's first start (the guard's "newest") and whether the operator started it "now"
+        first = (t["run_started_at"] or t["started_at"]) if resuming else None
+        opq.update(con, t["id"], status="planning" if planner else "running", session=name, session_account=acct,
+                   started_at=opq.now(), attempts=t["attempts"] + 1, nudged_at=None, resume_prompt=None, carry_on=None,
+                   poked_at=None, hold=None, now_flag=0, progress=None if not resuming else t["progress"],
+                   run_started_at=first or opq.now(),
+                   started_now=1 if (t["now_flag"] or (resuming and t["started_now"])) else 0)
+        opq.kv_set(con, f"launchfails:{t['id']}", 0)
+        opq.kv_set(con, f"nudges:{t['id']}", 0)   # #263: a resume starts with no nudges used up
+        opq.kv_set(con, f"wait:{t['id']}", "")
+        opq.event(con, t["id"], f"{what}-{'resumed' if resuming else 'started'}", f"{name} on {acct} ({model})", "dispatcher")
+    return True
+
+
+# What the queue may start: plans for new tasks, and approved work. Hands never set (NULL) counts as solo:
+# an approval hands the work to the queue (on 3 Nov #7/#8/#10 sat approved with hands NULL, skipped silently).
+STARTABLE_SQL = ("COALESCE(held,0)=0 AND ((status='inbox' AND COALESCE(hands,'')!='mine') "
+                 "OR (status='ready' AND COALESCE(hands,'solo') IN ('solo','review')))")
+goes_past = opq_pickup.goes_past  # #70: P0 and "now" work go past the soft holds
+
+
+def dispatch(con, cfg, view, rules) -> int:
+    """Start what can start (#137): opq.pickup() decides, the rows whose `next` names an account are launched, nothing
+    else, so the Schedule view's green rows are exactly what starts. #70: P0 and "now" work go past the soft rules;
+    nothing goes past free memory, disk or the queue's slice, but for P0 / "now" work those make room by pausing lower
+    work. A launch that fails leaves its slot free until the next tick. Returns the free slots left (for the log)."""
+    p = opq_pickup.pickup(con, cfg, view, rules, paused=False, shutdown=False)
+    line = p["line"]
+    # waiting for their time (the window, or "after #M"); a plan waiting for the operator's OK isn't the queue's to start
+    waiting = [r for r in line if not r["go"] and r["status"] != "plan_ready"]
+    note = "; ".join(f"#{r['id']} {r['sched']}" for r in waiting)
+    if note != (opq.kv_get(con, "sched_waiting") or ""):
+        if note:
+            log(f"waiting for their time: {note}")
+        if not DRY:
+            opq.kv_set(con, "sched_waiting", note)
+    todo = [r for r in line if r["go"]]
+    level = p["rules"]["machine"]["level"]
+    hold, soft_hold = p["rules"]["hold"], p["rules"]["soft_hold"]
+    hard = [x for x in rules if x["fired"] and (x["group"] == "pause" or not x["soft"])]
+    if hard:
+        make_room(con, cfg, [opq.get_task(con, r["id"]) for r in todo], hard, view)
+    if not DRY:
+        opq.kv_set(con, "launch_hold", hold or (soft_hold + ' (P0 and "now" still start)' if soft_hold else ""))
+    tick = {"free": {v["name"]: v["cap"] for v in view}, "hold": hold, "level": level,
+            "accounts": {v["name"]: {"launch": v["policy"]["launch"], "why": v["policy"].get("why", ""),
+                                     **({"usage_error": (v.get("usage") or {}).get("error", "")[:120]}
+                                        if v.get("usage") and not v["usage"].get("ok") else {})} for v in view},
+            "waiting": {r["id"]: r["sched"] for r in waiting}, "todo": [r["id"] for r in todo], "launched": [], "not_started": {}}
+    if hold:
+        if todo:
+            log(f"holding {len(todo)} task(s): {hold}")
+        tick["not_started"] = {r["id"]: hold for r in todo}
+        record_tick(tick)
+        return 0
+    room = {v["name"]: v for v in view}
+    for r in todo:
+        if not r["next"]:
+            tick["not_started"][r["id"]] = r["held_by"]
+            continue
+        t = opq.get_task(con, r["id"])
+        if launch(con, cfg, t, r["next"]):
+            room[r["next"]]["cap"] -= 1
+            tick["launched"].append(r["id"])
+        else:
+            tick["not_started"][r["id"]] = LAUNCH_WHY.pop(r["id"], f"launch on {r['next']} didn't go through")
+    record_tick(tick)
+    return sum(v["cap"] for v in view)
+
+
+def make_room(con, cfg, todo, hard, view):
+    """#70 option 1, approved: P0 or "now" work held by free memory or the queue's slice while lower work runs: pause the
+    first of that lower work in the guard's order (the lowest priority, the newest), one a tick; the held work starts
+    once there's room. Not for a pause rule (enforce_machine does that), the disk, or work no account would take."""
+    if any(x["group"] == "pause" for x in hard) or not any(x["key"] in ("free_hold", "pool") for x in hard):
+        return
+    waiting = [t for t in todo if goes_past(t)]
+    if not waiting or not any(v["policy"]["launch"] for v in view):
+        return
+    first = waiting[0]
+    low = [t for t in opq.pause_order(live_tasks(con)) if not opq.kept_back(t) and opq.prio_of(t) > opq.prio_of(first)]
+    if not low:
+        return
+    rule = next(x for x in hard if x["key"] in ("free_hold", "pool"))
+    t = low[0]
+    pause(con, t, f"machine: making room for #{first['id']} (P{opq.prio_of(first)}{' now' if first['now_flag'] else ''}): {rule['why']}",
+          pause_detail(rule["rule"], t, low, [], room_for=first) + " One a tick at most.")
+
+
+prefer_workspace_account = opq_pickup.prefer_workspace_account  # #43: moved to opq_pickup with the line (#137)
+
+
+LAUNCH_WHY: dict = {}   # why launch() didn't start a task this tick, for the tick record
+LAST_TICK: dict = {}    # #328: this tick's record (free slots, waiting, hold), for the heartbeat's look at work to act on
+TICKS_MAX = 5 * 1024 * 1024
+
+
+def record_tick(tick: dict):
+    """One line per tick in ticks.jsonl (`q perf` / `q misses` read it): free slots per account, the hold,
+    each waiting task and why, what started and why the rest didn't. Capped at 5 MB (one older file kept).
+    Never stops a tick."""
+    LAST_TICK.clear()
+    LAST_TICK.update(tick)
+    if DRY:
+        return
+    try:
+        p = opq.STATE_DIR / "ticks.jsonl"
+        if p.exists() and p.stat().st_size > TICKS_MAX:
+            p.replace(p.with_name("ticks.jsonl.1"))
+        with open(p, "a") as f:
+            f.write(json.dumps({"at": round(opq.now(), 1), **tick}, default=str) + "\n")
+    except Exception as e:  # noqa: BLE001 — a record is never worth a broken tick
+        log(f"tick record failed: {type(e).__name__}: {e}")
+
+
+# ── 6. awake ──────────────────────────────────────────────────────────────────────────────────
+
+def keep_awake(con, cfg, paused):
+    live = con.execute(f"SELECT COUNT(*) FROM tasks WHERE status IN {LIVE}").fetchone()[0]
+    waiting = con.execute(f"SELECT COUNT(*) FROM tasks WHERE {STARTABLE_SQL}").fetchone()[0]
+    want = cfg["SLEEP_INHIBIT"] == "on" and (live > 0 or (waiting > 0 and not paused))
+    active = opq.plat.awake_active(opq.STATE_DIR)
+    if want and not active:
+        log(f"holding off sleep: {live} session(s) in flight, {waiting} waiting")
+        if not DRY:
+            opq.plat.awake_start(opq.STATE_DIR)
+    elif not want and active:
+        log("queue idle: sleep allowed again")
+        if not DRY:
+            opq.plat.awake_stop(opq.STATE_DIR)
+
+
+# ── 7. the "for you" list and the back office (#62) ───────────────────────────────────────────
+# Nothing routine is typed into Varys's chat. route() puts each item, once, on a list: the operator's ("for you": plans, questions, reminders, a Slack
+# watch that ended, a dead login, the welcome-back) or the back office's (reviews, Slack watch checks, misses; the
+# schedules put their asks there themselves). deliver_front() types into Varys only at a pause; tend_backoffice()
+# runs varys-back for the rest.
+
+URGENT_GAP = 20     # an urgent item waits until the operator's last line in Varys's chat is this old (seconds)
+QUIET_SHOWN = 3     # items a quiet line names; the rest are "on the dashboard"
+BACK_BATCH = 6      # items handed to the back office at once
+
+
+def urgent_task(t) -> bool:
+    """A task whose waiting step reaches the operator at once: "now", P0, or a fire."""
+    return bool(t["now_flag"]) or opq.prio_of(t) == 0 or t["stake"] == "fire"
+
+
+def slack_wake_here(con, t, w) -> str | None:
+    """#222: a task waiting on someone's Slack message, looked for in the tick (opq_slack.look_wake): what happened, or
+    None when the Slack key can't do it (then the back office looks, and Varys hears once why)."""
+    import opq_slack
+    ts = opq.now()
+    what = f"the Slack watch on #{t['id']} goes to the back office (a model) instead"
+    try:
+        if not opq_slack.read_keys(opq_slack.key_file()).get("user"):
+            raise opq_slack.SlackError(f"no SLACK_USER_TOKEN line in {opq_slack._home(opq_slack.key_file())}", "no_key", 1)
+        r = opq_slack.look_wake(con, t, w, ts)
+    except opq_slack.SlackError as e:
+        if e.key_problem or isinstance(e, opq_slack.Unresolved):
+            opq_slack.warn_once(con, e, what, ts)
+            return None
+        opq.mark_asked(con, t["id"], ts)  # Slack away a while: asked again after the usual gap; the window stays
+        return f"skipped: {e}"
+    except Exception as e:  # noqa: BLE001 — a fault here never stops the watch
+        opq_slack.warn_once(con, opq_slack.SlackError(f"{type(e).__name__}: {e}", "fault"), what, ts)
+        return None
+    if r["woke"]:
+        return f"{r['hits'][0]['who']} wrote: #{t['id']} {r['woke']} ({r['how']})"
+    return f"nothing yet ({r['how']}, {len(r['new'])} new)"
+
+
+def route(con, presence_state):
+    """Every item a tick finds, once each, onto a list. Nothing is typed here."""
+    def done(sql, *args):
+        if not DRY:
+            con.execute(sql, args)
+    for t in con.execute("SELECT * FROM tasks WHERE status='plan_ready' AND poked_at IS NULL ORDER BY id").fetchall():
+        log(f"for you: plan ready #{t['id']}")
+        if not DRY:
+            opq.front_add(con, f"plan ready #{t['id']} ({t['title'][:60]}): q show {t['id']}, then put its summary to the operator in a "
+                          "line or two and ask: approve, change or drop?", task_id=t["id"], kind="plan")
+        done("UPDATE tasks SET poked_at=? WHERE id=?", opq.now(), t["id"])
+    for t in con.execute("SELECT * FROM tasks WHERE status IN ('done_check','done') AND reviewed=0 AND poked_at IS NULL ORDER BY id").fetchall():
+        log(f"back office: review #{t['id']}")
+        if not DRY:  # #374: at Done? the check is a note on the card; q ok leaves it waiting for the operator
+            opq.back_add(con, f"review finished #{t['id']} ({t['title'][:60]}): q show {t['id']}, check one claim where it's cheap (the "
+                         f"file exists, the PR is open), then q ok {t['id']} or q redo {t['id']} \"<what's missing>\". If it matters to "
+                         f"the operator: q front \"<one line>\" --task {t['id']}"
+                         + (" (it waits for the operator's OK to be done: you never close it)" if t["status"] == "done_check" else ""),
+                         "review", task_id=t["id"])
+        done("UPDATE tasks SET poked_at=? WHERE id=?", opq.now(), t["id"])
+    # #374: a finished task waits for the operator: it goes on the for-you list once per finish (Varys puts it to them; only
+    # they approve it). The heartbeat counts it with the rest.
+    for t in con.execute("SELECT t.* FROM tasks t WHERE t.status='done_check' AND NOT EXISTS (SELECT 1 FROM messages m WHERE "
+                         "m.task_id=t.id AND m.kind='done-check' AND m.at>=COALESCE(t.finished_at, 0)) ORDER BY t.id").fetchall():
+        log(f"for you: done? #{t['id']}")
+        if not DRY:
+            c = opq.done_check_card(con, t)
+            left = "; ".join(x["text"] + (f" (declined by {x['by']})" if x.get("by") else "") for x in c["left"][:3])
+            opq.front_add(con, f"done? #{t['id']} ({t['title'][:60]}): {c['outcome']}"
+                          + (f" · landed: {', '.join(c['where'])}" if c["where"] else "")
+                          + (f" · {c['missing']} is missing" if c["prod_missing"] else "") + (f" · left: {left}" if left else "")
+                          + f". It is not done until the operator says so (Approve done, or Send back with words, on the board). "
+                          "Put it to them in a line or two; never approve it or set it done yourself.", task_id=t["id"], kind="done-check")
+    for t in con.execute("SELECT t.* FROM tasks t WHERE t.status='parked' AND t.poked_at IS NULL AND NOT EXISTS "
+                         "(SELECT 1 FROM needs n WHERE n.task_id=t.id AND n.status='open') ORDER BY t.id").fetchall():
+        if (opq.get_wake(t) or {}).get("slack"):  # waiting on someone else's word, which the back office watches: when the
+            done("UPDATE tasks SET poked_at=? WHERE id=?", opq.now(), t["id"])  # watch ends, the operator hears that
+            continue
+        log(f"for you: parked question #{t['id']}")  # only the operator, or Varys on what it knows, answers
+        if not DRY:
+            q = t["ask"] or opq._first_line(t["park_reason"], 200)
+            opq.front_add(con, f"parked question #{t['id']} ({t['title'][:60]}): {q} — answer it (q answer {t['id']} \"…\") if what you "
+                          "know settles it, else it's the operator's", task_id=t["id"], kind="question")
+        done("UPDATE tasks SET poked_at=? WHERE id=?", opq.now(), t["id"])
+    for n in con.execute("SELECT n.*, t.title, t.now_flag, t.prio, t.stake FROM needs n JOIN tasks t ON t.id=n.task_id WHERE "
+                         "n.status='open' AND n.poked_at IS NULL AND t.status='parked' ORDER BY n.id").fetchall():
+        if not urgent_task(n):
+            continue  # the rest are on the dashboard's Needs you, and in the Slack DM while they're away
+        log(f"for you (urgent): #{n['task_id']} waits on the operator's yes")
+        if not DRY:
+            opq.front_add(con, f"#{n['task_id']} ({n['title'][:60]}, urgent) waits on the operator's yes: "
+                          f"{n['ask'] or opq._first_line(n['action'], 200)} (q needs; q approve {n['task_id']} only on their word)",
+                          urgent=True, task_id=n["task_id"], kind="need")
+        done("UPDATE needs SET poked_at=? WHERE id=?", opq.now(), n["id"])
+    for t, w in opq.slack_checks_due(con):
+        sl, tid = w["slack"], t["id"]
+        if not DRY:  # #222: looked for here with the Slack key (no model unless it must judge); else the back office, as before
+            here = slack_wake_here(con, t, w)
+            if here:
+                log(f"slack watch #{tid}: {here}")
+                continue
+        since = time.strftime("%-d %b %H:%M", time.localtime(w.get("checked_at") or sl["since"]))
+        log(f"back office: slack watch #{tid}")
+        if not DRY:
+            opq.back_add(con, f"slack watch #{tid} ({t['title'][:50]}): look in the operator's Slack (one search) for a message from "
+                         f"{sl['from']} since {since} about {sl['about']}; if one is about it: q woke {tid} --slack \"<their words>\" "
+                         f"--link <its link> (the operator hears it from that); if none: q wake {tid} --checked", "slack-watch", task_id=tid)
+            opq.mark_asked(con, tid)
+    # a message from before #62 (no audience) was Varys's: the operator's list
+    done("UPDATE messages SET audience='front', urgent=CASE WHEN source IN ('slack','reminder') THEN 1 ELSE 0 END "
+         "WHERE audience IS NULL AND delivered_at IS NULL")
+    import opq_seats
+    for a in opq.accounts():  # an account whose login the tick couldn't renew (tend_logins): once per time it breaks
+        st = opq.login_state(a["dir"])
+        if st.get("blocked") and not st.get("poked") and "dead" in opq_seats.sent_levels(opq.STATE_DIR, a["name"],
+                                                                                         opq_seats.credential_expiry(a["dir"])):
+            if not DRY:  # #163: the credential watch has said it (dead), with what to do
+                opq.set_login_state(a["dir"], {**st, "poked": opq.now()})
+            continue
+        if st.get("blocked") and not st.get("poked"):
+            log(f"for you (urgent): {a['name']}'s login")
+            if not DRY:
+                opq.front_add(con, f"{a['name']}'s login expired and renewing it didn't work ({st.get('how') or '?'}): nothing new starts "
+                              f"on {a['name']} (running work carries on). The operator needs /login on {a['name']} (from the phone: start "
+                              "/login in a session on that account, send them the URL, type their code in)", urgent=True, kind="login")
+                opq.set_login_state(a["dir"], {**st, "poked": opq.now()})
+    try:  # a high-severity miss still going on (q misses), once each: the back office looks into it
+        import opq_perf
+        missed = opq_perf.new_live_high(con)
+        if missed:
+            log("back office: miss " + " · ".join(line for _, line in missed)[:200])
+            if not DRY:
+                opq.back_add(con, "miss: " + " · ".join(line for _, line in missed) + " (q misses, q perf <id>; fix it if it's yours to "
+                             "fix, a loose need or a stuck hold; if the operator should know, q front \"<one line>\")", "miss")
+                opq_perf.mark_told(con, [k for k, _ in missed])
+    except Exception as e:  # noqa: BLE001 — the misses check never stops a tick
+        log(f"misses check failed: {type(e).__name__}: {e}")
+    if (opq.kv_get(con, "presence") == "away" and presence_state == "present"
+            and opq.now() - float(opq.kv_get(con, "back_digest_at", 0) or 0) > 7200):
+        # the welcome-back rides on their first message (the hook), never typed in at unlock; it reads the same rows as
+        # the dashboard's Finished list (#43). It keeps the ids it covers: once it is delivered they count as seen, so the
+        # next one says only what is newer (#132). #196: it covers what happened since they last wrote to Varys, the
+        # same mark as "status"; with no message on record, the Finished list as before
+        try:
+            import opq_since
+            sv = opq_since.view(con)
+        except Exception as e:  # noqa: BLE001 — the welcome falls back to the Finished list; the tick goes on
+            log(f"since you last wrote couldn't be read ({type(e).__name__}: {e}); the welcome is the Finished list's")
+            sv = None
+        if sv:
+            text = (f"the operator is back: before your answer, welcome them in two or three lines with what happened "
+                    f"{opq_since.heading(sv, 'since they last wrote')}: {opq_since.digest(sv)}; what's running too")
+            told = sv["seen_ids"]
+        else:
+            dig = opq.away_digest(con)
+            told = opq.unseen_ids(con) if dig else []
+            text = ("the operator is back: before your answer, welcome them in two or three lines"
+                    + (f" from what the dashboard shows them ({dig})" if dig else " (nothing finished while they were away)")
+                    + "; what's running too")
+        log("for you: the operator is back")
+        if not DRY:
+            con.execute("UPDATE messages SET delivered_at=?, via='replaced by a newer one' WHERE kind='welcome' AND delivered_at IS NULL",
+                        (opq.now(),))
+            opq.front_add(con, text, kind="welcome", ref=("seen:" + " ".join(map(str, told))) if told else None)
+            opq.kv_set(con, "back_digest_at", opq.now())
+
+
+BOX_BLIND_MAX = 600  # #198: how long no prompt box on Varys's screen (a dialog, a menu) holds the queue's lines
+
+
+def box_clear(con) -> bool:
+    """Nothing half-typed in Varys's prompt box. No box on its screen at all (a dialog such as /rc's, a menu, a start:
+    Enter would land in it and the line be lost; 20 Nov) holds the line too, BOX_BLIND_MAX at most: then as before, so a
+    screen this version can't read never stops Varys's lines for good."""
+    box = opq.prompt_box(GF)
+    if box is not None:
+        if not DRY and opq.kv_get(con, "box_blind_since"):
+            opq.kv_set(con, "box_blind_since", "")
+        return not box
+    since = float(opq.kv_get(con, "box_blind_since", 0) or 0)
+    if not since:
+        log("for you: no prompt box on Varys's screen (a dialog open?); holding its lines up to "
+            f"{BOX_BLIND_MAX // 60} min")
+        if not DRY:
+            opq.kv_set(con, "box_blind_since", opq.now())
+        return False
+    return opq.now() - since >= BOX_BLIND_MAX
+
+
+def last_line_at(con) -> float:
+    """When the operator last wrote to Varys (its hook stamps it); before the hook is installed, their last prompt
+    in any Claude session."""
+    v = opq.kv_get(con, "front_last_prompt")
+    return float(v) if v else opq.last_prompt_at()
+
+
+TYPED = [0]  # lines typed into Varys by type_front (#328: the act line waits a tick when one went)
+HEARTBEAT_SHOWN = opq.FRONT_HOOK_MAX  # items one heartbeat line names; the rest come on the next one
+PUSH_ASK = (" They're away from the desk: also send it to their phone as one PushNotification (under 200 characters, "
+            "the most useful first).")
+
+
+def deliver_front(con, gf, presence_state, cfg):
+    """The "for you" list is typed into Varys only at a pause, never into a half-typed prompt: urgent items once its
+    turn is over and the operator's last line is 20 s old; the rest once they haven't written to it for FRONT_QUIET_MIN
+    and it hasn't just spoken, as one line: the heartbeat (#198), at the desk or away, at most once every HEARTBEAT_MIN,
+    in quiet hours at the desk only; with HEARTBEAT=off, #62's quiet line, at the desk only. Otherwise they wait for the
+    operator's next message (the hook). Away, a line also asks for a phone push (HEARTBEAT_PUSH)."""
+    if not gf or gf.get("status") == "busy" or idle_secs(gf) < 15:
+        return
+    items = opq.front_pending(con)
+    if not items:
+        return  # nothing to say: nothing said, nothing logged
+    gap = opq.now() - last_line_at(con)
+    hb = opq.heartbeat(cfg)
+    away = presence_state != "present"
+    push = PUSH_ASK if away and hb["push"] else ""
+    urgent = [m for m in items if m["urgent"]]
+    if urgent:
+        if gap >= URGENT_GAP and box_clear(con):
+            type_front(con, urgent, "urgent", "[queue] " + "; ".join(opq.front_text(m, 400) for m in urgent) + "." + push)
+        return
+    hooked = bool(opq.kv_get(con, "front_last_prompt"))  # the hook has run: what rides only on a message can wait for one
+    rest = [m for m in items if not (hooked and (m["kind"] or "") in opq.HOOK_ONLY)]
+    quiet_s = float(cfg.get("FRONT_QUIET_MIN") or opq.DEFAULTS["FRONT_QUIET_MIN"]) * 60
+    if not rest or gap < quiet_s or idle_secs(gf) < quiet_s:
+        return  # mid-conversation: it rides on their next message
+    if not hb["on"]:
+        if away or not box_clear(con):
+            return
+        more = len(rest) - QUIET_SHOWN
+        type_front(con, rest, "quiet", "[queue] for you: " + " · ".join(opq.front_text(m, 160) for m in rest[:QUIET_SHOWN])
+                   + (f" · and {more} more, on the dashboard" if more > 0 else "") + ". Tell the operator in a line or two.")
+        return
+    last = float(opq.kv_get(con, "heartbeat_at", 0) or 0)
+    if away and opq.in_quiet_hours(cfg):
+        return held(con, "quiet", f"quiet hours ({hb['quiet']}), and the operator is away: {len(rest)} item(s) wait")
+    if opq.now() - last < hb["gap"]:
+        nxt = time.strftime("%H:%M", time.localtime(last + hb["gap"]))
+        return held(con, "gap", f"{len(rest)} item(s) wait; the next line from {nxt} (at most one every {opq._plain(hb['gap'] / 60)} min)")
+    if not box_clear(con):
+        return
+    shown = rest[:HEARTBEAT_SHOWN]
+    more = len(rest) - len(shown)
+    line = (f"[queue] heartbeat: {len(rest)} new for the operator: " + " · ".join(opq.front_text(m, 160) for m in shown)
+            + (f" · and {more} more on the next line" if more > 0 else "")
+            + ". Tell them in one short message, the most useful first, in their language (on voice: one item, then "
+              "\"next?\")." + push)
+    if type_front(con, shown, "heartbeat", line) and not DRY:
+        opq.kv_set(con, "heartbeat_at", opq.now())
+        opq.kv_set(con, "heartbeat_hold", "")
+
+
+def deliver_act(con, gf, cfg):
+    """#328, the heartbeat's second job: work Varys can act on itself (opq_act: needs of kinds it may approve, parks
+    that only looked stuck, idle slots, approved work held only by on-hours) goes to Varys as ONE separate
+    `[queue] heartbeat: N for you to act on: …` line, desk or away, at most every HEARTBEAT_MIN, never into a half-typed
+    prompt or a conversation (FRONT_QUIET_MIN). HEARTBEAT_ACT=off, or the heartbeat off: none. The tick never approves.
+    A back-office monitor's new item (#495) comes within a tick, not after HEARTBEAT_MIN."""
+    hb = opq.heartbeat(cfg)
+    if not (hb["on"] and hb["act"]) or not gf or gf.get("status") == "busy" or idle_secs(gf) < 15:
+        return
+    import opq_act
+    items = opq_act.signals(con, cfg, LAST_TICK)
+    if not DRY:
+        opq_act.forget_gone(con, items)
+    items = opq_act.fresh(con, items)
+    if not items:
+        return
+    quiet_s = float(cfg.get("FRONT_QUIET_MIN") or opq.DEFAULTS["FRONT_QUIET_MIN"]) * 60
+    if opq.now() - last_line_at(con) < quiet_s or idle_secs(gf) < quiet_s:
+        return
+    last = float(opq.kv_get(con, "heartbeat_act_at", 0) or 0)
+    # #495: a back-office monitor's new item (each has a fresh key, so this is once per arrival) doesn't wait out the gap:
+    # nobody else will ever tell Varys about it, and it has waited hours before
+    if (opq.now() - last < hb["gap"] and not any(i["kind"] == "f" for i in items)) or not box_clear(con):
+        return
+    text = opq_act.line(items, len(items))
+    log(f"poke godfather (act): {text[:300]}")
+    if type_message(GF, text) is False:
+        log("for you to act on: something is half-typed in Varys's prompt now; next tick")
+        return
+    if not DRY:
+        for i in items[:opq_act.ACT_SHOWN]:
+            opq.kv_set(con, "act:" + i["key"], opq.now())
+        opq.kv_set(con, "heartbeat_act_at", opq.now())
+
+
+def held(con, why: str, text: str):
+    """The heartbeat holds what waits: said in the log once each time the reason changes, not every tick."""
+    if opq.kv_get(con, "heartbeat_hold") != why:
+        log(f"heartbeat: holding: {text}")
+        if not DRY:
+            opq.kv_set(con, "heartbeat_hold", why)
+
+
+def type_front(con, items, via: str, line: str) -> bool:
+    """Type one line into Varys and mark what it carries delivered. False when it couldn't be typed (a draft
+    appeared in its prompt meanwhile): the items stay on the list for the next tick."""
+    log(f"poke godfather ({via}): {line[:300]}")
+    if type_message(GF, line) is False:
+        log("for you: something is half-typed in Varys's prompt now; next tick")
+        return False
+    TYPED[0] += 1
+    if not DRY:
+        opq.mark_delivered(con, [m["id"] for m in items], via)
+    return True
+
+
+def poke_godfather(con, gf, presence_state, cfg=None):
+    """Step 7 for Varys: route what the tick found onto the two lists, then deliver the operator's, politely."""
+    route(con, presence_state)
+    cfg = cfg or opq.config()
+    spoke = TYPED[0]
+    deliver_front(con, gf, presence_state, cfg)
+    if TYPED[0] == spoke:  # one line a tick: the operator's items first
+        try:
+            deliver_act(con, gf, cfg)
+        except Exception as e:  # noqa: BLE001 — looking for work never stops a tick
+            log(f"heartbeat (act): {type(e).__name__}: {e}")
+
+
+# ── 8. tell the operator ──────────────────────────────────────────────────────────────────────
+
+def away_digest_dm(con, cfg, presence_state):
+    """The opt-in Slack digest (#43, AWAY_DIGEST=slack; off by default): when the operator comes back after
+    AWAY_DIGEST_HOURS away, the same facts as While you were away, once. Reading it marks nothing seen."""
+    was = opq.kv_get(con, "presence")
+    if presence_state == "away" and was != "away" and not DRY:
+        opq.kv_set(con, "away_since", opq.now())
+    if (cfg.get("AWAY_DIGEST") or "off").strip().lower() != "slack" or not (was == "away" and presence_state == "present"):
+        return
+    since = float(opq.kv_get(con, "away_since", 0) or 0)
+    if not since or opq.now() - since < float(cfg.get("AWAY_DIGEST_HOURS") or 3) * 3600:
+        return
+    dig = opq.away_digest(con, person="you")  # to the operator: "you", in their language (#59)
+    if not dig:
+        return
+    text = f"{dig}.\nOpen the dashboard to see them (and mark them seen)."
+    if DRY:
+        log("would DM the away digest:\n" + text)
+    elif opq.tell_operator(text):
+        log("sent the away digest")
+
+
+def tell_operator(con, presence_state):
+    if presence_state != "away":
+        return  # at the desk, Varys tells them in its own session
+    last = float(opq.kv_get(con, "told_at", 0) or 0)
+    if opq.now() - last < 900:
+        return
+    dm = opq.operator_dm(con)  # #134: from the card fields only, never a need's text
+    if not dm:
+        return
+    try:  # #197: a paired phone had each of these as a notification when it happened (opq_push's watcher)
+        import opq_push
+        if opq_push.subs(con):
+            return
+    except Exception:  # noqa: BLE001
+        pass
+    if DRY:
+        log("would DM the operator:\n" + dm["text"])
+        return
+    if opq.tell_operator(dm["text"]):
+        log(f"told the operator about {len(dm['needs']) + len(dm['tasks'])} item(s)")
+        opq.kv_set(con, "told_at", opq.now())
+        for n in dm["needs"]:
+            con.execute("UPDATE needs SET told_at=? WHERE id=?", (opq.now(), n))
+        for t in dm["tasks"]:
+            con.execute("UPDATE tasks SET told_at=? WHERE id=?", (opq.now(), t))
+    else:
+        log("couldn't DM the operator (no Slack bot, or the send failed)")
+
+
+def flush_outbox(con, gf):
+    """The chat outbox (#51): what the operator typed while Varys was down goes out now that it's up."""
+    if not gf or gf.get("status") == "starting" or DRY:
+        return
+    try:
+        import opq_app
+        n = opq_app.flush_outbox(con)
+        if n:
+            log(f"outbox: sent {n} waiting message(s) to Varys")
+    except Exception as e:  # noqa: BLE001 — never stops a tick
+        log(f"outbox: {type(e).__name__}: {e}")
+
+
+def godfather_now() -> int:
+    """--godfather-now: one forced start of Varys (the app was opened). Not under the tick's lock: a long tick
+    mustn't hold it up; the start itself has its own lock."""
+    con = opq.db()
+    s = ensure_godfather(con, opq.config(), force=True)
+    if s:
+        print(f"godfather is already up ({s.get('status')})")
+    return 0
+
+
+def main():
+    opq.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if GF_NOW:
+        sys.exit(godfather_now())
+    try:
+        lock = portable.hold(opq.STATE_DIR / "dispatch.lock", wait=False)  # noqa: F841  held until the tick ends
+    except BlockingIOError:
+        print("another tick is running")
+        return
+    cfg = opq.config()
+    con = opq.db()
+    state, why = opq.presence()
+    usage_by_acct = {a["name"]: opq.usage(a["dir"]) for a in opq.accounts()}
+    res = opq.resources()
+    rules = opq.guard_rules(res, cfg)  # #70: one list for the tick, the dashboard, q health and --explain
+    level, lwhy = opq.resource_level(res, cfg, rules)
+    if EXPLAIN:
+        p = opq_pickup.pickup(con, cfg, accounts_view(con, cfg, state, usage_by_acct), rules, presence=(state, why))
+        if "--json" in sys.argv:  # #137: what the Schedule view reads, row for row
+            print(opq_pickup.as_json(p))
+            return
+        print(f"operator {state} ({why})")
+        print(f"machine  {level}" + (f" ({lwhy})" if lwhy else ""))
+        for x in rules:
+            mark = ("pausing" if x["group"] == "pause" else "holding") if x["fired"] else "no"
+            print(f"  {x['group']:5} {mark:8} {x['text']}: {x['now']}" + (' (P0 and "now" go past)' if x["soft"] else ""))
+        cs = opq.caps_state()
+        if cs["available"]:  # #73: the limits each session gets, and what each running one has
+            sc = opq.session_caps(cfg)
+            print(f"caps     each session slowed at {opq.fmt_gb(sc['high_gb'])} GB, stopped at {opq.fmt_gb(sc['max_gb'])} GB · "
+                  f"{opq.p0_lines_text(cfg)} · " + (opq.cpu_lines_text(cfg) if cs.get("cpu") else f"CPU limits skipped ({cs.get('cpu_why')})"))
+            rows = opq.attach_limits(con, cfg, opq.roster(con))
+            for r in rows:
+                if r.get("limits"):
+                    cap = r.get("cap") or {}
+                    has = (f"has {opq.fmt_gb(cap['high_gb'])} / {opq.fmt_gb(cap.get('max_gb') or 0)} GB" if cap.get("high_gb") else "no cap yet") + (
+                        f", CPU {cap['cpu_weight']}" if cap.get("cpu_weight") is not None else "")
+                    print(f"  {r['name']:28} {r['limits']['chip']:28} ({has})")
+        else:
+            print(f"caps     none here ({cs['why']})")
+        # #137: the line as the dispatcher will start it, from the same pickup() the tick launches from
+        for line in opq_pickup.explain_text(p):
+            print(line)
+        return
+    try:  # #197: the phone link stays up, shut down or not: the dashboard runs either way
+        tend_link(con, cfg)
+    except Exception as e:  # noqa: BLE001 — the link never stops a tick
+        log(f"phone link: {type(e).__name__}: {e}")
+    if shut_down(con):
+        # Shut down (#51): tend what's already running, start nothing, until the app is opened or q start.
+        msg = "shut down: tending running sessions only; nothing starts until Varys is opened (or q start)"
+        if opq.kv_get(con, "shutdown_noted") != opq.kv_get(con, "shutdown"):  # once in the log, not every tick
+            log(msg)
+            if not DRY:
+                opq.kv_set(con, "shutdown_noted", opq.kv_get(con, "shutdown"))
+        else:
+            print(msg)
+        tend_sessions(con, cfg, usage_by_acct)
+        enforce_limits(con, cfg, usage_by_acct)
+        enforce_machine(con, cfg, res, rules)
+        record_tick({"paused": True, "shutdown": True, "free": {}})
+        keep_awake(con, cfg, True)
+        if not DRY:
+            opq.kv_set(con, "last_tick", opq.now())
+        return
+    try:  # #334: Vampire leases: kept alive while sessions run on them, given back when idle
+        import opq_vampire
+        for line in ([] if DRY else opq_vampire.tend(opq.accounts())):
+            log(line)
+    except Exception as e:  # noqa: BLE001 — the pool never stops a tick
+        log(f"vampire: {type(e).__name__}: {e}")
+    tend_logins(con, cfg, usage_by_acct)
+    try:  # #430: a sign-in that sticks: sessions parked around a new sign-in, an old login written back noticed
+        tend_login_guard(con, cfg)
+    except Exception as e:  # noqa: BLE001 — never stops a tick
+        log(f"login guard: {type(e).__name__}: {e}")
+    try:  # #163: warn before a sign-in or token ends, not after
+        watch_credentials(con, cfg, usage_by_acct)
+    except Exception as e:  # noqa: BLE001 — the watch never stops a tick
+        log(f"credential watch: {type(e).__name__}: {e}")
+    tend_sessions(con, cfg, usage_by_acct)
+    enforce_limits(con, cfg, usage_by_acct)
+    enforce_machine(con, cfg, res, rules)
+    try:  # #57: the kernel caps, as the settings say
+        apply_caps(con, cfg)
+        note_kills(con)
+        note_throttle(con)  # #70: who their own cap slows
+    except Exception as e:  # noqa: BLE001 — never stops a tick
+        log(f"memory caps: {type(e).__name__}: {e}")
+    if not DRY:
+        for line in opq.fire_wakes(con):
+            log(f"wake: {line}")
+    for line in opq.release_holds(con, dry=DRY):  # a hold naming #N ends when #N stops (#20)
+        log(f"hold: {line}")
+    for line in opq_pickup.meet_links(con, dry=DRY):  # #137: an "after #M" link is met once #M stops; its timeline says so
+        log(f"after: {line}")
+    if not DRY:
+        for line in opq.tidy_needs(con):  # steps on dropped tasks never reach the operator (#43)
+            log(f"needs: {line}")
+        try:  # the schedules (#43): one mechanism for anything periodic or timed
+            for line in opq.run_schedules(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — a schedule never stops a tick
+            log(f"schedules: {type(e).__name__}: {e}")
+        try:  # #222: the Slack watcher in the tick (SLACK_WATCH_IN=tick): the bot's DMs and @mentions, no model
+            import opq_slack
+            for line in opq_slack.watch_tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — the watcher never stops a tick
+            log(f"slack watch: {type(e).__name__}: {e}")
+        try:  # the monitors (#125): plain queries on the timer, no model; red goes on the for-you list once
+            import opq_monitor
+            for line in opq_monitor.tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — a monitor never stops a tick
+            log(f"monitors: {type(e).__name__}: {e}")
+        try:  # #346: the operator's Google Calendar: hold expiry each tick, the pull of today and tomorrow every 10 minutes (no model)
+            import opq_cal
+            for line in opq_cal.tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — the calendar never stops a tick
+            log(f"calendar: {type(e).__name__}: {e}")
+        try:  # #263: a computer quiet 2 hours in off-hours: one card
+            import opq_nodes
+            for name in opq_nodes.tick(con, cfg):
+                log(f"node {name}: quiet 2 h in off-hours, card added")
+        except Exception as e:  # noqa: BLE001 — never stops a tick
+            log(f"nodes: {type(e).__name__}: {e}")
+        try:  # #263: stop the scopes of closed sessions, prune old scratch folders (opq_tidy)
+            import opq_tidy
+            for line in opq_tidy.tick(con, dry=DRY):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — tidying never stops a tick
+            log(f"tidy: {type(e).__name__}: {e}")
+        try:  # the knowledge base (#69): tasks linked to pages, the operator's decisions, Varys's memory folder read in
+            import opq_kb
+            for line in opq_kb.tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — the KB never stops a tick
+            log(f"kb: {type(e).__name__}: {e}")
+    gf = ensure_godfather(con, cfg)
+    flush_outbox(con, gf)
+    paused = opq.kv_get(con, "paused") == "1"
+    view = accounts_view(con, cfg, state, usage_by_acct)
+    if not paused:
+        dispatch(con, cfg, view, rules)
+    else:
+        record_tick({"paused": True, "free": {v["name"]: v["cap"] for v in view}})
+    keep_awake(con, cfg, paused)
+    try:
+        tend_publisher(con, cfg, level)
+    except Exception as e:  # noqa: BLE001  never stops a tick
+        log(f"publisher: {type(e).__name__}: {e}")
+    poke_godfather(con, gf, state, cfg)
+    try:
+        tend_backoffice(con, cfg, level)
+    except Exception as e:  # noqa: BLE001  never stops a tick
+        log(f"back office: {type(e).__name__}: {e}")
+    tell_operator(con, state)
+    away_digest_dm(con, cfg, state)
+    if not DRY:
+        opq.kv_set(con, "presence", state)
+        opq.kv_set(con, "last_tick", opq.now())
+        record_sample(usage_by_acct, res, level)
+
+
+# ── the publisher: pages made on another account, published on main (GF-29) ──────────────────
+# A queue session on the second account can't publish an Artifact (the gate sends it to `q artifact`): the
+# operator would have to log in as second to see it. While page requests wait, a small session on the
+# publishing account (the cheapest model) reads and publishes them; it is told about new ones and closed after
+# an idle while. It costs about a page's size in tokens a page; Varys's own context never sees them.
+
+def tend_publisher(con, cfg, level):
+    pending = con.execute("SELECT id FROM artifacts WHERE status='pending' ORDER BY id").fetchall()
+    acct = opq.publisher_account(cfg)
+    alive = PUB in opq.open_sessions()
+    if alive and stuck_start(PUB, opq.claude_in(PUB), "publisher"):
+        alive = False
+    if pending and not alive:
+        if level == "critical":
+            log(f"{len(pending)} page(s) to publish wait: machine critical")
+            return
+        brief = (opq.SKILL_DIR / "scripts" / "publisher-brief.md").read_text().replace("@@ACCOUNT@@", acct)
+        cmd = [str(opq.BIN / "rc-new"), PUB, "--dir", str(opq.DATA_DIR), "--permission-mode", "bypassPermissions",
+               "--settings", str(opq.WORKER_SETTINGS), "--model", cfg["PUBLISHER_MODEL"], *effort_flag(opq.effort_for(cfg, "publisher")), "--trust", "--prompt", brief]
+        r = rc(cmd, acct, {"OPQ_UNATTENDED": "1", "OPQ_ROLE": "publisher", "OPQ_SESSION": PUB})
+        if r.returncode == 0:
+            log(f"publisher started as {PUB} on {acct} ({cfg['PUBLISHER_MODEL']}) for {len(pending)} page(s)")
+            if not DRY:
+                opq.kv_set(con, "pub_told", pending[-1]["id"])
+        else:
+            log(f"publisher on {acct} didn't start: {(r.stderr or r.stdout).strip()[-200:]}")
+        return
+    if not alive:
+        return
+    s = opq.claude_in(PUB)
+    if pending:
+        newest, told = pending[-1]["id"], int(opq.kv_get(con, "pub_told") or 0)
+        if newest > told and s and s.get("status") != "busy":
+            type_message(PUB, f"[queue] {len(pending)} page(s) to publish: run q artifacts --pending")
+            if not DRY:
+                opq.kv_set(con, "pub_told", newest)
+        return
+    if s and s.get("status") != "busy" and idle_secs(s) > float(cfg["PUBLISHER_IDLE_MIN"]) * 60:
+        close(PUB, acct)
+
+
+# ── the back office (#62) ─────────────────────────────────────────────────────────────────────
+# Routine queue work, out of the operator's chat: Slack watch checks, reviews, scheduled asks and Slack checks, misses.
+# A small session on GODFATHER_ACCOUNT (the Slack connector is there) on BACKOFFICE_MODEL, in its own folder, started
+# when items wait, told about new ones, closed after BACKOFFICE_IDLE_MIN idle. Whether an item is done is read from the
+# queue (q ok, q wake --checked, q sched result …), so nothing hangs on it saying so; one not done 30 minutes after it
+# was handed goes back on its list, and after two such hand-offs it goes to Varys instead. It runs unattended
+# (OPQ_ROLE=backoffice): the gate treats it like a worker, and q refuses it the operator's decisions.
+
+SIGNALLED = ("review", "slack-watch", "schedule")  # back items whose doing shows in the queue; the rest are done once handed
+
+
+def backoffice_files():
+    """Its folder: the brief as CLAUDE.md, and fresh copies of Varys's NOTEBOOK.md and OPERATOR.md, which the brief
+    imports. Copies: an import from Varys's folder stops Claude at a question, and a copy can't be written back."""
+    d = opq.BACKOFFICE_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "CLAUDE.md").write_text((opq.SKILL_DIR / "scripts" / "backoffice-brief.md").read_text()
+                                 .replace("@@GODFATHER_DIR@@", str(opq.GODFATHER_DIR)))
+    for name in ("NOTEBOOK.md", "OPERATOR.md"):
+        src = opq.GODFATHER_DIR / name
+        try:
+            text = src.read_text()
+        except OSError:
+            text = "(none yet)\n"
+        (d / name).write_text(f"<!-- A read-only copy of {src}, made when this session started: changing it changes nothing. -->\n{text}")
+
+
+def session_age(name: str) -> float:
+    """Seconds since a background session was made (0 when unknown)."""
+    v = sessions.created(name)
+    return opq.now() - v if v else 0
+
+
+STUCK_START = 180  # a tmux session with no Claude in it this long after it was made is stuck: rc-new returns once Claude is up
+
+
+def stuck_start(name: str, s, what: str) -> bool:
+    """#109: a queue session (the back office, the publisher) whose tmux session is there but whose Claude isn't, 3+ minutes
+    after it was made: a question in its shell at startup (oh-my-zsh's update prompt, 11 Nov), or Claude exited. Closed,
+    its screen in the log, so a fresh one starts. claude_in says "starting" (never None) for a pane with no Claude
+    in it, so both count. True when it was closed."""
+    if (s and s.get("status") != "starting") or session_age(name) <= STUCK_START:
+        return False
+    log(f"{what}: {name} has no Claude in it {int(session_age(name) // 60)} min after it was made; closing it, a new one "
+        f"starts. Its screen:\n{pane_tail(name)}")
+    if not DRY:
+        kill_session(name)
+    return True
+
+
+def close_back(con, m, what: str):
+    log(f"back office: {what}")
+    if not DRY:
+        con.execute("UPDATE messages SET delivered_at=?, via=? WHERE id=?", (opq.now(), what, m["id"]))
+
+
+def tend_backoffice(con, cfg, level):
+    acct = cfg["GODFATHER_ACCOUNT"]
+    alive = BACK in opq.open_sessions()
+    s = opq.claude_in(BACK) if alive else None
+    if alive and stuck_start(BACK, s, "back office"):  # its tmux session is there but Claude isn't (a shell question, exited)
+        alive, s = False, None
+    for m in opq.back_open(con, handed=True):  # what it was given: done, or back on the list
+        what = opq.back_done(con, m)
+        if what:
+            close_back(con, m, what)
+        elif opq.now() - m["handed_at"] > opq.BACK_RETRY:
+            tries = m["tries"] + 1
+            if tries >= opq.BACK_TRIES:
+                log(f"back office: item {m['id']} wasn't done after {tries} hand-offs; it goes to Varys")
+                if not DRY:
+                    con.execute("UPDATE messages SET delivered_at=?, via=?, tries=? WHERE id=?",
+                                (opq.now(), "given to Varys: not done after two hand-offs", tries, m["id"]))
+                    opq.front_add(con, f"the back office didn't get to this, so it's yours: {m['text']}", task_id=m["task_id"],
+                                  kind=m["kind"], source="back office")
+            else:
+                log(f"back office: item {m['id']} not done 30 min after it was handed; back on its list")
+                if not DRY:
+                    con.execute("UPDATE messages SET handed_at=NULL, tries=? WHERE id=?", (tries, m["id"]))
+    waiting = []
+    for m in opq.back_open(con, handed=False):
+        what = opq.back_done(con, m)  # done some other way meanwhile (the operator reviewed it themselves)
+        if what:
+            if not DRY:
+                con.execute("UPDATE messages SET delivered_at=?, via=? WHERE id=?", (opq.now(), "done before the back office got to it", m["id"]))
+        else:
+            waiting.append(m)
+    if not waiting:
+        outage_over(con)
+        if (s and s.get("status") != "busy" and not opq.back_open(con, handed=True)
+                and idle_secs(s) > float(cfg.get("BACKOFFICE_IDLE_MIN") or 20) * 60):
+            close(BACK, acct)
+        return
+    batch = waiting[:BACK_BATCH]
+    text = f"[queue] {len(batch)} item(s) for the back office:\n" + "\n".join(opq.back_line(m) for m in batch)
+    if not alive and level == "critical":
+        log(f"back office: {len(waiting)} item(s) wait: machine critical")
+        note_waiting(con, waiting)
+        return
+    if alive and not (s and s.get("status") not in ("busy", "starting")):
+        note_waiting(con, waiting)
+        return  # busy: the next tick
+
+    def hand(ts):
+        if not DRY:
+            for m in batch:
+                con.execute("UPDATE messages SET handed_at=? WHERE id=?", (ts, m["id"]))
+    hand(opq.now())  # stamped before it's typed: a quick back office may do the item within the same second
+    if not alive:
+        if not DRY:
+            backoffice_files()
+        model = cfg.get("BACKOFFICE_MODEL") or opq.DEFAULTS["BACKOFFICE_MODEL"]
+        cmd = [str(opq.BIN / "rc-new"), BACK, "--dir", str(opq.BACKOFFICE_DIR), "--trust", "--permission-mode", "bypassPermissions",
+               "--settings", str(opq.WORKER_SETTINGS), "--model", model, *effort_flag(opq.effort_for(cfg, "backoffice")), "--prompt", text]
+        r = rc(cmd, acct, {"OPQ_UNATTENDED": "1", "OPQ_ROLE": "backoffice", "OPQ_SESSION": BACK})
+        if r.returncode != 0:
+            log(f"back office on {acct} didn't start: {(r.stderr or r.stdout).strip()[-200:]}")
+            hand(None)
+            note_waiting(con, waiting)
+            return
+        log(f"back office started as {BACK} on {acct} ({model}) for {len(batch)} item(s)")
+    else:
+        if type_message(BACK, text) is False:
+            hand(None)
+            note_waiting(con, waiting)
+            return
+        log(f"back office: handed {len(batch)} item(s): " + ", ".join(f"{m['kind']} {m['id']}" for m in batch))
+    if not DRY:
+        opq.kv_set(con, "back_handed_at", opq.now())
+    outage_over(con)
+    if not DRY:
+        for m in batch:  # nothing in the queue shows these done (a miss): done once handed, unless it said what it did
+            if m["kind"] not in SIGNALLED:
+                con.execute("UPDATE messages SET delivered_at=?, via=? WHERE id=? AND delivered_at IS NULL",
+                            (opq.now(), f"Looked into: {opq._first_line(m['text'], 120)}", m["id"]))
+
+
+BACK_STUCK = 1800  # #109: items waiting this long with nothing handed to the back office: Varys hears it
+
+
+def note_waiting(con, waiting):
+    """#109: items wait and this tick handed none (varys-back busy, or it didn't start, or the machine is critical). Once
+    nothing has been handed for BACK_STUCK while they wait, Varys hears it, once an outage: a miss would go to the
+    stuck back office itself. The outage starts at the last hand-off or the oldest waiting item, whichever is later,
+    and ends at the next hand-off (or when nothing waits)."""
+    if DRY or not waiting or opq.back_open(con, handed=True):  # it has work in hand: the 30-minute retry covers that
+        return
+    since = float(opq.kv_get(con, "back_waiting_since") or 0)
+    if not since:
+        since = max(min(m["at"] for m in waiting), float(opq.kv_get(con, "back_handed_at") or 0))
+        opq.kv_set(con, "back_waiting_since", since)
+    if opq.now() - since <= BACK_STUCK or opq.kv_get(con, "back_stuck_told"):
+        return
+    kinds = sorted({m["kind"] or "other" for m in waiting})
+    log(f"back office: stuck: {len(waiting)} item(s) waiting since {opq._when(since)}, nothing handed")
+    opq.front_add(con, f"the back office is stuck: {len(waiting)} item(s) ({', '.join(kinds)}) waiting since "
+                  f"{opq._when(since)}, nothing handed to it since (q office lists them). The tick "
+                  f"restarts a varys-back stuck at startup; if this repeats, the operator should look at {sessions.attach_hint('varys-back')} and the journal",
+                  kind="back-stuck", source="back office")
+    opq.kv_set(con, "back_stuck_told", opq.now())
+
+
+def outage_over(con):
+    if not DRY and (opq.kv_get(con, "back_waiting_since") or opq.kv_get(con, "back_stuck_told")):
+        opq.kv_set(con, "back_waiting_since", "")
+        opq.kv_set(con, "back_stuck_told", "")
+
+
+def record_sample(usage_by_acct, res, level):
+    """One utilisation sample a tick for the dashboard's Stats view (samples.jsonl: each account's 5-hour and
+    weekly %, its sessions, the machine's load and free memory; kept 14 days). Never stops a tick."""
+    try:
+        import opq_perf
+        opq_perf.record_sample(usage_by_acct, res, level)
+    except Exception as e:  # noqa: BLE001
+        log(f"sample failed: {type(e).__name__}: {e}")
+
+
+if __name__ == "__main__":
+    main()

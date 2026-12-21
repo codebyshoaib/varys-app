@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Varys.saver's Info.plist (#63). setup.sh fills in @@URL@@ (the dashboard's /lock/saver.html at UI_PORT) and
+     @@VERSION@@, builds the bundle on the Mac and signs it ad hoc. local.varys.saver marks it as one setup made:
+     setup replaces or removes only a bundle with this id. -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>Varys</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.varys.saver</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Varys</string>
+	<key>CFBundleDisplayName</key>
+	<string>Varys</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@@VERSION@@</string>
+	<key>CFBundleVersion</key>
+	<string>@@VERSION@@</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSPrincipalClass</key>
+	<string>GodfatherSaverView</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Varys: a read-only picture of the queue while you're away</string>
+	<key>GodfatherURL</key>
+	<string>@@URL@@</string>
+</dict>
+</plist>

@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""q-gate — the overnight permission gate. A Claude Code hook, in two roles:
+
+  q-gate permission   PermissionRequest hook, in both accounts' user settings. Runs only when a
+                      permission prompt is about to appear. If the session is unattended (a queue
+                      worker or an --overnight session: OPQ_UNATTENDED=1) or the operator is away
+                      (screen locked, `q away`, or no typing for an hour), it answers the prompt
+                      itself: allow, unless gate_rules says only the operator decides. Otherwise it
+                      stays silent and the prompt appears as usual.
+  q-gate pretool      PreToolUse hook, loaded only into unattended sessions (worker-settings.json).
+                      In bypassPermissions mode nothing prompts, so this is what stops a worker from
+                      pushing to production, sending messages or deleting what it didn't make.
+
+Every decision is appended to ~/.local/state/varys/gate.jsonl. A crash in the permission role prints
+nothing (the prompt shows; Claude Code's own behaviour). A crash in the pretool role FAILS CLOSED (#263, 30 Nov): the
+tool call is denied, because nothing else stands between an unattended worker and a push or a delete. If the gate
+itself is what's broken, `q gate breakglass` lets calls through for a while (default 2 h, at most 24 h) and says so in
+gate.jsonl; `q gate breakglass off` ends it. The check uses only the standard library, so a broken import can't hide it.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def out(obj):
+    print(json.dumps(obj))
+    sys.exit(0)
+
+
+def state_dir() -> Path:
+    return Path(os.environ.get("OPQ_STATE", Path.home() / ".local/state/varys"))
+
+
+def breakglass_on() -> bool:
+    """The operator's break-glass is set and unexpired. Standard library only: this runs when the gate has crashed."""
+    try:
+        return float(json.loads((state_dir() / "gate-breakglass").read_text()).get("until", 0)) > time.time()
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def fail_closed(role, why, tool=""):
+    """The gate could not decide. For an unattended pretool call: deny, unless break-glass is on."""
+    rec = {"at": time.time(), "role": role, "task": os.environ.get("OPQ_TASK"), "tool": tool, "error": why}
+    if breakglass_on():
+        rec.update(decision="allow", reason="break-glass: the gate crashed, calls are let through")
+        log(rec)
+        return
+    rec.update(decision="deny", category="gate-crash", reason="the gate crashed; failing closed")
+    log(rec)
+    out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason":
+         "The overnight gate crashed, so it can't tell whether this is safe, and it fails closed (" + why[:160] + "). "
+         "Don't retry it or reach the same effect another way. Record what you were about to do with q need and carry on "
+         "with what doesn't need the gate; the operator is told and can open the gate while it is fixed."}})
+
+
+def log(rec):
+    try:
+        d = Path(os.environ.get("OPQ_STATE", Path.home() / ".local/state/varys"))
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "gate.jsonl", "a") as f:
+            f.write(json.dumps(rec) + "\n")
+    except OSError:
+        pass
+
+
+def approved(task, category, session=None):
+    """An unexpired `q approve` for this task and category, or `q approve --need` for this session (a loose
+    need: Varys's, or one of the operator's own sessions while they were away)."""
+    import opq
+    import opq_nodes
+    if opq_nodes.conf():  # #263: on a node it asks the hub, each time; no answer, no approval
+        return opq_nodes.approved(task, category)
+    con = opq.db()
+    if task and con.execute("SELECT 1 FROM approvals WHERE task_id=? AND (category=? OR category='operator-only') "
+                            "AND expires_at>?", (int(task), category, time.time())).fetchone():
+        return True
+    return opq.session_approved(con, session, category)
+
+
+def record_need(session, category, action, cwd):
+    """For a session that isn't a queue task (the operator's own, while they're away): list it in q needs."""
+    import opq
+    con = opq.db()
+    dup = con.execute("SELECT 1 FROM needs WHERE task_id IS NULL AND session=? AND action=? AND status='open'",
+                      (session, action)).fetchone()
+    if not dup:
+        con.execute("INSERT INTO needs(task_id, session, category, action, created_at) VALUES (NULL,?,?,?,?)",
+                    (session, category, action, time.time()))
+
+
+def godfather_file_write(tool, inp) -> str | None:
+    """#62: a write into Varys's own folder (NOTEBOOK.md, OPERATOR.md, CLAUDE.md): what it names, else None. The back
+    office reads copies of them; Varys's memory is Varys's to write."""
+    import re
+    import opq
+    gdir = os.path.realpath(str(opq.GODFATHER_DIR))
+    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        p = os.path.realpath(os.path.expanduser(inp.get("file_path") or inp.get("notebook_path") or ""))
+        return p if p.startswith(gdir + os.sep) else None
+    if tool in ("Bash", "Monitor"):
+        cmd = inp.get("command") or ""
+        names = (gdir, str(opq.GODFATHER_DIR), "varys/godfather", "../godfather")
+        if any(n in cmd for n in names) and re.search(r">|\btee\b|\bsed\s+(-\w*\s+)*-i|\bmv\b|\bcp\b|\brm\b|\btruncate\b|\bdd\b|"
+                                                     r"\bpython|\bperl\b|\bln\b|\bchmod\b|\btouch\b|\binstall\b", cmd):
+            return "Varys's folder"
+    return None
+
+
+def need_template(task, category):
+    import opq
+    return opq.need_template(task, category)
+
+
+def describe(tool, inp):
+    if tool in ("Bash", "Monitor"):
+        return (inp.get("command") or "")[:400]
+    if tool in ("Write", "Edit", "NotebookEdit"):
+        return f"{tool} {inp.get('file_path') or inp.get('notebook_path')}"
+    return f"{tool} {json.dumps(inp)[:300]}"
+
+
+def main():
+    role = sys.argv[1] if len(sys.argv) > 1 else "permission"
+    unattended = os.environ.get("OPQ_UNATTENDED") == "1"
+    if role == "pretool" and not unattended:
+        return
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        if role == "pretool":
+            fail_closed(role, "the hook input wasn't JSON")
+        return
+    tool, inp = data.get("tool_name", ""), data.get("tool_input") or {}
+    cwd = data.get("cwd") or os.getcwd()
+    task = os.environ.get("OPQ_TASK")
+    session = os.environ.get("OPQ_SESSION") or Path(cwd).name
+
+    mode = "unattended" if unattended else None
+    if role == "permission" and not mode:
+        import opq
+        state, why = opq.presence()
+        if state != "away":
+            return  # the operator is here: let the prompt show
+        mode = f"away ({why})"
+
+    rec = {"at": time.time(), "role": role, "mode": mode, "task": task, "session": session, "tool": tool,
+           "what": describe(tool, inp)[:300], "cwd": cwd}
+
+    if tool == "Artifact" and role == "pretool":  # a page made on another account is published on main (#29, 5 Nov)
+        import opq
+        why = opq.publish_redirect(inp)
+        if why:
+            rec.update(decision="deny", category="artifact", reason="published on the publishing account instead")
+            log(rec)
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}})
+
+    if tool == "AskUserQuestion":
+        rec.update(decision="deny", category="question")
+        log(rec)
+        msg = ("The operator is away and nobody will answer questions in this session. Decide it yourself with "
+               "your best judgement and write the assumption into your report. If it truly can't be decided "
+               "without them, " + (f"run: q park {task} \"<why you ask, 30 words>\" --ask \"<the question, 10 words>\" "
+                                   "--option \"<your recommendation>\" --option \"<the other answer>\" [--details-file <the full context>] and stop."
+                                   if task else "say so plainly in your last message, with your recommendation, and stop there."))
+        if role == "pretool":
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                        "permissionDecisionReason": msg}})
+        out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}})
+
+    if os.environ.get("OPQ_ROLE") == "backoffice":  # #62: Varys's memory is read-only to the back office
+        hit = godfather_file_write(tool, inp)
+        if hit:
+            msg = (f"The back office never writes Varys's files ({hit}): NOTEBOOK.md and OPERATOR.md are Varys's memory. "
+                   "If something belongs there, put it on Varys's list: q front \"<one line>\".")
+            rec.update(decision="deny", category="godfather-files", reason="the back office writing Varys's files")
+            log(rec)
+            if role == "pretool":
+                out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": msg}})
+            out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}})
+
+    import gate_rules
+    v = gate_rules.classify(tool, inp, cwd)
+    if v.decision == "operator" and v.category == gate_rules.DONE_CATEGORY:  # #374: no approval opens this one
+        msg = (f"Blocked: only the operator says a task is done or sends it back from Done? ({v.reason}). Never run it, and "
+               "never with OPQ_ROLE changed. A task you finish with q done waits for them on the board; to put one to "
+               "them: q front \"Done? #N: <the outcome, one line>\" --task N")
+        rec.update(decision="deny", category=v.category, reason=v.reason, verdict=v.decision)
+        log(rec)
+        if role == "pretool":
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": msg}})
+        out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}})
+    if v.decision == "operator" and approved(task, v.category, session):
+        rec.update(decision="allow", category=v.category, reason="approved by the operator: " + v.reason)
+        log(rec)
+        if role == "permission":
+            out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}})
+        return
+
+    if v.decision == "allow":
+        rec.update(decision="allow")
+        if tool == "Bash" and unattended:
+            try:  # #263: remember the worktrees this run adds, so it may remove them again
+                gate_rules.record_made(inp.get("command") or "", cwd)
+            except Exception:  # noqa: BLE001 — a record that can't be written costs one approval, never a call
+                pass
+        if role == "permission":
+            log(rec)
+            out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}})
+        return  # pretool: say nothing, so the normal flow (and the other hooks) decide
+
+    if v.decision == "unsure":
+        msg = (f"The overnight gate couldn't check this: {v.reason}. Restate it so it can be checked — e.g. list the "
+               "exact paths instead of shell variables or wildcards — or leave it out if it isn't needed.")
+    elif task:
+        msg = (f"Blocked by the overnight gate — only the operator decides this ({v.category}: {v.reason}). Don't retry "
+               "it or reach the same effect another way. Prepare everything up to this step, then record it:\n"
+               f"  {need_template(task, v.category)}\n"
+               "Then carry on with the rest of the task and finish with q done. The operator approves with "
+               f"`q approve {task}` and you'll be resumed to do it.")
+    else:
+        msg = (f"The operator is away, and only they decide this ({v.category}: {v.reason}). Don't retry it or reach the "
+               "same effect another way. Finish whatever else you can, and end your last message with exactly what's "
+               "waiting for them and the command to run. It's been listed for them in `q needs`; once they approve it "
+               "(`q approve --need <n>`) this session may do it for 3 hours.")
+        try:
+            record_need(session, v.category, describe(tool, inp), cwd)
+        except Exception:
+            pass
+    rec.update(decision="deny", category=v.category, reason=v.reason, verdict=v.decision)
+    log(rec)
+    if role == "pretool":
+        out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                    "permissionDecisionReason": msg}})
+    out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}})
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except SystemExit:
+        raise
+    except Exception as e:  # the permission role stays silent (the prompt shows); an unattended pretool call is denied
+        why = f"{type(e).__name__}: {e}"
+        log({"at": time.time(), "error": why})
+        if len(sys.argv) > 1 and sys.argv[1] == "pretool" and os.environ.get("OPQ_UNATTENDED") == "1":
+            fail_closed("pretool", why)

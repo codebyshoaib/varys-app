@@ -1,0 +1,47 @@
+# A Slack app for the remote-sessions Slack watcher, and for Varys's Slack reads without a model (#222).
+# https://api.slack.com/apps → Create New App → From a manifest → pick your workspace → paste this.
+# Change the two names first (e.g. "Sara's Claude" / "saras-claude"). Then Install to Workspace and
+# copy, from OAuth & Permissions, into your token file (chmod 600 it):
+#   SLACK_BOT_TOKEN=xoxb-…    the Bot User OAuth Token: the watcher, names, and DMs to you
+#   SLACK_USER_TOKEN=xoxp-…   the User OAuth Token (with the varys): searches and reads as you.
+#                             `q slack` only ever calls read methods with it; `q slack doctor` checks both.
+# Already have the app? Add the user scopes below under OAuth & Permissions → User Token Scopes,
+# reinstall it, and copy the new User OAuth Token in.
+display_information:
+  name: My Claude
+  description: Lets Claude on my computer see my bot's @mentions and DMs, and reply when I say so.
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true                 # so people can DM the bot
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: my-claude
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write          # reply as the bot
+      - im:read             # find DMs to the bot
+      - im:history          # read them
+      - channels:read       # list the public channels the bot is in
+      - channels:history    # read @mentions there
+      - groups:read         # the same for private channels it's invited to
+      - groups:history
+      - users:read          # names instead of user ids
+      - users:read.email    # find your user id from your email during setup
+    user:                     # read-only, as you (q slack); nothing here posts with them
+      - search:read         # watched people, q slack search and dms (the one Varys needs)
+      - channels:history    # q slack read: a public channel or thread by link
+      - channels:read
+      - groups:history      # private channels you're in
+      - groups:read
+      - im:history          # a DM or its thread by link
+      - im:read
+      - mpim:history        # group DMs
+      - mpim:read
+      - users:read          # names
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

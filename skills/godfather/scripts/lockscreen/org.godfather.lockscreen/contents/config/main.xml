@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- setup.sh (LOCKSCREEN=on) fills both defaults when it installs the plugin: your current lock-screen wallpaper and
+     $XDG_RUNTIME_DIR/godfather/lock.svg. Set either in kscreenlockerrc under
+     [Greeter][Wallpaper][org.godfather.lockscreen][General] to change it. -->
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd" >
+  <kcfgfile name=""/>
+
+  <group name="General">
+    <entry name="FallbackImage" type="String">
+      <label>Your wallpaper: under the picture, and alone when the picture is missing or old</label>
+      <default></default>
+    </entry>
+    <entry name="FramePath" type="String">
+      <label>The picture the dashboard draws every 30 seconds while the PC is locked</label>
+      <default></default>
+    </entry>
+  </group>
+
+</kcfg>

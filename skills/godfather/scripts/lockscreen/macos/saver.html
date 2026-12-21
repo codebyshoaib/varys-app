@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Varys</title>
+<!--
+  Varys's screen saver page (#63). A Mac's Varys.saver shows it full screen in a web view that takes no input;
+  the dashboard serves it at /lock/saver.html. It draws a dark backdrop and a clock, and asks /lock/frame.svg every 30 s
+  for #52's picture of the queue (counts, task numbers, accounts, the machine; never names or text). The dashboard
+  answers only while you're away; otherwise 204 and nothing is drawn. The picture is put in the page element by element
+  (plain shapes and text only, nothing else survives), so CSS can give it the Mac's own fonts. A new picture cross-fades
+  in; one over 2 minutes old is taken away. No animation loops: the clock changes once a minute.
+
+  ?preview=1   System Settings' thumbnail: the picture as it would be now (/lock.svg), at the desk too.
+  data-offline the copy inside the bundle (offline.html), shown when the dashboard isn't answering: it says so, and
+               loads the dashboard's own page again as soon as that answers.
+-->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #07080a; color: #ecebe6; cursor: none;
+    -webkit-user-select: none; user-select: none;
+    font-family: -apple-system, "SF Pro Text", "SF Pro", Inter, "Helvetica Neue", system-ui, sans-serif; }
+  .backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+    background: radial-gradient(120% 90% at 70% 10%, #13283a 0%, transparent 55%),
+                radial-gradient(90% 80% at 10% 100%, #24163a 0%, transparent 60%),
+                linear-gradient(160deg, #0d1626, #120f1f 60%, #0a0a0f); }
+  /* the picture is 16:9: fitted to the screen's width on a 16:10 Mac, to its height on a wider display. --u is 1% of
+     its width (min() only: the WebKit macOS 11 shipped with has neither aspect-ratio nor container units) */
+  :root { --u: min(1vw, 1.7778vh); }
+  .stage { position: fixed; left: 50%; top: 50%; width: calc(100 * var(--u)); height: calc(56.25 * var(--u));
+    transform: translate(-50%, -50%); }
+  .stage svg.pic { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .8s ease; }
+  .stage svg.pic.on { opacity: 1; }
+  /* the picture's two fonts as the Mac's own (the SVG names Inter and Noto Sans Mono for KDE's QtSvg) */
+  .pic text[font-family="Inter"] { font-family: -apple-system, "SF Pro Text", "SF Pro", Inter, "Helvetica Neue", sans-serif; }
+  .pic text[font-family="Noto Sans Mono"] { font-family: ui-monospace, "SF Mono", Menlo, "Noto Sans Mono", monospace; }
+  .pic text { white-space: pre; }
+  /* the clock sits in the gap #52 leaves at the top centre, where KDE puts its own */
+  .clock { position: absolute; left: 0; right: 0; top: calc(4.85 * var(--u)); text-align: center; line-height: 1; z-index: 2; }
+  .clock .d { font-size: calc(1.45 * var(--u)); font-weight: 500; opacity: .85; letter-spacing: .02em; }
+  .clock .t { font-size: calc(7.4 * var(--u)); font-weight: 300; letter-spacing: -.01em; margin-top: calc(.5 * var(--u));
+    font-variant-numeric: tabular-nums; }
+  .away { position: fixed; left: 16px; right: 16px; bottom: 3vh; text-align: center; color: #77756f; z-index: 2;
+    font: 400 max(12px, 1vw)/1.3 ui-monospace, "SF Mono", Menlo, "Noto Sans Mono", monospace; }
+  .away[hidden] { display: none; }
+  .away i { display: inline-block; width: .7em; height: .7em; border-radius: 50%; background: #ff6b5c; margin-right: .5em; vertical-align: .05em; }
+  @media (prefers-reduced-motion: reduce) { .stage svg.pic { transition: none; } }
+</style>
+</head>
+<body>
+<div class="backdrop"></div>
+<div class="stage" id="stage">
+  <div class="clock" id="clock"><div class="d" id="date"></div><div class="t" id="time"></div></div>
+</div>
+<div class="away" id="away" hidden><i></i>Varys isn't answering · the picture comes back when the dashboard does</div>
+<script>
+(function () {
+  'use strict';
+  var EVERY = 30000, SOON = 10000, STALE = 120000, FADE = 800, WAIT = 10000;
+  var OFFLINE = document.documentElement.hasAttribute('data-offline');
+  var PREVIEW = /[?&]preview=1\b/.test(location.search);
+  var SRC = PREVIEW ? '/lock.svg' : '/lock/frame.svg';
+  var NS = 'http://www.w3.org/2000/svg', XMLNS = 'http://www.w3.org/XML/1998/namespace';
+  // what #52's SVG may hold (godfather_lock.ALLOWED_TAGS); anything else in an answer is dropped, never drawn
+  var TAGS = ['svg', 'g', 'rect', 'circle', 'line', 'polygon', 'polyline', 'text'];
+  var ATTRS = ['viewBox', 'width', 'height', 'x', 'y', 'rx', 'cx', 'cy', 'r', 'x1', 'x2', 'y1', 'y2', 'points', 'fill', 'stroke',
+               'stroke-width', 'stroke-dasharray', 'opacity', 'transform', 'font-family', 'font-size', 'font-weight', 'text-anchor'];
+  // #52's burn-in guard: the picture moves a few pixels each hour; the clock moves with it
+  var SHIFTS = [[0, 0], [6, 3], [8, -2], [2, -6], [-5, -4], [-8, 2], [-3, 6], [4, 5]];
+  var stage = document.getElementById('stage'), clockEl = document.getElementById('clock');
+  var dateEl = document.getElementById('date'), timeEl = document.getElementById('time'), away = document.getElementById('away');
+  var shown = '', lastFrame = 0, lastContact = OFFLINE ? 0 : Date.now();
+
+  function clock() {
+    var d = new Date(), k = stage.clientWidth / 1920, s = SHIFTS[Math.floor(d.getTime() / 3600000) % SHIFTS.length];
+    dateEl.textContent = d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' });
+    timeEl.textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    clockEl.style.transform = 'translate(' + (s[0] * k).toFixed(1) + 'px, ' + (s[1] * k).toFixed(1) + 'px)';
+    setTimeout(clock, 60000 - d.getTime() % 60000 + 50);  // once a minute, on the minute
+  }
+
+  function copy(src) {
+    var el = document.createElementNS(NS, src.localName), i, a, n;
+    for (i = 0; i < src.attributes.length; i++) {
+      a = src.attributes[i];
+      if (a.namespaceURI === XMLNS && a.localName === 'space') el.setAttributeNS(XMLNS, 'xml:space', 'preserve');
+      else if (!a.namespaceURI && ATTRS.indexOf(a.localName) >= 0 && !/url\(|script:/i.test(a.value)) el.setAttribute(a.localName, a.value);
+    }
+    for (i = 0; i < src.childNodes.length; i++) {
+      n = src.childNodes[i];
+      if (n.nodeType === 3) el.appendChild(document.createTextNode(n.data));
+      else if (n.nodeType === 1 && n.namespaceURI === NS && TAGS.indexOf(n.localName) >= 0) el.appendChild(copy(n));
+    }
+    return el;
+  }
+
+  function clean(text) {
+    var doc = new DOMParser().parseFromString(text, 'image/svg+xml'), root = doc.documentElement;
+    if (!root || root.namespaceURI !== NS || root.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) return null;
+    return copy(root);
+  }
+
+  function fadeOut(el) {
+    el.classList.remove('on');
+    setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, FADE + 100);
+  }
+
+  function show(text) {
+    if (text === shown) return;  // the same picture: nothing to redraw
+    var svg = clean(text);
+    if (!svg) return;
+    var old = stage.querySelectorAll('svg.pic');
+    shown = text;
+    svg.setAttribute('class', 'pic');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'The queue');
+    stage.insertBefore(svg, clockEl);
+    void svg.getBoundingClientRect();  // start the fade from nothing
+    svg.classList.add('on');
+    for (var i = 0; i < old.length; i++) fadeOut(old[i]);
+  }
+
+  function clear() {
+    var old = stage.querySelectorAll('svg.pic');
+    for (var i = 0; i < old.length; i++) fadeOut(old[i]);
+    shown = '';
+    lastFrame = 0;
+  }
+
+  function after(ms) { setTimeout(tick, ms); }
+
+  function tick() {
+    var next = EVERY, ctl = new AbortController(), cut = setTimeout(function () { ctl.abort(); }, WAIT);
+    fetch(SRC, { cache: 'no-store', signal: ctl.signal }).then(function (r) {
+      clearTimeout(cut);
+      lastContact = Date.now();
+      if (OFFLINE && r.ok) { location.replace(location.href); return null; }  // the dashboard is back: its own page
+      if (r.status === 200) return r.text();
+      if (r.headers.get('X-Varys-Lock') === 'off') clear();  // the picture is off: the clock alone
+      else if (!lastFrame) next = SOON;  // just started (a hot corner): you'll count as away in a few seconds
+      return null;
+    }).then(function (text) {
+      if (text) { show(text); lastFrame = Date.now(); }
+    }).catch(function () { clearTimeout(cut); }).then(function () {
+      var now = Date.now();
+      if (lastFrame && now - lastFrame > STALE) clear();
+      away.hidden = now - lastContact < STALE;  // the offline copy starts with no contact: the line at once
+      after(next);
+    });
+  }
+
+  clock();
+  away.hidden = !OFFLINE;
+  tick();
+})();
+</script>
+</body>
+</html>

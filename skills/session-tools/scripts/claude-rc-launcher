@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# claude-rc-launcher — keeps the launcher's Remote Control server running. rc-ensure runs it in the
+# tmux session "rc-launcher". From the Claude app, open the launcher and ask it to start a session.
+#
+#   look at it:  tmux attach -t rc-launcher      (leave it running again: Ctrl-b d)
+#   restart:     rc-ensure --restart launcher
+#
+# It runs in its own folder, not your project: `claude remote-control` brings back the last
+# server's session in a folder, so sharing the project folder would revive whatever server you last
+# ran there. The sessions rc-new starts open in your project.
+set -u
+src="$0"; [ -L "$src" ] && src="$(readlink "$src")"
+# shellcheck source=common.sh
+. "$(cd "$(dirname "$src")" && pwd)/common.sh"
+
+cd "$LAUNCHER_DIR" || exit 1
+flags=(remote-control --spawn session --name "$LAUNCHER_NAME")
+[ -n "$PERMISSION_MODE" ] && flags+=(--permission-mode "$PERMISSION_MODE")
+while true; do
+  "$CLAUDE_BIN" "${flags[@]}"
+  echo "claude remote-control exited ($?) at $(date '+%F %T'); restarting in 15s"
+  sleep 15
+done

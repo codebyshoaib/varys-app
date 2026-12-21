@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# A stand-in for macOS's codesign (#63): logs its arguments to ~/mac-tools.log; signing (-s) a bundle adds the
+# _CodeSignature folder codesign would.
+echo "codesign $*" >> "$HOME/mac-tools.log"
+sign=0
+for a in "$@"; do [ "$a" = -s ] || [ "$a" = --sign ] && sign=1; done
+last="${*: -1}"
+if [ "$sign" = 1 ] && [ -d "$last/Contents" ]; then
+  mkdir -p "$last/Contents/_CodeSignature" && echo "stand-in" > "$last/Contents/_CodeSignature/CodeResources"
+fi
+exit 0

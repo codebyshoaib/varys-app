@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Varys"
+            }
+        ],
+        "Category": "",
+        "Description": "Your wallpaper, with a calm read-only picture of the Varys queue over it while the PC is locked",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "org.godfather.lockscreen",
+        "Name": "Varys",
+        "Version": "0.6.1"
+    },
+    "Keywords": "",
+    "X-KDE-ParentApp": "org.kde.plasmashell"
+}
