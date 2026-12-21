@@ -71,7 +71,7 @@
 }
 
 @media (max-width: 720px) {
-  :root { --page-margin: 16px; --type-morning: 700 30px/34px var(--font-display); --row-pad: 16px; --band-pad: 22px 20px; }
+  :root { --page-margin: 16px; --type-morning: 700 26px/30px var(--font-display); --row-pad: 16px; --band-pad: 22px 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

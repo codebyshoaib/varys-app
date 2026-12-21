@@ -27,6 +27,10 @@
     chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     tasks: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
     more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    check: '<path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/>',
+    spin: '<path d="M21 12a9 9 0 1 1-6.22-8.56"/>',
   };
   const icon = (name) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICONS[name]; return s; };
@@ -45,7 +49,7 @@
     const d = new Date(t * 1000);
     return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
   }
-  const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const clock = (t) => new Date(t * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
   // what each kind of decision is called on its tag
   const KIND = { plan: "Plan to approve", production: "Goes live", delete: "Deletes something", send: "Sends to people",
@@ -103,14 +107,14 @@
     for (const p of PAGES) {
       const c = navCount(p.key);
       nav.append(h("a.navitem", { href: p.href, "aria-current": p.key === "docket" ? "page" : null, title: p.key === "docket" ? null : OLD },
-        p.label, c && c.n ? h("span.navcount" + (c.you ? ".you" : ""), String(c.n)) : null));
+        p.label, c && c.n ? h(c.you ? "span.navcount.you" : "span.navnum", String(c.n)) : null));
     }
-    nav.append(h("a.navitem", { href: "/text#settings", title: OLD }, "Settings"));
+    nav.append(h("a.navitem", { href: "/text", title: OLD }, "More", icon("down")));
     const tb = $(".tabbar"); tb.replaceChildren();
     for (const p of [...PAGES.filter(p => p.icon), { key: "more", label: "More", href: "/m", icon: "more" }]) {
       const c = navCount(p.key);
       tb.append(h("a.tab", { href: p.phone || p.href, "aria-current": p.key === "docket" ? "page" : null },
-        icon(p.icon), p.label, c && c.n ? h("span.navcount" + (c.you ? ".you" : ""), String(c.n)) : null));
+        icon(p.icon), p.label, c && c.n && c.you ? h("span.navcount.you", String(c.n)) : null));
     }
   }
   const HEALTH = { online: ["Online", "run"], starting: ["Starting", ""], paused: ["Paused", ""], shutdown: ["Shut down", "bad"],
@@ -121,7 +125,8 @@
     const hs = S.health || {}; const [label, k] = HEALTH[hs.state] || [cap(hs.state || "unknown"), ""];
     st.append(h("span.health", h("span.dot" + (k ? "." + k : "")), label));
     const a = (S.accounts || []).find(x => x.name === hs.account) || (S.accounts || [])[0];
-    if (a && a.usage && a.usage.ok) st.append(h("span.acct", `Account ${a.name} at ${Math.round(a.usage.five_hour)}% of 5 h`));
+    if (a && a.usage && a.usage.ok) st.append(h("span.acct", `Account ${a.name} at ${Math.round(a.usage.five_hour)}%`));
+    st.append(h("a.gear", { href: "/text#settings", title: "Settings", "aria-label": "Settings" }, icon("gear")));
   }
 
   // ---- the page ----
@@ -142,15 +147,17 @@
   function band() {
     const m = morning();
     const d = new Date();
-    const oh = S.off_hours && S.off_hours.on ? `Night work ${S.off_hours.label}, ${S.off_hours.state}` : "";
+    const date = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ", " +
+      d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const count = (n, label, cls) => h("span.count" + (cls || ""), h("b", String(n)), label);
     return h("section.band", { "aria-label": "This morning" },
-      h("div.date", d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) + (oh ? `. ${oh}` : "")),
+      h("div.date", date),
       h("h1", m.line),
       h("div.counts",
-        h("span.count.you", h("b", String(m.needs)), "need you"),
-        h("span.count", h("b", String(m.running)), "running"),
-        h("span.count", h("b", String(m.fin)), "finished"),
-        h("span.count", h("b", String(m.queued)), "queued")));
+        count(m.needs, "need you", m.needs ? ".you" : ""),
+        m.fin ? count(m.fin, "finished") : null,
+        m.running ? count(m.running, "running") : null,
+        m.queued ? count(m.queued, "queued") : null));
   }
 
   // one docket row: a decision to settle in place
@@ -249,33 +256,36 @@
   function finished() {
     const items = S.away.items || [];
     if (!items.length) return null;
-    const seen = async (btn) => {
-      btn.disabled = true;
+    const b = h("button.btn.text", { type: "button" }, "Mark all seen");
+    b.addEventListener("click", async () => {
+      b.disabled = true;
       try { await api("/api/seen", { ids: items.map(i => i.id) }); toast("Marked seen."); refresh(); }
-      catch (e) { btn.disabled = false; toast(e.message); }
-    };
-    const b = h("button.btn.text", { type: "button" }, "Mark all seen"); b.addEventListener("click", () => seen(b));
-    return [
-      h("div.sechead", h("h2", "Finished while you were away"), h("span.sub", S.away.since ? `since ${clock(S.away.since)}` : ""), b),
-      h("div.list", items.map(i => h("div.li",
-        h("span.id", `#${i.id}`), h("span.t", i.title), h("span.when", i.finished_at ? clock(i.finished_at) : ""),
-        i.outcome ? h("span.o", i.outcome) : null)))];
+      catch (e) { b.disabled = false; toast(e.message); }
+    });
+    return h("section.sec", { "aria-label": "Finished while you were away" },
+      h("div.sechead", h("h2.small", "Finished while you were away"), h("span.sub", ""), b),
+      h("div.lines", items.map(i => h("div.line",
+        h("span.mark.done"), h("span.id", `#${i.id}`),
+        h("span.t", h("span.tt", i.title), i.outcome ? h("span.o", i.outcome) : null),
+        h("span.when", i.finished_at ? clock(i.finished_at) : "")))));
   }
 
-  function side() {
-    const running = S.tasks.filter(t => t.status === "running");
-    const acc = (S.accounts || []).map(a => {
-      const u = a.usage || {};
-      const pct = u.ok ? Math.round(u.five_hour) : null;
-      const right = u.ok ? `${pct}% of 5 h, ${Math.round(u.seven_day)}% of the week` : (a.credential && a.credential.word) || "usage unknown";
-      return h("div.meter", h("div.top", h("b", `Account ${a.name}`), h("span", right)),
-        h("div.bar", h("i" + (pct >= (a.launch_cap || 85) ? ".high" : ""), { style: `width:${pct || 0}%` })));
-    });
-    return h("aside.col", { "aria-label": "Now" },
-      h("section.panel", h("h2", "Running now"),
-        running.length ? running.map(t => h("div.runrow", h("span.t", `#${t.id} ${t.title}`),
-          h("span.p", t.progress || t.account_line || "Started"))) : h("p.empty-line", { style: "margin:0" }, "Nothing is running.")),
-      h("section.panel", h("h2", "Accounts"), acc.length ? acc : h("p.empty-line", { style: "margin:0" }, "No accounts set up.")));
+  function running() {
+    const rs = S.tasks.filter(t => t.status === "running");
+    if (!rs.length) return null;
+    return h("section.sec", { id: "running", "aria-label": "Running now" },
+      h("div.sechead", h("h2.small", "Running now")),
+      h("div.lines", rs.map(t => h("div.line",
+        h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), h("span.t", h("span.tt", t.title)),
+        h("span.when", t.progress || "")))));
+  }
+
+  function cleared() {
+    const go = h("button.btn", { type: "button", onclick: () => { const r = $("#running"); if (r) r.scrollIntoView({ behavior: "smooth" }); } }, "See what's running");
+    const anyRunning = S.tasks.some(t => t.status === "running");
+    return h("div.cleared", h("span.ok", icon("check")), h("h3", "Your docket is clear"),
+      h("p", "Varys will put anything new here, and tell your phone."),
+      h("div.actions.center", h("a.btn.primary", { href: "/text", title: OLD }, "Give Varys a task"), anyRunning ? go : null));
   }
 
   function render() {
@@ -286,20 +296,20 @@
       return;
     }
     const rows = S.needs_view.rows;
-    // keep a row that's folding away, and an open words box, while the rest redraws
+    // keep a row whose words box or details are open, while the rest redraws
     const keepOpen = new Map();
     main.querySelectorAll(".row").forEach(r => { if (r.querySelector(".words textarea, .detail")) keepOpen.set(r.dataset.key, r); });
-    const left = h("div.col",
+    main.replaceChildren(...[
       offline ? h("div.banner", { role: "status" }, h("span.dot.bad"), h("span.grow", h("b", "This page can't reach Varys. "),
         `Last heard from at ${new Date(lastOk).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. What you see is from then.`),
         h("button.btn", { type: "button", onclick: refresh }, "Try now")) : null,
-      S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null,
       band(),
-      h("div.sechead", h("h2", "Your docket"), h("span.sub", rows.length ? "Settle each one here. Varys carries on as you do." : "")),
-      rows.length ? h("div.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r)))
-        : h("div.cleared", h("h3", "Nothing waits for you"), "Varys will put the next plan or decision here."),
-      finished());
-    main.replaceChildren(left, side());
+      S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null,
+      rows.length ? h("section.sec", { "aria-label": "Your docket" },
+        h("div.sechead", h("h2", "Your docket"), h("span.sub", "Settle a row and it folds away.")),
+        h("div.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r)))) : cleared(),
+      finished(),
+      running()].filter(Boolean));
   }
 
   // ---- toast ----
