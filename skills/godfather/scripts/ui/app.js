@@ -91,15 +91,22 @@
   const soon = () => { clearTimeout(soonT); soonT = setTimeout(refresh, 400); };
 
   // ---- top bar, nav, tab bar ----
+  // every page lives inside /v, at #/<key>; the docket is #/
   const PAGES = [
-    { key: "docket", label: "Docket", href: "/v", icon: "inbox" },
-    { key: "chat", label: "Chat", href: "/text", phone: "/m", icon: "chat" },
-    { key: "tasks", label: "Tasks", href: "/text", phone: "/m", icon: "tasks" },
-    { key: "lists", label: "Lists", href: "/text#lists", side: "list" },
-    { key: "people", label: "People", href: "/text#kb", side: "users" },
-    { key: "stats", label: "Stats", href: "/text#stats", side: "chart" },
+    { key: "docket", label: "Docket", href: "#/", icon: "inbox" },
+    { key: "chat", label: "Chat", href: "#/chat", icon: "chat" },
+    { key: "tasks", label: "Tasks", href: "#/tasks", icon: "tasks" },
+    { key: "lists", label: "Lists", href: "#/lists", side: "list" },
+    { key: "people", label: "People", href: "#/people", side: "users" },
+    { key: "stats", label: "Stats", href: "#/stats", side: "chart" },
   ];
-  const OLD = "Opens the current page until the new one is built";
+  const EXTRA = [
+    { key: "home", label: "Home and pins", href: "#/home", side: "home" },
+    { key: "settings", label: "Settings", href: "#/settings", side: "gear" },
+  ];
+  // which nav item a route belongs to (a task page belongs to Tasks)
+  const OWNER = { task: "tasks", more: "more" };
+  const current = () => OWNER[route.page] || route.page;
   function navCount(key) {
     if (!S) return null;
     if (key === "docket") return { n: S.needs_view.rows.length, you: true };
@@ -107,26 +114,35 @@
     return null;
   }
   function renderNav() {
+    const cur = current();
     const nav = $(".mainnav"); nav.replaceChildren();
-    for (const p of PAGES) {
+    const item = (p, sep) => {
       const c = navCount(p.key);
-      nav.append(h("a.navitem", { href: p.href, "aria-current": p.key === "docket" ? "page" : null, title: p.key === "docket" ? null : OLD },
-        icon(p.icon || p.side), h("span.lbl", p.label), c && c.n ? h(c.you ? "span.navcount.you" : "span.navnum", String(c.n)) : null));
-    }
-    nav.append(h("a.navitem.sep", { href: "/text#home", title: OLD }, icon("home"), h("span.lbl", "Home and pins")),
-      h("a.navitem", { href: "/text#settings", title: OLD }, icon("gear"), h("span.lbl", "Settings")));
+      return h("a.navitem" + (sep ? ".sep" : ""), { href: p.href, "aria-current": p.key === cur ? "page" : null },
+        icon(p.icon || p.side), h("span.lbl", p.label), c && c.n ? h(c.you ? "span.navcount.you" : "span.navnum", String(c.n)) : null);
+    };
+    for (const p of PAGES) nav.append(item(p));
+    EXTRA.forEach((p, i) => nav.append(item(p, i === 0)));
     const tb = $(".tabbar"); tb.replaceChildren();
-    for (const p of [...PAGES.filter(p => p.icon), { key: "more", label: "More", href: "/m", icon: "more" }]) {
+    const onMore = !["docket", "chat", "tasks"].includes(cur);
+    for (const p of [...PAGES.filter(p => p.icon), { key: "more", label: "More", href: "#/more", icon: "more" }]) {
       const c = navCount(p.key);
-      tb.append(h("a.tab", { href: p.phone || p.href, "aria-current": p.key === "docket" ? "page" : null },
+      tb.append(h("a.tab", { href: p.href, "aria-current": (p.key === cur || (p.key === "more" && onMore)) ? "page" : null },
         icon(p.icon), p.label, c && c.n && c.you ? h("span.navcount.you", String(c.n)) : null));
     }
+  }
+  // the phone's More: the pages that have no tab
+  function renderMore(main) {
+    main.replaceChildren(h("div.pagehead", h("h1", "More")),
+      h("div.list", [...PAGES.filter(p => !p.icon), ...EXTRA].map(p =>
+        h("a.line.morelink", { href: p.href }, h("span.mark", icon(p.side)), h("span.t", h("span.tt", p.label)), h("span.when", "")))));
   }
   const HEALTH = { online: ["Online", "run"], starting: ["Starting", ""], paused: ["Paused", ""], shutdown: ["Shut down", "bad"],
     down: ["Not running", "bad"], failed: ["Didn't start", "bad"] };
   function renderStatus() {
     const st = $(".status"), ms = $(".mstatus"); st.replaceChildren(); ms.replaceChildren();
     if (offline) { st.append(h("span.health", h("span.dot.bad"), "Offline")); ms.append(h("span.dot.bad"), "Offline"); return; }
+    if (!S) return;
     const hs = S.health || {}; const [label, k] = HEALTH[hs.state] || [cap(hs.state || "unknown"), ""];
     st.append(h("span.health", h("span.dot" + (k ? "." + k : "")), label));
     ms.append(h("span.dot" + (k ? "." + k : "")), label);
@@ -295,11 +311,34 @@
   function cleared() {
     return h("div.list", h("div.cleared", h("span.ok", icon("check")),
       h("div.txt", h("h3", "Your docket is clear"), h("p", "Varys will put anything new here, and tell your phone.")),
-      h("a.btn", { href: "/text", title: OLD }, "Give Varys a task")));
+      h("a.btn", { href: "#/chat" }, "Give Varys a task")));
+  }
+
+  // ---- routes: #/ (docket), #/<page>, #/<page>/<arg> ----
+  let route = { page: "docket", arg: null };
+  const pages = {};  // key -> { title, render(main, arg), state?(S) }: filled by page-*.js through V.page()
+  function parseRoute() {
+    const [page, ...rest] = (location.hash.replace(/^#\/?/, "") || "docket").split("/");
+    return { page: page || "docket", arg: rest.length ? decodeURIComponent(rest.join("/")) : null };
+  }
+  function go() {
+    route = parseRoute();
+    const main = $("#main");
+    main.className = "page"; main.removeAttribute("style");  // a page's own classes don't leak into the next
+    renderNav();
+    const pg = pages[route.page];
+    document.title = route.page === "docket" ? "Varys" : `${(pg && pg.title) || cap(route.page)} · Varys`;
+    if (route.page === "docket") render();
+    else if (route.page === "more") renderMore(main);
+    else if (pg) { main.replaceChildren(); pg.render(main, route.arg); }
+    else main.replaceChildren(h("div.pagehead", h("h1", cap(route.page))), h("p.loading", "There is no such page here."),
+      h("a.btn", { href: "#/" }, "Back to the docket"));
+    $(".panel").scrollTop = 0; window.scrollTo(0, 0);
   }
 
   function render() {
     renderNav(); renderStatus();
+    if (route.page !== "docket") { const pg = pages[route.page]; if (pg && pg.state && S) pg.state(S); return; }
     const main = $("#main");
     if (!S) {
       main.replaceChildren(h("p.loading", offline ? "Can't reach Varys on this computer. Trying again…" : "Reading the docket…"));
@@ -335,15 +374,26 @@
     clearTimeout(toastT); toastT = setTimeout(() => t.remove(), 4000);
   }
 
-  // ---- live ----
+  // ---- live: one stream for every page. Pages listen with V.on("<event>", fn) ----
+  const listeners = {};
+  const on = (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); if (es && ev !== "queue") es.addEventListener(ev, fn); };
+  const off = (ev, fn) => { listeners[ev] = (listeners[ev] || []).filter(f => f !== fn); if (es) es.removeEventListener(ev, fn); };
+  let es = null;
   function stream() {
     if (!window.EventSource) return;
-    const es = new EventSource("/api/chat/stream");
+    es = new EventSource("/api/chat/stream");
     es.addEventListener("queue", soon);
-    es.onerror = () => { es.close(); setTimeout(stream, 10000); };
+    for (const [ev, fns] of Object.entries(listeners)) for (const fn of fns) es.addEventListener(ev, fn);
+    es.onerror = () => { es.close(); es = null; setTimeout(stream, 10000); };
   }
-  refresh();
-  stream();
+
+  // ---- what page-*.js files use ----
+  window.V = { h, icon, ICONS, api, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
+    state: () => S, route: () => route,
+    page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
+
+  window.addEventListener("hashchange", go);
+  document.addEventListener("DOMContentLoaded", () => { go(); refresh(); stream(); });
   setInterval(() => { if (!document.hidden) refresh(); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();

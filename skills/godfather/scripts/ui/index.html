@@ -9,6 +9,13 @@
 <link rel="apple-touch-icon" href="/v/varys-icon.jpg">
 <link rel="stylesheet" href="/v/tokens.css?b=@@BUILD@@">
 <link rel="stylesheet" href="/v/app.css?b=@@BUILD@@">
+<link rel="stylesheet" href="/v/page-chat.css?b=@@BUILD@@">
+<link rel="stylesheet" href="/v/page-tasks.css?b=@@BUILD@@">
+<link rel="stylesheet" href="/v/page-lists.css?b=@@BUILD@@">
+<link rel="stylesheet" href="/v/page-people.css?b=@@BUILD@@">
+<link rel="stylesheet" href="/v/page-stats.css?b=@@BUILD@@">
+<link rel="stylesheet" href="/v/page-settings.css?b=@@BUILD@@">
+<link rel="stylesheet" href="/v/page-home.css?b=@@BUILD@@">
 <script>
   // A theme forced by ?theme=dark|light (kept), else dark. Set before the first paint.
   (function () {
@@ -21,7 +28,7 @@
 </script>
 </head>
 <body>
-<a class="skip" href="#main">Skip to the docket</a>
+<a class="skip" href="#/" onclick="document.getElementById('main').focus(); return false">Skip to the page</a>
 <div class="shell">
   <aside class="side">
     <a class="brand" href="/v" aria-label="Varys, the docket">
@@ -47,5 +54,12 @@
 <nav class="tabbar" aria-label="Pages"></nav>
 <script>window.VARYS = { token: "@@TOKEN@@", build: "@@BUILD@@" };</script>
 <script src="/v/app.js?b=@@BUILD@@"></script>
+<script src="/v/page-chat.js?b=@@BUILD@@"></script>
+<script src="/v/page-tasks.js?b=@@BUILD@@"></script>
+<script src="/v/page-lists.js?b=@@BUILD@@"></script>
+<script src="/v/page-people.js?b=@@BUILD@@"></script>
+<script src="/v/page-stats.js?b=@@BUILD@@"></script>
+<script src="/v/page-settings.js?b=@@BUILD@@"></script>
+<script src="/v/page-home.js?b=@@BUILD@@"></script>
 </body>
 </html>

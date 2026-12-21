@@ -3,6 +3,7 @@
    tokens.css only: no hex values here. */
 
 *, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--window); color: var(--ink); font: var(--type-body); -webkit-font-smoothing: antialiased; }
 button, input, textarea { font: inherit; color: inherit; }
@@ -180,3 +181,7 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
   .tab .navcount { position: absolute; top: 1px; left: calc(50% + 5px); font-size: 10px; line-height: 14px; min-width: 15px; padding: 0 4px; border-radius: 7px; }
   .toast { bottom: 78px; }
 }
+
+/* the phone's More list */
+.morelink { text-decoration: none; color: var(--ink); grid-template-columns: 18px minmax(0, 1fr) auto; }
+.morelink:hover { background: var(--wash); }
