@@ -49,25 +49,25 @@
 
   /* type */
   --font-display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;  /* the wordmark only */
-  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;  /* hinted system faces: crisp at 1x */
-  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;  /* code, paths, commands, IDs only */
-  --type-morning: 600 15px/22px var(--font-ui);
-  --type-morning-tracking: -0.1px;
+  --font-ui: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, monospace;  /* one monospace face for everything, as in a terminal */
+  --font-mono: var(--font-ui);
+  --type-morning: 600 13px/20px var(--font-ui);
+  --type-morning-tracking: 0;
   --type-page: 700 22px/28px var(--font-display);
-  --type-item: 500 13px/18px var(--font-ui);
-  --type-count: 600 13px/18px var(--font-ui);
-  --type-body: 400 13px/20px var(--font-ui);
-  --type-ui: 500 13px/18px var(--font-ui);
-  --type-meta: 400 12px/16px var(--font-ui);
+  --type-item: 500 12.5px/18px var(--font-ui);
+  --type-count: 600 12px/16px var(--font-ui);
+  --type-body: 400 12.5px/19px var(--font-ui);
+  --type-ui: 400 12.5px/18px var(--font-ui);
+  --type-meta: 400 11.5px/16px var(--font-ui);
   --type-small: 400 11px/14px var(--font-ui);
   --type-code: 400 12.5px/19px var(--font-mono);
-  --control-h: 24px;
+  --control-h: 22px;
 
   /* shape */
   --radius-tag: 4px;
-  --radius-sm: 6px;
-  --radius-card: 10px;
-  --radius-panel: 12px;
+  --radius-sm: 4px;
+  --radius-card: 6px;
+  --radius-panel: 8px;
   --border: 1px solid var(--line);
 
   /* spacing: 4 8 12 16 24 40 64 */
@@ -81,7 +81,7 @@
 }
 
 @media (max-width: 720px) {
-  :root { --page-margin: 16px; --type-morning: 600 15px/22px var(--font-ui); --row-pad: 14px 16px; --band-pad: 16px 18px; --control-h: 32px; }
+  :root { --page-margin: 16px; --type-morning: 600 13px/20px var(--font-ui); --row-pad: 14px 16px; --band-pad: 16px 18px; --control-h: 28px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -91,23 +91,23 @@
 /* colour: dark. Twice, so the system setting and data-theme="dark" give the same values. */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0D1814; --surface: #14231D; --ink: #E6EEEA; --ink2: #93A69D; --line: #26392F; --sel: #1D3229;
+  --bg: #121315; --surface: #17181B; --ink: #D7D9DC; --ink2: #9A9EA4; --line: #2A2C30; --sel: #202226;
   --field: #133A2D; --field-ink: #F0F5F2; --field-ink2: #9DBBAE;
-  --primary: #5FB58D; --on-primary: #0B1611; --link: #8FD3B4;
+  --primary: #D7D9DC; --on-primary: #17181B; --link: #8FD3B4;
   --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
-  --chart: #355446; --run: #6CCB93; --done: #7E8F88; --bad: #E5735F;
-  --run-soft: #6CCB932E; --done-soft: #7E8F882E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
-  --window: #09110E; --hair: #E6EEEA17; --hair-strong: #E6EEEA26; --wash: #E6EEEA0A; --wash-strong: #E6EEEA14; --ink-muted: #A3ADA9; --ink-faint: #76817C;
+  --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F;
+  --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
+  --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0D1814; --surface: #14231D; --ink: #E6EEEA; --ink2: #93A69D; --line: #26392F; --sel: #1D3229;
+    --bg: #121315; --surface: #17181B; --ink: #D7D9DC; --ink2: #9A9EA4; --line: #2A2C30; --sel: #202226;
     --field: #133A2D; --field-ink: #F0F5F2; --field-ink2: #9DBBAE;
-    --primary: #5FB58D; --on-primary: #0B1611; --link: #8FD3B4;
+    --primary: #D7D9DC; --on-primary: #17181B; --link: #8FD3B4;
     --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
-    --chart: #355446; --run: #6CCB93; --done: #7E8F88; --bad: #E5735F;
-    --run-soft: #6CCB932E; --done-soft: #7E8F882E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
-    --window: #09110E; --hair: #E6EEEA17; --hair-strong: #E6EEEA26; --wash: #E6EEEA0A; --wash-strong: #E6EEEA14; --ink-muted: #A3ADA9; --ink-faint: #76817C;
+    --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F;
+    --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
+    --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078;
   }
 }

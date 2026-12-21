@@ -121,7 +121,7 @@ try {
   const m = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
   await m.goto(`http://localhost:${PORT}/v`, { waitUntil: 'load' });
   await m.waitForSelector('.row');
-  check('dark tokens apply', await m.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(20, 35, 29)', await m.evaluate(() => getComputedStyle(document.body).backgroundColor));
+  check('dark tokens apply', await m.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(23, 24, 27)', await m.evaluate(() => getComputedStyle(document.body).backgroundColor));
   check('the phone has the tab bar', await m.isVisible('.tabbar'));
   check('the desk nav is hidden on the phone', !(await m.isVisible('.mainnav')));
   check('nothing is wider than the phone', await m.evaluate(() => document.documentElement.scrollWidth <= 390), await m.evaluate(() => document.documentElement.scrollWidth));

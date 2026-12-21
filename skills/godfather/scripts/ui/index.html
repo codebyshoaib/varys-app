@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#123B2F">
+<meta name="theme-color" content="#17181B">
 <title>Varys</title>
 <link rel="icon" href="/v/varys-icon.jpg" type="image/jpeg">
 <link rel="apple-touch-icon" href="/v/varys-icon.jpg">
 <link rel="stylesheet" href="/v/tokens.css?b=@@BUILD@@">
 <link rel="stylesheet" href="/v/app.css?b=@@BUILD@@">
 <script>
-  // A theme forced by ?theme=dark|light (kept), else the system's. Set before the first paint.
+  // A theme forced by ?theme=dark|light (kept), else dark. Set before the first paint.
   (function () {
     var q = new URLSearchParams(location.search).get("theme");
     if (q === "dark" || q === "light") localStorage.setItem("varys-theme", q);
     if (q === "system") localStorage.removeItem("varys-theme");
     var t = localStorage.getItem("varys-theme");
-    if (t) document.documentElement.dataset.theme = t;
+    document.documentElement.dataset.theme = t || "dark";  // dark unless light was chosen, as in a terminal
   })();
 </script>
 </head>
