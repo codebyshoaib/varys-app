@@ -18,12 +18,14 @@ python3 "$S/godfather-ui" >/dev/null 2>&1 & SRV=$!
 for _ in $(seq 50); do curl -sf "http://localhost:$PORT/" -o /dev/null && break; sleep 0.2; done
 get() { curl -s -o "$T/body" -w '%{http_code} %{content_type}' "http://localhost:$PORT$1"; }
 
+# the interface at / (varys-eyf.6) shows the operator's mark (varys-kc6.1); the retired addresses land on it
 for page in / /3d; do
-  html=$(curl -sf "http://localhost:$PORT$page")
-  grep -qF '<link rel="icon" href="/favicon.svg" type="image/svg+xml">' <<<"$html" || fail "$page links the SVG icon"
-  grep -qF '<link rel="icon" href="/favicon.ico" sizes="any">' <<<"$html" || fail "$page links the .ico fallback"
-  grep -qF '<link rel="apple-touch-icon" href="/apple-touch-icon.png">' <<<"$html" || fail "$page links the phone home-screen icon"
+  html=$(curl -sfL "http://localhost:$PORT$page")
+  grep -qF '<link rel="icon" href="/v/varys-icon.jpg" type="image/jpeg">' <<<"$html" || fail "$page links the mark as its icon"
+  grep -qF '<link rel="apple-touch-icon" href="/v/varys-icon.jpg">' <<<"$html" || fail "$page links the phone home-screen icon"
 done
+r=$(get /v/varys-icon.jpg); [ "${r%% *}" = 200 ] && [[ "$r" == *image/jpeg* ]] || fail "/v/varys-icon.jpg: $r"
+# the app's own icons (the manifest's, the notifications') are still served
 
 r=$(get /favicon.svg); [ "${r%% *}" = 200 ] && [[ "$r" == *image/svg+xml* ]] || fail "/favicon.svg: $r"
 grep -q 'class="lamp"' "$T/body" || fail "the SVG has Varys's lamp"

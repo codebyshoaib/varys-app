@@ -1,4 +1,4 @@
-// app.js — the new Varys interface (varys-eyf.6): the Morning docket, desk and phone, on the existing /api.
+// app.js — the Varys interface (varys-eyf.6), served at /: the shell (sidebar, tab bar, routes) and the docket.
 // Reads /api/state; acts through POST /api/act (the same q commands Varys's own buttons run) and /api/seen.
 // Re-reads when the chat stream says the queue changed, and every 30 s besides. Builds DOM nodes, never HTML strings.
 "use strict";
@@ -81,6 +81,7 @@
   async function refresh() {
     try {
       S = await api("/api/state");
+      if (linksHere && S.view && S.view.links) linksMode = S.view.links === "window" ? "window" : "default";
       lastOk = Date.now(); offline = false;
     } catch (e) {
       offline = true;
@@ -317,7 +318,16 @@
   // ---- routes: #/ (docket), #/<page>, #/<page>/<arg> ----
   let route = { page: "docket", arg: null };
   const pages = {};  // key -> { title, render(main, arg), state?(S) }: filled by page-*.js through V.page()
+  // the retired pages' addresses (old notifications, bookmarks, /m#…): #task-12, #needs, #chat, #kb, #lists…
+  const OLDHASH = { needs: "", queue: "tasks", kb: "people", docs: "people/docs", schedule: "settings/schedule", pins: "home/pins" };
+  function legacy() {
+    const m = location.hash.match(/^#(?!\/)([a-z]+)(?:-(\d+))?$/);
+    if (!m) return;
+    const to = m[1] === "task" && m[2] ? `task/${m[2]}` : (m[1] in OLDHASH ? OLDHASH[m[1]] : m[1]);
+    history.replaceState(null, "", location.pathname + location.search + "#/" + to);
+  }
   function parseRoute() {
+    legacy();
     const [page, ...rest] = (location.hash.replace(/^#\/?/, "") || "docket").split("/");
     return { page: page || "docket", arg: rest.length ? decodeURIComponent(rest.join("/")) : null };
   }
@@ -393,7 +403,53 @@
     page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
 
   window.addEventListener("hashchange", go);
-  document.addEventListener("DOMContentLoaded", () => { go(); refresh(); stream(); });
+  // ---- outside links (#462) ----
+  // On the desk the window is often an app window, not the browser the operator lives in. With LINKS_EXTERNAL=default (the
+  // page is served with it in <meta gf-links>; a change in Settings arrives with the state) a link to another site opens
+  // in the system's default browser through POST /api/open-external; this dashboard's own pages stay. A phone's page is
+  // served with an empty gf-links, so nothing here acts there. If the computer says no, the link opens as it always did.
+  const linksMeta = document.querySelector("meta[name=gf-links]");
+  const linksHere = !!(linksMeta && linksMeta.content);
+  let linksMode = linksHere && linksMeta.content === "default" ? "default" : "window";
+  const outsideUrl = (href) => { try { const u = new URL(href, location.href);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.origin !== location.origin ? u.href : ""; } catch (e) { return ""; } };
+  function linkClicked(ev) {
+    if (linksMode !== "default" || ev.defaultPrevented) return;
+    if (ev.type === "auxclick" ? ev.button !== 1 : ev.button !== 0) return;
+    const a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+    if (!a || a.hasAttribute("download")) return;
+    const url = outsideUrl(a.href);
+    if (!url) return;
+    ev.preventDefault();  // not stopped: the link's own onclick still runs
+    api("/api/open-external", { url }).then(j => j && j.ok).catch(() => false)
+      .then(ok => { if (!ok) window.open(url, "_blank", "noopener"); });
+  }
+  document.addEventListener("click", linkClicked, true);
+  document.addEventListener("auxclick", linkClicked, true);
+  // every link the operator opens counts for the Pins page's "you open these often": a web address, or a page a task made
+  function countOpen(ev) {
+    if (ev.button > 1) return;
+    const a = ev.target && ev.target.closest && ev.target.closest("a[href]");
+    if (!a || a.dataset.noCount != null) return;
+    let u = "";
+    try { const x = new URL(a.href, location.href); u = x.origin === location.origin ? (x.pathname.startsWith("/pages/") ? x.pathname : "") : x.href; } catch (e) { return; }
+    if (!u) return;
+    try { fetch("/api/pins", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-Varys-Token": TOKEN },
+      body: JSON.stringify({ action: "open", url: u, title: String(a.getAttribute("data-title") || a.textContent || a.title || "").trim().slice(0, 80) }) }).catch(() => {}); } catch (e) { /* never in the way */ }
+  }
+  document.addEventListener("click", countOpen, true);
+  document.addEventListener("auxclick", countOpen, true);
+
+  // opened as the app (the launcher, the installed app, the phone's icon: /?open=1): ask once for whatever is down to
+  // start, then drop ?open=1 so a reload doesn't ask again
+  function opened() {
+    const u = new URL(location.href);
+    if (!u.searchParams.has("open")) return;
+    u.searchParams.delete("open");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+    api("/api/wake", {}).then(() => soon()).catch(() => {});
+  }
+  document.addEventListener("DOMContentLoaded", () => { opened(); go(); refresh(); stream(); });
   setInterval(() => { if (!document.hidden) refresh(); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();

@@ -229,3 +229,4 @@ input[type="time"].settings-input { width: 138px; color-scheme: inherit; }
   .settings-oline > .t { grid-column: 3; grid-row: 1; }
   .settings-oline > .when { grid-column: 3; grid-row: 2; white-space: normal; }
 }
+.settings-oldapp { border-color: var(--line); color: var(--ink2); }

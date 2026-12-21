@@ -177,7 +177,7 @@ def send_one(con, s, payload: dict, ttl: int = 3600, urgency: str = "normal", to
     return False, why
 
 
-def notify(con, kind: str, title: str, body: str = "", url: str = "/m", tag: str | None = None, task: int | None = None,
+def notify(con, kind: str, title: str, body: str = "", url: str = "/", tag: str | None = None, task: int | None = None,
            actions: list | None = None, act: str | None = None, urgency: str = "normal") -> int:
     """A notification on every phone that allowed them: how many took it."""
     rows = subs(con)
@@ -243,7 +243,7 @@ def note_for(con, e) -> dict | None:
     if not t:
         return None
     title = _cut(t["title"], 60)
-    url = f"/m#task-{tid}"
+    url = f"/#/task/{tid}"
     if e["kind"] == "planned" and t["status"] == "plan_ready":
         pc = opq.plan_card(t) or {}
         lines = [x.strip() for x in (t["plan_summary"] or "").splitlines() if x.strip()]
@@ -341,7 +341,7 @@ def tick(con=None, adapter=None) -> int:
             text = "\n".join(r["text"] for r in fresh)
             name = opq.config().get("DISPLAY_NAME") or "Varys"
             # a reply opens the chat (#215: the table is the app's first screen now)
-            sent += notify(con, "reply", name, _cut(text, 300), "/m#chat", "gf-reply", None, [{"action": "open", "title": "Reply"}]) > 0
+            sent += notify(con, "reply", name, _cut(text, 300), "/#/chat", "gf-reply", None, [{"action": "open", "title": "Reply"}]) > 0
         opq.kv_set(con, "push_last_reply", newest_reply)
     return sent + stuck_note(con, ad)
 
@@ -368,7 +368,7 @@ def stuck_note(con, ad) -> int:
         return 0
     name = opq.config().get("DISPLAY_NAME") or "Varys"
     opts = " · ".join(f"{o['n']} {o['label']}" for o in w["options"][:3])
-    n = notify(con, "stuck", f"{name} is waiting on you", _cut(w["question"] + (f"\n{opts}" if opts else ""), 300), "/m#chat", "gf-stuck", None,
+    n = notify(con, "stuck", f"{name} is waiting on you", _cut(w["question"] + (f"\n{opts}" if opts else ""), 300), "/#/chat", "gf-stuck", None,
                [{"action": "open", "title": "Answer"}], urgency="high")
     opq.kv_set(con, "push_stuck_sig", w["sig"])
     return int(n > 0)
@@ -380,5 +380,5 @@ def test(con, device_id: int | None = None) -> int:
     n = 0
     for s in rows:
         n += send_one(con, s, {"title": "Varys", "body": "Notifications work. This is what a plan or a question will look like.",
-                               "url": "/m", "tag": "test", "kind": "test", "actions": []})[0]
+                               "url": "/", "tag": "test", "kind": "test", "actions": []})[0]
     return n

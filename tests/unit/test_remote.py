@@ -181,11 +181,11 @@ desk = lambda path, body=None: call(path, host=f"localhost:{port}", login=None, 
 n_devices = lambda: opq.db().execute("SELECT count(*) FROM devices").fetchone()[0]  # noqa: E731
 
 
-def first_visit(path="/m", **kw):
+def first_visit(path="/", **kw):
     """A phone's first page through the link: (its cookie, its page token, the response)."""
     r = call(path, **kw)
     ck = (r.headers.get("Set-Cookie") or "").split(";")[0]
-    m = re.search(r'name="gf-token" content="([^"]*)"', r.body.decode(errors="replace"))
+    m = re.search(r'window\.VARYS = \{ token: "([^"]*)"', r.body.decode(errors="replace"))  # the interface at / (varys-eyf.6)
     return ck, (m.group(1) if m else ""), r
 
 
@@ -217,7 +217,6 @@ try:
     # ── the login is the key: no code ──
     check("your login, no cookie yet: the API answers (the login is the key)", call("/api/state").code == 200)
     check("… a non-page request makes no phone", n_devices() == 0)
-    eq("… / goes to the app", (call("/").code, call("/").headers.get("Location")), (302, "/m"))
     cookie, phone_token, r = first_visit(raw_headers={"User-Agent": "Mozilla/5.0 (Linux; Android 15; K)", "X-Forwarded-For": "100.64.0.9"})
     sc = r.headers.get("Set-Cookie") or ""
     check("the app opens on the first visit, with no code", r.code == 200 and "pair-code" not in r.body.decode(), r.code)
@@ -226,7 +225,10 @@ try:
     check("… the page carries this phone's own token, never the desk's", bool(phone_token) and phone_token != DESK_TOKEN and DESK_TOKEN not in r.body.decode())
     devs = desk("/api/devices").json()
     eq("… named after its tailnet device (whois)", [d["name"] for d in devs["devices"]], ["Pixel 9"])
-    r2 = call("/m", cookie=cookie)
+    r2 = call("/", cookie=cookie)
+    r3 = call("/m", cookie=cookie)
+    eq("the old phone app's address goes to the interface at /", (r3.code, r3.headers.get("Location")), (302, "/"))
+    check("… /m?app (calls, turning notifications on) still opens the old app", call("/m?app", cookie=cookie).code == 200)
     check("the next visit with its cookie: the same phone, no new cookie", n_devices() == 1 and not r2.headers.get("Set-Cookie"), r2.headers.get("Set-Cookie"))
     hello = call("/api/m/hello", cookie=cookie).json()
     eq("hello: signed in, this phone, a fingerprint may be set up now", (hello.get("paired"), (hello.get("device") or {}).get("name"),

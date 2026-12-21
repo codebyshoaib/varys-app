@@ -11,9 +11,10 @@ it as VIEW says: auto (3D, or a flat 2D scene when this PC draws 3D slowly; the 
                           browser gets a cookie of its own on its first visit
   godfather-ui --state    print the JSON the page reads, once, and exit
 
-  /v · /v/<file>          the new Varys interface (varys-eyf.6; ui/): one page for desk and phone, on this same /api. Its
-                          files are ui/<name> (tokens.css, app.css, app.js, fonts/…), by a checked name. The old pages
-                          stay where they are until the new one covers daily use
+  / · /v/<file>           the Varys interface (varys-eyf.6; ui/): one page for desk and phone, on this same /api. Its
+                          files are ui/<name> (tokens.css, app.css, app.js, page-*.js, fonts/…), by a checked name. The
+                          old pages are retired: /text, /3d, /2d and /v send you to /; /m too, except /m?app (the old
+                          phone app, kept for calls and turning notifications on until they move over)
   /api/misses[?since=3d]  what went wrong (q misses --json)   /api/perf[/<id>]  how tasks went (q perf --json)
   /api/stats[?since=24h&until=…]  the Stats view: utilisation, task lanes and totals on one time axis (opq_perf.stats)
   /play.js                        Stats' Play: the range played back on a stage (godfather-play.js, #42)
@@ -214,13 +215,16 @@ def ui_file(page_path: str) -> Path | None:
     return p if p.is_file() else None
 
 
+RETIRED = {"/text", "/3d", "/2d", "/v", "/v/"}  # old addresses that now open the interface at /
+
+
 def m_manifest() -> dict:
     """#197: the phone app's manifest: its own id and start (/m), so it installs apart from the desk's."""
     name = opq.config().get("DISPLAY_NAME") or "Varys"
     man = manifest()
-    return {**man, "name": name, "short_name": name[:12], "id": "/m", "start_url": "/m", "scope": "/",
+    return {**man, "name": name, "short_name": name[:12], "id": "/m", "start_url": "/?open=1", "scope": "/",
             "description": "Varys on your phone: the table, chat, what needs you, and calls.",
-            "shortcuts": [{"name": "Needs", "url": "/m#needs"}, {"name": "Call", "url": "/m#call"}]}
+            "shortcuts": [{"name": "Docket", "url": "/"}, {"name": "Call", "url": "/m?app#call"}]}
 
 
 def call_settings(cfg: dict) -> dict:
@@ -934,7 +938,7 @@ def body_json(handler) -> dict:
 
 
 GZIP_TYPES = {"text/html", "text/javascript", "application/json", "text/css", "image/svg+xml", "application/manifest+json", "text/plain"}
-REMOTE_PAGES = {"/m", "/m/", "/3d", "/2d", "/text"}  # #197: a phone's browser with no cookie of ours gets one on these
+REMOTE_PAGES = {"/", "/index.html", "/m", "/m/", "/3d", "/2d", "/text"}  # #197: a phone's browser with no cookie of ours gets one on these
 DESK_ONLY_GET: set = set()
 DESK_ONLY_POST = {"/api/account", "/api/app", "/api/devices", "/api/ws", "/api/open-external"}
 # #263: adding a computer shows a join code (it must not travel) and revoking one is the desk's; a phone may pause one
@@ -1396,12 +1400,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse()
         page_path = self.path.split("?", 1)[0]  # a page may carry a query (/3d?motion=light); the API paths stay exact
         if self.kind == "remote":  # #197: a phone through the link
-            if page_path in ("/", "/index.html"):  # the phone's way in is its own app
-                return self._send(302, b"", headers={"Location": "/m"})
             if page_path in DESK_ONLY_GET or page_path.startswith("/lock/"):
                 return self._json(403, {"error": "on the computer only"})
-        if page_path in ("/v", "/v/"):  # the new interface (varys-eyf.6): desk and phone, one page
+        # The interface (varys-eyf.6) is at /, for the desk and the phone alike. The old pages retired: /text, the scene
+        # (/3d, /2d) and /v go to it; the old phone app stays only at /m?app, for calls and turning notifications on,
+        # until those move over (a bare /m, as an installed app or an old link opens it, goes to / too).
+        if page_path in RETIRED or (page_path in ("/m", "/m/") and "app" not in parse_qs(urlsplit(self.path).query, keep_blank_values=True)):
+            q = urlsplit(self.path).query
+            keep = "?open=1" if "open=1" in q.split("&") else ""
+            return self._send(302, b"", headers={"Location": "/" + keep})
+        if page_path in ("/", "/index.html"):
             html = (UI_DIR / "index.html").read_text().replace("@@TOKEN@@", self._token()).replace("@@BUILD@@", m_build())
+            # #462: where outside links open, for the desk's window only (a phone's page gets none: its links stay as they are)
+            html = html.replace("@@LINKS@@", links_mode(opq.config()) if self.kind == "local" else "")
             return self._send(200, html.encode(), "text/html; charset=utf-8")
         if page_path.startswith("/v/"):
             f = ui_file(page_path)
@@ -1414,7 +1425,7 @@ class Handler(BaseHTTPRequestHandler):
             con = opq.db()
             return self._json(200, {"link": opq_remote.view(), "devices": opq_remote.devices(con), "here": self.kind,
                                     "me": self.device["id"] if self.device else None})
-        served = page_for(page_path, opq.config()) if page_path in ("/", "/index.html", "/3d", "/2d", "/text") else None
+        served = None  # the old desk pages are retired (above); page_for stays for their tests
         if served:
             name, view = served
             import html as _html

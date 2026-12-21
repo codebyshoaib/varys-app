@@ -134,30 +134,19 @@ try:
         m = re.search(r'<meta name="gf-view" content="([^"]*)"', html)
         return m.group(1) if m else ("text" if 'id="text-strip"' in html else None)
 
-    check("/ serves the scene, Auto", view_of(get("/")[1]), "auto")
-    check("/?open=1 (the app) serves the scene", view_of(get("/?open=1")[1]), "auto")
-    check("/3d serves 3D", view_of(get("/3d")[1]), "3d")
-    check("/2d serves 2D", view_of(get("/2d")[1]), "2d")
-    check("/2d?motion=still keeps its query", view_of(get("/2d?motion=still")[1]), "2d")
-    check("/text serves the text view", view_of(get("/text")[1]), "text")
-    check("the text view has no link to the 3D view", 'href="/3d"' in get("/text")[1], False)
-    check("the scene has no Classic button", 'id="classic"' in get("/")[1], False)
-    q("settings", "VIEW=2d")
-    check("VIEW=2d: / serves 2D", view_of(get("/")[1]), "2d")
-    q("settings", "TEXT_VIEW=on")
-    check("TEXT_VIEW=on: / serves the text view", view_of(get("/")[1]), "text")
-    check("…and /3d still the scene", view_of(get("/3d")[1]), "3d")
+    # varys-eyf.6: the interface at / retired the scene and the text view. Every old way in lands on it, whatever
+    # VIEW and TEXT_VIEW say (they stay settings, read by nothing that serves a page now).
+    new_ui = lambda html: "window.VARYS = { token:" in html and "/v/app.js" in html  # noqa: E731
+    for path in ("/", "/index.html", "/?open=1", "/3d", "/2d", "/2d?motion=still", "/text", "/v"):
+        check(f"{path} opens the interface", new_ui(get(path)[1]), True)
+    with urllib.request.urlopen(base + "/text?open=1", timeout=10) as resp:
+        check("an old address keeps ?open=1 on its way to /", resp.url.endswith("/?open=1"), True)
+    q("settings", "VIEW=2d", "TEXT_VIEW=on")
+    check("VIEW and TEXT_VIEW no longer change /", new_ui(get("/")[1]), True)
     st = json.loads(get("/api/state")[1])
-    check("the state says what the view settings are", st.get("view"), {"pick": "2d", "text": "on", "keys": "vim", "links": "default"})
+    check("the state still says what the view settings are", st.get("view"), {"pick": "2d", "text": "on", "keys": "vim", "links": "default"})
     q("settings", "TEXT_VIEW=off", "VIEW=auto")
-    check("switched back: the scene again", view_of(get("/")[1]), "auto")
-    import re as _re
-    for page_path in ("/3d", "/2d", "/text"):  # #359: both desk pages load the key layer, served with the setting; the phone's page does not
-        html = get(page_path)[1]
-        check(f"{page_path} loads /keys.js and carries KEYS", ('src="/keys.js"' in html, _re.search(r'name="gf-keys" content="([^"]*)"', html).group(1)), (True, "vim"))
-    check("/m does not load the key layer", 'keys.js' in get("/m")[1], False)
     q("settings", "KEYS=off")
-    check("KEYS=off: the pages are served with it", _re.search(r'name="gf-keys" content="([^"]*)"', get("/3d")[1]).group(1), "off")
     check("…and the state says so", json.loads(get("/api/state")[1])["view"]["keys"], "off")
     q("settings", "KEYS=vim")
     code, body = get("/keys.js")

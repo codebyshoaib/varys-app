@@ -146,11 +146,11 @@ self.addEventListener('push', (e) => {
   const actions = (d.actions || []).slice(0, 2).map(a => ({ action: a.action, title: a.title }));
   e.waitUntil(self.registration.showNotification(d.title || 'Varys', {
     body: d.body || '', tag: d.tag || d.kind || 'godfather', renotify: true, icon: '/icon-192.png', badge: '/icon-192.png',
-    timestamp: (d.at || 0) * 1000 || Date.now(), data: { url: d.url || '/m', act: d.act || null, task: d.task || null, kind: d.kind }, actions }));
+    timestamp: (d.at || 0) * 1000 || Date.now(), data: { url: d.url || '/', act: d.act || null, task: d.task || null, kind: d.kind }, actions }));
 });
 async function openApp(url) {
   const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  const w = all.find(c => new URL(c.url).pathname.startsWith('/m')) || all[0];
+  const w = all.find(c => new URL(c.url).pathname === '/') || all.find(c => new URL(c.url).pathname.startsWith('/m')) || all[0];  // the interface at / first
   if (w) { await w.focus(); if ('navigate' in w) return w.navigate(url); return w; }
   return self.clients.openWindow(url);
 }
@@ -165,5 +165,5 @@ self.addEventListener('notificationclick', (e) => {
       .catch(() => self.registration.showNotification(`Not approved: #${d.task}`, { body: 'Your computer couldn’t be reached. Open the app.', tag: n.tag, data: { url: d.url } })));
     return;
   }
-  e.waitUntil(openApp(d.url || '/m'));
+  e.waitUntil(openApp(d.url || '/'));
 });

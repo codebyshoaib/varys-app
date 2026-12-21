@@ -61,7 +61,7 @@
   function pinHref(p) { return p.kind === "task" || /^task:\d+$/.test(p.url) ? `#/task/${p.url.replace(/^task:/, "")}` : p.url; }
   function pinLink(p, cls, kids) {
     const task = pinHref(p).startsWith("#/");
-    return h("a." + cls, { href: pinHref(p), title: p.url, target: task ? null : "_blank", rel: task ? null : "noopener noreferrer",
+    return h("a." + cls, { href: pinHref(p), title: p.url, "data-no-count": true, target: task ? null : "_blank", rel: task ? null : "noopener noreferrer",
       onclick: () => { api("/api/pins", { action: "open", url: p.url, title: p.title }).catch(() => {}); } }, kids);
   }
   // a second press within 5 s does it (remove a monitor, drop a draft)

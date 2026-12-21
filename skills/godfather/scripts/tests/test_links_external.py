@@ -128,11 +128,10 @@ try:
 
     # the page carries the setting; the state brings a change
     meta = lambda html: (re.search(r'<meta name="gf-links" content="([^"]*)"', html) or [None, None])[1]  # noqa: E731
-    check("the scene carries gf-links=default", meta(get("/")[1]), "default")
-    check("the 2D/3D routes carry it too", (meta(get("/3d")[1]), meta(get("/2d")[1])), ("default", "default"))
-    check("the text view carries it", meta(get("/text")[1]), "default")
+    check("the interface at / carries gf-links=default", meta(get("/")[1]), "default")
+    check("the retired addresses land on it, carrying it too", (meta(get("/3d")[1]), meta(get("/text")[1])), ("default", "default"))
     check("the state says it", json.loads(get("/api/state")[1])["view"]["links"], "default")
-    check("the phone's page has no gf-links (its links stay as they are)", "gf-links" in get("/m")[1], False)
+    check("the phone's page has no gf-links (its links stay as they are)", "gf-links" in get("/m?app")[1], False)
 
     # a good address goes to the opener
     code, j = post({"url": "https://claude.ai/artifact/abc"})

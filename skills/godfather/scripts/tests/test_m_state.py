@@ -122,7 +122,7 @@ try:
     check("… one monitor marked seen: the other's", m2.get("mon_new") == {"count": 1, "monitors": 1}, m2.get("mon_new"))
     code, head, js = get("/scene.js")
     check("/scene.js: the scene's layout, served", code == 200 and b"window.SCENE" in js and b"function layout(S)" in js, code)
-    code, head, page = get("/m")
+    code, head, page = get("/m?app")
     check("/m carries the accounts' names for the table", b'name="gf-accounts" content="[&quot;main&quot;, &quot;second&quot;]"' in page, page[:600])
 
     # the stream: "queue" when a task changes

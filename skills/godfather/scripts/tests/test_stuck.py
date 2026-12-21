@@ -303,7 +303,7 @@ fk.v = dlg("a", 5)
 check("push: a dialog that has stood 5 s: not yet", opq_push.stuck_note(con, fk) == 0 and not sent, sent)
 fk.v = dlg("a", 31)
 check("push: after 30 s, away: one notification that opens the chat", opq_push.stuck_note(con, fk) == 1 and len(sent) == 1
-      and sent[0][0] == "stuck" and "waiting on you" in sent[0][1] and "Do you want to proceed?" in sent[0][2] and sent[0][3] == "/m#chat", sent)
+      and sent[0][0] == "stuck" and "waiting on you" in sent[0][1] and "Do you want to proceed?" in sent[0][2] and sent[0][3] == "/#/chat", sent)
 check("push: the same prompt later: not again", opq_push.stuck_note(con, fk) == 0 and len(sent) == 1)
 fk.v = None
 opq_push.stuck_note(con, fk)
