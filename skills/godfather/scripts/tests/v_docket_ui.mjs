@@ -101,7 +101,7 @@ try {
   await p.click('.row[data-key="t1"] .btn.primary');
   await p.waitForTimeout(300);
   check('a wide step asks before it goes', !!(await p.$('.row[data-key="t1"]')) && status(1) === 'parked', status(1));
-  check('it says why', /reaches many people/i.test(await p.textContent('.row[data-key="t1"] .err')));
+  const why1 = await p.textContent('.row[data-key="t1"] .err'); check('it says why', /reaches many people/i.test(why1), why1 + ' / ' + await p.textContent('.row[data-key="t1"] .btn.primary'));
   await p.click('.row[data-key="t1"] .btn.primary');
   await until(async () => !(await p.$('.row[data-key="t1"]')));
   check('the second press approves it', !(await p.$('.row[data-key="t1"]')));

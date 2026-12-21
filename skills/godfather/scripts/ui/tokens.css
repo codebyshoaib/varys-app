@@ -44,24 +44,24 @@
   --hair-strong: #0E1F1926;   /* control outlines */
   --wash: #0E1F190A;          /* hover */
   --wash-strong: #0E1F1912;   /* pressed, the selected nav row */
-  --ink-muted: #0E1F19A3;     /* secondary text, 64% */
-  --ink-faint: #0E1F1973;     /* tertiary text, 45% */
+  --ink-muted: #59645F;     /* secondary text: solid, so it stays sharp at 1x */
+  --ink-faint: #8A928F;     /* tertiary text */
 
   /* type */
-  --font-display: "Bricolage Grotesque", "IBM Plex Sans", system-ui, sans-serif;
-  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;  /* the wordmark only */
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;  /* hinted system faces: crisp at 1x */
   --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;  /* code, paths, commands, IDs only */
-  --type-morning: 600 22px/28px var(--font-display);
-  --type-morning-tracking: -0.4px;
+  --type-morning: 600 15px/22px var(--font-ui);
+  --type-morning-tracking: -0.1px;
   --type-page: 700 22px/28px var(--font-display);
-  --type-item: 600 14px/20px var(--font-ui);
+  --type-item: 500 13px/18px var(--font-ui);
   --type-count: 600 13px/18px var(--font-ui);
-  --type-body: 400 14px/21px var(--font-ui);
+  --type-body: 400 13px/20px var(--font-ui);
   --type-ui: 500 13px/18px var(--font-ui);
   --type-meta: 400 12px/16px var(--font-ui);
   --type-small: 400 11px/14px var(--font-ui);
   --type-code: 400 12.5px/19px var(--font-mono);
-  --control-h: 26px;
+  --control-h: 24px;
 
   /* shape */
   --radius-tag: 4px;
@@ -81,7 +81,7 @@
 }
 
 @media (max-width: 720px) {
-  :root { --page-margin: 16px; --type-morning: 600 19px/25px var(--font-display); --row-pad: 14px 16px; --band-pad: 16px 18px; --control-h: 32px; }
+  :root { --page-margin: 16px; --type-morning: 600 15px/22px var(--font-ui); --row-pad: 14px 16px; --band-pad: 16px 18px; --control-h: 32px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -97,7 +97,7 @@
   --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
   --chart: #355446; --run: #6CCB93; --done: #7E8F88; --bad: #E5735F;
   --run-soft: #6CCB932E; --done-soft: #7E8F882E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
-  --window: #09110E; --hair: #E6EEEA17; --hair-strong: #E6EEEA26; --wash: #E6EEEA0A; --wash-strong: #E6EEEA14; --ink-muted: #E6EEEAA3; --ink-faint: #E6EEEA73;
+  --window: #09110E; --hair: #E6EEEA17; --hair-strong: #E6EEEA26; --wash: #E6EEEA0A; --wash-strong: #E6EEEA14; --ink-muted: #A3ADA9; --ink-faint: #76817C;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -108,6 +108,6 @@
     --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
     --chart: #355446; --run: #6CCB93; --done: #7E8F88; --bad: #E5735F;
     --run-soft: #6CCB932E; --done-soft: #7E8F882E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
-    --window: #09110E; --hair: #E6EEEA17; --hair-strong: #E6EEEA26; --wash: #E6EEEA0A; --wash-strong: #E6EEEA14; --ink-muted: #E6EEEAA3; --ink-faint: #E6EEEA73;
+    --window: #09110E; --hair: #E6EEEA17; --hair-strong: #E6EEEA26; --wash: #E6EEEA0A; --wash-strong: #E6EEEA14; --ink-muted: #A3ADA9; --ink-faint: #76817C;
   }
 }

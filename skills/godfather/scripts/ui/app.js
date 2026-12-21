@@ -77,7 +77,7 @@
   }
 
   // ---- state ----
-  let S = null, lastOk = 0, offline = false, busy = new Set();
+  let S = null, lastOk = 0, offline = false, busy = new Set(), armed = new Map();
   async function refresh() {
     try {
       S = await api("/api/state");
@@ -174,16 +174,13 @@
     const kindLabel = r.status === "plan_ready" ? KIND.plan : KIND[r.kind] || "Step to approve";
     const title = r.ask || r.title;
     const why = r.card && r.card.why ? r.card.why : (r.ask && r.title && r.ask !== r.title ? r.title : null);
-    const meta = [];
-    if (!isNeed) meta.push(h("span.mono", `#${tid}`));
-    if (r.ws && r.ws.name) meta.push(h("span", `in ${r.ws.name}`));
-    if (r.updated_at) meta.push(h("span", ago(r.updated_at)));
-    if (r.risk && RISK[r.risk]) meta.push(h("span" + (r.risk === "wide" ? ".risk-wide" : ""), RISK[r.risk]));
-    for (const x of r.meta || []) meta.push(h("span", x));
+    // one line: the extras ride in the row's tooltip; only a wide reach is shown, in red
+    const extra = [isNeed ? null : `#${tid}`, r.ws && r.ws.name ? `in ${r.ws.name}` : null,
+      r.risk && RISK[r.risk] ? RISK[r.risk] : null, ...(r.meta || [])].filter(Boolean).join(", ");
 
     const more = h("div.more");
     const err = h("p.err", { role: "alert" });
-    const row = h("article.row", { "data-key": key, "aria-label": `${kindLabel}: ${title}` });
+    const row = h("article.row", { "data-key": key, "aria-label": `${kindLabel}: ${title}`, title: extra });
 
     const act = async (action, text) => {
       if (busy.has(key)) return;
@@ -235,12 +232,19 @@
       btns.push(h("button.btn.primary", { type: "button", onclick: () => askWords(pa) }, (r.primary.label || "Answer").replace(/…$/, "")));
     } else if (pa) {
       // a step that reaches many people asks once more before it goes (the API approves at once: docs/api.md, Gaps)
-      const pb = h("button.btn.primary", { type: "button" }, r.primary.label || "Approve");
-      pb.addEventListener("click", () => {
-        if (r.risk !== "wide" || pb.dataset.sure) return act(pa);
-        pb.dataset.sure = "1"; pb.textContent = `Yes, ${(r.primary.label || "approve").toLowerCase()}`;
+      // the first press is kept by key, so a refresh between the two presses doesn't forget it
+      const label = r.primary.label || "Approve";
+      const pb = h("button.btn.primary", { type: "button" }, label);
+      const arm = (until) => {
+        pb.textContent = `Yes, ${label.toLowerCase()}`;
         err.textContent = "This reaches many people. Press again to approve it.";
-        setTimeout(() => { delete pb.dataset.sure; pb.textContent = r.primary.label || "Approve"; if (!busy.has(key)) err.textContent = ""; }, 6000);
+        setTimeout(() => { if (armed.get(key) !== until) return; armed.delete(key); pb.textContent = label;
+          if (!busy.has(key)) err.textContent = ""; }, until - Date.now());
+      };
+      if (r.risk === "wide" && armed.get(key) > Date.now()) arm(armed.get(key));
+      pb.addEventListener("click", () => {
+        if (r.risk !== "wide" || armed.get(key) > Date.now()) { armed.delete(key); return act(pa); }
+        const until = Date.now() + 6000; armed.set(key, until); arm(until);
       });
       btns.push(pb);
     }
@@ -253,7 +257,9 @@
 
     if (btns.length > 4) row.classList.add("stack");
     row.append(
-      h("div.lead", h("div.rowmeta", h("span.tag", kindLabel), meta), h("h3", title), why ? h("p.why", why) : null),
+      h("span.tag", kindLabel),
+      h("div.lead", h("h3", title), why && why !== title ? h("span.why", why) : null),
+      h("span.aux", r.risk === "wide" ? h("span.risk-wide", RISK.wide) : null, h("span.when", r.updated_at ? ago(r.updated_at) : "")),
       h("div.actions", btns),
       more, err);
     return row;
