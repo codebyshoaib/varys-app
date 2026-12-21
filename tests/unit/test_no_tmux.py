@@ -49,7 +49,7 @@ def product_files():
             yield rel, kind, text
 
 
-ALLOWED = {"skills/session-tools/scripts/sessions.py", "skills/godfather/scripts/gate_rules.py"}
+ALLOWED = {"skills/session-tools/scripts/sessions.py", "skills/varys/scripts/gate_rules.py"}
 PY_CALL = re.compile(r"""["']tmux["']""")
 SH_CALL = re.compile(r"(^|[;&|({!`]|\$\(|\bthen|\bdo|\bif|\bcommand -v)\s*tmux(\s|$)")
 SH_TALK = re.compile(r"^\s*(echo|note|good|bad|printf|warn|say)\b|\"Bash\(tmux")
@@ -71,7 +71,7 @@ for rel, kind, text in product_files():
             found.append(f"{rel}:{n}: {line.strip()}")
 check(f"no tmux call outside sessions.py ({seen} files read)", not found, "\n      ".join(found))
 check("the files read include the callers that used to run tmux",
-      seen > 40 and all((ROOT / f).exists() for f in ("skills/godfather/scripts/q-dispatch", "skills/session-tools/scripts/rc.py")))
+      seen > 40 and all((ROOT / f).exists() for f in ("skills/varys/scripts/q-dispatch", "skills/session-tools/scripts/rc.py")))
 
 # sessions.py is the one that does
 s = (ROOT / "skills/session-tools/scripts/sessions.py").read_text()

@@ -1,7 +1,7 @@
 # The dashboard API
 
 This is the contract between the dashboard server and its pages. The server is
-`skills/godfather/scripts/godfather-ui`, a Python `ThreadingHTTPServer` on `127.0.0.1:<UI_PORT>` (8775 by default).
+`skills/varys/scripts/varys-ui`, a Python `ThreadingHTTPServer` on `127.0.0.1:<UI_PORT>` (8775 by default).
 The desk pages (`/`, `/3d`, `/2d`, `/text`) and the phone app (`/m`) call only what is listed here.
 
 Every button runs the same `q` command Varys runs. The server holds no state of its own: it reads the queue
@@ -45,7 +45,7 @@ Remote only:
 Every POST needs the `X-Varys-Token` header. What it must equal depends on the class.
 
 **Local.** The desk token. It lives in `ui-token` next to the config file (`~/.config/varys/ui-token`, mode 0600).
-`token()` reads it, or makes a new random one if the file is missing or empty. `godfather-ui --init-token` makes it
+`token()` reads it, or makes a new random one if the file is missing or empty. `varys-ui --init-token` makes it
 without starting the server. The server writes it into each page in place of `@@TOKEN@@`, so a page's own script
 has it. Wrong or missing token: `403 {"error": "forbidden"}`.
 
@@ -1102,7 +1102,7 @@ server.
 
 ## The state object
 
-`GET /api/state` (and `godfather-ui --state`). Top-level keys:
+`GET /api/state` (and `varys-ui --state`). Top-level keys:
 
 | Key | Meaning |
 |---|---|

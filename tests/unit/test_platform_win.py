@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "skills/godfather/scripts"
+SCRIPTS = ROOT / "skills/varys/scripts"
 fails = 0
 
 

@@ -104,7 +104,7 @@ cur=$(cat "/sys/fs/cgroup$scg/memory.current" 2>/dev/null)
   bad "slow line: memory.events high '${highs:-?}', ${cur:-?} bytes in use"
 
 echo "── #70: a session pinned at its own slow line is slowed by its cap, not a machine emergency"
-read -r slowed stalled crit outside host < <(python3 - "$ROOT/skills/godfather/scripts" "$scg" <<'EOF'
+read -r slowed stalled crit outside host < <(python3 - "$ROOT/skills/varys/scripts" "$scg" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
 import opq
@@ -119,7 +119,7 @@ EOF
   bad "the stall rule fired (outside the queue $outside%, the machine $host%)"
 
 echo "── what the dashboard and the tick see"
-read -r high kills2 < <(python3 - "$ROOT/skills/godfather/scripts" "$cg" <<'EOF'
+read -r high kills2 < <(python3 - "$ROOT/skills/varys/scripts" "$cg" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
 import opq
@@ -137,7 +137,7 @@ if [ "$cpu" = 1 ]; then
   w=$(cat "/sys/fs/cgroup$cg/cpu.weight" 2>/dev/null); m=$(cat "/sys/fs/cgroup$cg/cpu.max" 2>/dev/null)
   [ "$w" = 400 ] && ok "the scope's cpu.weight is 400 (what a P0 session gets)" || bad "cpu.weight is '${w:-none}'"
   [ "$m" = "50000 100000" ] && ok "its cpu.max is half a core (CPUQuota=50%)" || bad "cpu.max is '${m:-none}'"
-  read -r rw rq < <(python3 - "$ROOT/skills/godfather/scripts" "$cg" <<'EOF'
+  read -r rw rq < <(python3 - "$ROOT/skills/varys/scripts" "$cg" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
 import opq
@@ -150,7 +150,7 @@ EOF
   w=$(cat "/sys/fs/cgroup$cg/cpu.weight" 2>/dev/null); m=$(cat "/sys/fs/cgroup$cg/cpu.max" 2>/dev/null)
   [ "$w" = 25 ] && [ "${m%% *}" = max ] && ok "set-property --runtime moves the weight (P0 → P4: 25) and takes the quota off" ||
     bad "after set-property: cpu.weight '$w', cpu.max '$m'"
-  cpuflag=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import opq; print(opq.plat.cgroup_caps().get("cpu"))' "$ROOT/skills/godfather/scripts")
+  cpuflag=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import opq; print(opq.plat.cgroup_caps().get("cpu"))' "$ROOT/skills/varys/scripts")
   [ "$cpuflag" = True ] && ok "opq sees the cpu controller delegated here" || bad "opq's cpu flag is '$cpuflag'"
 else
   echo "  skip the cpu controller isn't delegated to the user manager here: CPU weights are skipped (q health says so)"

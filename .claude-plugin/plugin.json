@@ -1,7 +1,17 @@
 {
-  "name": "godfather",
+  "name": "varys",
   "version": "0.9.1",
   "description": "One orchestrator session for everything your computer works on: a queue where every task gets a plan you approve, unattended planner and worker sessions (mostly overnight) behind a permission gate that stops for production, sends, money and credentials, and a live dashboard you can install as a desktop app. Linux, macOS and Windows 11 (experimental).",
-  "author": { "name": "Shoaib Ud Din", "url": "https://github.com/codebyshoaib" },
-  "keywords": ["orchestration", "queue", "overnight", "dashboard", "tmux", "remote-control"]
+  "author": {
+    "name": "Shoaib Ud Din",
+    "url": "https://github.com/codebyshoaib"
+  },
+  "keywords": [
+    "orchestration",
+    "queue",
+    "overnight",
+    "dashboard",
+    "herdr",
+    "remote-control"
+  ]
 }

@@ -53,12 +53,12 @@ for d in (".claude", ".claude2", "work"):
     (HOME / d).mkdir(parents=True, exist_ok=True)
 (HOME / ".claude/.credentials.json").write_text(json.dumps({"claudeAiOauth": {"accessToken": "x", "expiresAt": 9e12}}))
 (HOME / ".claude2/.claude.json").write_text(json.dumps({"oauthAccount": {"emailAddress": "b@example.com"}}))
-shutil.copytree(ROOT / "skills/godfather/scripts", LEGACY / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+shutil.copytree(ROOT / "skills/varys/scripts", LEGACY / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
 (LEGACY / "SKILL.md").write_text("---\nname: varys\ndescription: the old one\n---\n")
 (LEGACY / "scripts/install.sh").write_text("#!/usr/bin/env bash\necho old install ran >> \"$HOME/old-install.log\"\n")
 shutil.copytree(ROOT / "skills/session-tools/scripts", OLD_RS, ignore=shutil.ignore_patterns("tests"))
 BIN.mkdir(parents=True)
-for c in ("q", "q-dispatch", "q-gate", "godfather-ui", "godfather"):
+for c in ("q", "q-dispatch", "q-gate", "varys-ui", "godfather"):
     (BIN / c).symlink_to(LEGACY / "scripts" / c)
 for c in ("rc-new", "rc-close", "rc-ensure"):
     (BIN / c).symlink_to(OLD_RS / c)
@@ -128,7 +128,7 @@ check("q points into the package", "varys-app/app/current/" in os.readlink(HOME 
 check("rc-new points into the package", "varys-app/app/current/" in os.readlink(HOME / ".local/share/varys-app/bin/rc-new"), True)
 for acct in (".claude", ".claude2"):
     s = (HOME / acct / "settings.json").read_text()
-    check(f"{acct}: the old hook replaced by the package's", ("varys/scripts/q-gate" not in s, s.count("q-gate")), (True, 1))
+    check(f"{acct}: the old hook replaced by the package's", (f"{LEGACY}/scripts/q-gate" not in s, s.count("q-gate")), (True, 1))
     check(f"{acct}: its other settings kept", json.loads(s).get("model"), "opus")
 check("the old timer unit points into the package", "app/current" in (units / "varys.service").read_text()
       if (units / "varys.service").exists() else "removed (SERVICES=off)", "removed (SERVICES=off)")

@@ -43,7 +43,7 @@ MJS = '''import { realpathSync as _rp } from 'node:fs'; import { userInfo as _ui
 
 def test_files() -> list[Path]:
     out = []
-    for d, pats in ((ROOT / "skills/godfather/scripts/tests", ("test_*.py", "test_*.sh", "*.mjs")),
+    for d, pats in ((ROOT / "skills/varys/scripts/tests", ("test_*.py", "test_*.sh", "*.mjs")),
                     (ROOT / "skills/session-tools/scripts/tests", ("test_*.sh",)),
                     (ROOT / "tests/unit", ("test_*.py", "test_*.sh"))):
         for p in pats:

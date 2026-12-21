@@ -17,7 +17,7 @@ from pathlib import Path
 
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "skills/godfather/scripts"
+SCRIPTS = ROOT / "skills/varys/scripts"
 fails = 0
 
 
@@ -54,7 +54,7 @@ env = {**os.environ, "OPQ_PLATFORM": "windows", "PATH": f"{BIN}:{os.environ['PAT
 
 
 def setup(*args):
-    r = subprocess.run([sys.executable, str(SCRIPTS / "godfather_setup.py"), *args], capture_output=True, text=True, env=env, timeout=300, cwd=str(HOME))
+    r = subprocess.run([sys.executable, str(SCRIPTS / "varys_setup.py"), *args], capture_output=True, text=True, env=env, timeout=300, cwd=str(HOME))
     return r.returncode, r.stdout + r.stderr
 
 
@@ -67,7 +67,7 @@ check("install exits 0", rc, 0)
 if rc:
     print(out[-2500:])
 b = HOME / ".local/share/varys-app/bin"  # Varys: its own commands (no vq launcher on Windows yet)
-check("launchers: every command has a .cmd and a shell script", all((b / f"{c}.cmd").is_file() and (b / c).is_file() for c in ("q", "q-dispatch", "q-gate", "godfather-ui", "godfather", "rc-new", "rc-close", "rc-ensure", "rc-prune")), True)
+check("launchers: every command has a .cmd and a shell script", all((b / f"{c}.cmd").is_file() and (b / c).is_file() for c in ("q", "q-dispatch", "q-gate", "varys-ui", "varys", "rc-new", "rc-close", "rc-ensure", "rc-prune")), True)
 cmd = (b / "q.cmd").read_bytes().decode()
 check("a .cmd runs this Python on the script, CRLF", cmd.startswith("@echo off\r\n") and cmd.endswith("q\" %*\r\n") and sys.executable.replace("/", "\\") in cmd, True)
 sh = (b / "q").read_text()
@@ -83,11 +83,11 @@ rs = (HOME / ".config/varys-sessions/config").read_text()
 check("session tools' settings: launcher off, claude's path, no backslashes", "LAUNCHER='off'" in rs and f"CLAUDE_BIN={BIN}/claude" in rs.replace("'", "") and "\\" not in rs, True)
 calls = LOG.read_text()
 check("tasks: Dispatch and Dashboard registered, replacing", "/Create /TN \\Varys\\Dispatch" in calls and "/Create /TN \\Varys\\Dashboard" in calls and calls.count("/F") >= 2, True)
-check("the tick's task runs q-dispatch through current", "app\\current\\skills\\godfather\\scripts\\q-dispatch" in (HOME / "task-VarysDispatch.xml").read_bytes().decode("utf-16", "ignore"), True)
+check("the tick's task runs q-dispatch through current", "app\\current\\skills\\varys\\scripts\\q-dispatch" in (HOME / "task-VarysDispatch.xml").read_bytes().decode("utf-16", "ignore"), True)
 check("the dashboard was started", "/Run /TN \\Varys\\Dashboard" in calls, True)
 check("the Start menu shortcut was asked for (PowerShell, WScript.Shell, our mark)", "powershell" in calls and "CreateShortcut" in calls and "X-Varys-Managed" in calls, True)
 rc, out = setup("--status")
-check("status: launcher commands and tasks", "a launcher (godfather)" in out and "services" in out, True)
+check("status: launcher commands and tasks", "a launcher (varys)" in out and "services" in out, True)
 rc, out = setup("--uninstall")
 check("uninstall exits 0", rc, 0)
 check("uninstall removes the launchers and the installed copies", not (b / "q.cmd").exists() and not (b / "q").exists() and not (HOME / ".local/share/varys-app/app").exists(), True)

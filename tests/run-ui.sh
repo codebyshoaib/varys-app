@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run-ui.sh — the browser tests (skills/godfather/scripts/tests/*.mjs), each in its own sandbox (tests/sandbox.sh).
+# run-ui.sh — the browser tests (skills/varys/scripts/tests/*.mjs), each in its own sandbox (tests/sandbox.sh).
 #
 #   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core tests/run-ui.sh [words…]
 #
@@ -13,7 +13,7 @@ fi
 [ -n "$PLAYWRIGHT_CORE" ] || { echo "run-ui: set PLAYWRIGHT_CORE to a playwright-core folder (npm i playwright-core)" >&2; exit 2; }
 export PLAYWRIGHT_CORE
 pass=0; fail=0; failed=()
-for t in "$ROOT"/skills/godfather/scripts/tests/*.mjs; do
+for t in "$ROOT"/skills/varys/scripts/tests/*.mjs; do
   name=$(basename "$t")
   if [ $# -gt 0 ]; then
     keep=0; for w in "$@"; do case "$name" in *"$w"*) keep=1 ;; esac; done
@@ -24,7 +24,7 @@ for t in "$ROOT"/skills/godfather/scripts/tests/*.mjs; do
   # These two read a dashboard at http://localhost:8775 (the live one, run by hand): in the sandbox, a throwaway one.
   case "$name" in ui_weight.mjs)
     run=(bash -c 'mkdir -p "$HOME/.config/varys"; echo PRESET=engineer >> "$HOME/.config/varys/config"  # today'"'"'s words, no "Who are you?" (#59)
-      python3 "$1" >/dev/null 2>&1 & for _ in $(seq 1 40); do curl -fs http://localhost:8775/api/state >/dev/null && break; sleep 0.5; done; node "$2"; r=$?; kill %1; exit $r' _ "$ROOT/skills/godfather/scripts/godfather-ui" "$t") ;;
+      python3 "$1" >/dev/null 2>&1 & for _ in $(seq 1 40); do curl -fs http://localhost:8775/api/state >/dev/null && break; sleep 0.5; done; node "$2"; r=$?; kill %1; exit $r' _ "$ROOT/skills/varys/scripts/varys-ui" "$t") ;;
   esac
   if out=$("$ROOT/tests/sandbox.sh" "${run[@]}" 2>&1); then
     pass=$((pass + 1)); printf 'ok    %-24s %3ss\n' "$name" "$(( $(date +%s) - start ))"

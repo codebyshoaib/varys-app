@@ -19,7 +19,7 @@ from pathlib import Path
 
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "skills/godfather/scripts"
+SCRIPTS = ROOT / "skills/varys/scripts"
 assert "godfather-tests" in str(HOME) or os.environ.get("SANDBOX"), "run me through tests/run-unit.sh (a throwaway HOME)"
 sys.path.insert(0, str(SCRIPTS))
 fails = 0
@@ -50,7 +50,7 @@ os.environ["PATH"] = f"{HOME / '.local/share/varys-app/bin'}:{HOME / '.local/bin
                                 "_managedBy": "varys"}]},
     {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-own-hook"}]}]}}, indent=2))
 
-import godfather_setup as gs  # noqa: E402
+import varys_setup as gs  # noqa: E402
 import opq  # noqa: E402
 
 # ── answers → settings ──
@@ -138,7 +138,7 @@ for label, (script, interval) in gs.LAUNCHD.items():
     check(f"{label}: {'every 3 minutes' if interval else 'kept alive'}", pl.get("StartInterval") == interval if interval else pl.get("KeepAlive") is True, True)
     check(f"{label}: its sessions outlive it", pl.get("AbandonProcessGroup"), True)
 units = gs.systemd_units("28771")
-check("systemd: the tick and the dashboard run from app/current", all("app/current/skills/godfather/scripts/" in units[u]
+check("systemd: the tick and the dashboard run from app/current", all("app/current/skills/varys/scripts/" in units[u]
       for u in ("varys.service", "varys-ui.service")), True)
 check("systemd: the tick never takes the sessions down with it", "KillMode=process" in units["varys.service"], True)
 
@@ -225,7 +225,7 @@ for b in ("planner-brief.md", "worker-brief.md"):
 _con.execute("DELETE FROM tasks")
 gfs = json.loads((gf / ".claude/settings.json").read_text())
 md = gfs["hooks"].get("MessageDisplay") or [{"hooks": [{}]}]
-check("#312: Varys's own settings carry the live-reply hook, async", md[0]["hooks"][0].get("async") is True and "godfather-live-hook" in md[0]["hooks"][0].get("command", ""), True)
+check("#312: Varys's own settings carry the live-reply hook, async", md[0]["hooks"][0].get("async") is True and "varys-live-hook" in md[0]["hooks"][0].get("command", ""), True)
 check("… and a task's (worker) settings never do", "MessageDisplay" not in opq.WORKER_SETTINGS.read_text(), True)
 check("the notebook starts with an unticked first run", "- [ ] First run" in (gf / "NOTEBOOK.md").read_text(), True)
 check("the notebook names the days off", "20:00–06:00, all day Sat, Sun" in (gf / "NOTEBOOK.md").read_text(), True)
@@ -239,16 +239,16 @@ check("the old install's gate hook is replaced, the user's own kept",
 check("the gate hook goes through app/current", "varys-app/app/current/" in next(h["command"] for h in hooks if h.get("_managedBy")), True)
 check("their other settings are kept", s1.get("theme"), "dark")
 check("bypass accepted (they said yes)", s1.get("skipDangerousModePermissionPrompt"), True)
-check("a backup beside it", any(p.name.startswith("settings.json.bak-godfather-") for p in (HOME / ".claude").iterdir()), True)
+check("a backup beside it", any(p.name.startswith("settings.json.bak-varys-") for p in (HOME / ".claude").iterdir()), True)
 check("the second account has the hook too", "q-gate" in (HOME / ".claude2/settings.json").read_text(), True)
 check("q links through app/current", "varys-app/app/current/" in os.readlink(VBIN / "q"), True)
-check("vq (yours) links to q through app/current", os.readlink(HOME / ".local/bin/vq").endswith("varys-app/app/current/skills/godfather/scripts/q"), True)
-check("varys (yours) links to the godfather command", os.readlink(HOME / ".local/bin/varys").endswith("/scripts/godfather"), True)
+check("vq (yours) links to q through app/current", os.readlink(HOME / ".local/bin/vq").endswith("varys-app/app/current/skills/varys/scripts/q"), True)
+check("varys (yours) links to the godfather command", os.readlink(HOME / ".local/bin/varys").endswith("/scripts/varys"), True)
 check("never q or godfather in ~/.local/bin (upstream's names)", (HOME / ".local/bin/q").exists() or (HOME / ".local/bin/godfather").exists(), False)
 check("the skills are linked into the account", (HOME / ".claude/skills/varys/SKILL.md").exists(), True)
 check("the queue exists", opq.DB_PATH.exists(), True)
 check("q runs", subprocess.run(["q", "status"], capture_output=True, text=True).returncode, 0)
-check("the launcher entry runs varys open", f"Exec={VBIN}/godfather open" in DESKTOP.read_text(), True)
+check("the launcher entry runs varys open", f"Exec={VBIN}/varys open" in DESKTOP.read_text(), True)
 check("…with its icon in hicolor", (HOME / ".local/share/icons/hicolor/256x256/apps/varys.png").exists(), True)
 check("…and no window at login (not asked)", AUTOSTART.exists(), False)
 check("the answer is kept in the settings", "APP_ICON=on" in opq.CONFIG_FILE.read_text(), True)

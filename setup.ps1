@@ -5,7 +5,7 @@
 .DESCRIPTION
   A thin front for the same Python setup the other systems run: it finds Python 3.9+ (installing it with winget when
   there is none), keeps Varys's own virtual environment (the screen reader for Claude Code's sessions, `pyte`, lives
-  there and nowhere else), then runs skills\godfather\scripts\godfather_setup.py in it.
+  there and nowhere else), then runs skills\varys\scripts\varys_setup.py in it.
 
   .\setup.ps1 -Plan             say what it would do; change nothing (installs nothing, not even Python)
   .\setup.ps1                   install or update (asks a few questions)
@@ -25,7 +25,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$script = Join-Path $here "skills\godfather\scripts\godfather_setup.py"
+$script = Join-Path $here "skills\varys\scripts\varys_setup.py"
 $venvDir = Join-Path $env:LOCALAPPDATA "Varys\venv"
 $venvPy = Join-Path $venvDir "Scripts\python.exe"
 $env:PYTHONUTF8 = "1"   # the setup prints arrows and dots

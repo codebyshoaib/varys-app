@@ -24,7 +24,7 @@ from pathlib import Path
 
 HOME = Path.home()
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "skills/godfather/scripts"
+SCRIPTS = ROOT / "skills/varys/scripts"
 assert "godfather-tests" in str(HOME) or os.environ.get("SANDBOX"), "run me through tests/run-unit.sh (a throwaway HOME)"
 sys.path.insert(0, str(SCRIPTS))
 fails = 0
@@ -71,8 +71,8 @@ WALL = HOME / "Pictures/wallpapers/Some Wall & Co.png"
 RC_TEXT = f"[Daemon]\nLockGrace=30\n\n[Greeter][Wallpaper][org.kde.image][General]\nImage={WALL}\nPreviewImage={WALL}\n"
 RC.write_text(RC_TEXT)
 
-import godfather_lock as gl  # noqa: E402
-import godfather_setup as gs  # noqa: E402
+import varys_lock as gl  # noqa: E402
+import varys_setup as gs  # noqa: E402
 import opq  # noqa: E402
 
 PLUGIN = HOME / ".local/share/plasma/wallpapers" / gl.PLUGIN_ID

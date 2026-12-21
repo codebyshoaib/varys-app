@@ -41,7 +41,7 @@ if WINDOWS:  # the variables every script here reads, which Windows names differ
 # Varys's commands (q, rc-new …) are Python files with no extension, started by path: `[str(BIN / "rc-new"), …]`.
 # POSIX runs them by their #! line; Windows' CreateProcess can't. On Windows every Popen that names one of them (by
 # bare name or by path, with or without .cmd) runs it on this Python instead (#263: one place, not forty call sites).
-COMMANDS = ("q", "q-dispatch", "q-gate", "godfather-ui", "godfather", "rc-new", "rc-close", "rc-ensure", "rc-prune",
+COMMANDS = ("q", "q-dispatch", "q-gate", "varys-ui", "varys", "rc-new", "rc-close", "rc-ensure", "rc-prune",
             "claude-rc-launcher", "slack-watch")
 
 
@@ -54,7 +54,7 @@ def command_script(arg0) -> str | None:
     if name not in COMMANDS:
         return None
     here = Path(__file__).resolve().parent
-    for d in (here, here.parent.parent / "godfather" / "scripts"):
+    for d in (here, here.parent.parent / "varys" / "scripts"):
         if (d / name).is_file():
             return str(d / name)
     return None

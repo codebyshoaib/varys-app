@@ -8,7 +8,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 pass=0; fail=0; failed=()
-for t in "$ROOT"/skills/godfather/scripts/tests/test_*.py "$ROOT"/skills/godfather/scripts/tests/test_*.sh \
+for t in "$ROOT"/skills/varys/scripts/tests/test_*.py "$ROOT"/skills/varys/scripts/tests/test_*.sh \
          "$ROOT"/skills/session-tools/scripts/tests/test_*.sh "$ROOT"/tests/unit/test_*.py "$ROOT"/tests/unit/test_*.sh; do
   [ -f "$t" ] || continue
   name=$(basename "$t")

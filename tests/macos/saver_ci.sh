@@ -25,7 +25,7 @@ case " $archs " in *" arm64 "*) ;; *) echo "no arm64 in it"; exit 1 ;; esac
 case " $archs " in *" x86_64 "*) ;; *) echo "no x86_64 in it"; exit 1 ;; esac
 test -s "$S/Contents/Resources/offline.html"
 clang -fobjc-arc -framework Cocoa -framework ScreenSaver -o ~/saver_loader "$GW/tests/macos/saver_loader.m"
-~/.local/bin/godfather-ui > ~/ui.log 2>&1 &
+~/.local/bin/varys-ui > ~/ui.log 2>&1 &
 ui=$!
 trap 'kill "$ui" 2>/dev/null || true' EXIT
 for _ in $(seq 1 60); do curl -fs "http://127.0.0.1:$PORT/api/health" >/dev/null && break; sleep 0.5; done

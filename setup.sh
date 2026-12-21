@@ -20,4 +20,4 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' ||
   { echo "setup.sh: python3 is $(python3 -V 2>&1); 3.9 or newer is needed" >&2; exit 1; }
-exec python3 "$here/skills/godfather/scripts/godfather_setup.py" "$@"
+exec python3 "$here/skills/varys/scripts/varys_setup.py" "$@"

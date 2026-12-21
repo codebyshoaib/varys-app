@@ -180,7 +180,7 @@ As a Claude Code plugin:
 ```
 /plugin marketplace add codebyshoaib/varys-app
 /plugin install varys@varys
-/godfather-setup
+/varys-setup
 ```
 
 Or from a clone, in a terminal:
@@ -218,7 +218,7 @@ It is **experimental**: the Linux and macOS suites run on every change, and the 
 (`tools/windows-vm.sh`) and Claude Code itself on Windows are checked by hand before 1.0. `setup.ps1` is not code-signed, so Windows may ask about it
 once (`Unblock-File .\setup.ps1`).
 
-Then type `varys` in a terminal (or open "godfather" in the Claude app). Its first reply explains what it is and
+Then type `varys` in a terminal (or open "varys" in the Claude app). Its first reply explains what it is and
 asks you to agree to unattended work; it offers a harmless demo task.
 
 **Using more than one Claude account** is optional: setup offers the ones you already have, and the queue spreads
@@ -245,7 +245,7 @@ to its bars, a 7-day line of its use, and hand over / take back.
 | Where | What |
 |---|---|
 | `~/.local/share/varys-app/app/<version>/` | the runtime; `current` points at the version in use, and every command, service and hook goes through it (an update is one link flip; the previous version stays for a rollback) |
-| `~/.local/bin/` | `q`, `q-dispatch`, `q-gate`, `godfather-ui`, `varys`, `rc-new`, `rc-close`, `rc-ensure`, … |
+| `~/.local/bin/` | `q`, `q-dispatch`, `q-gate`, `varys-ui`, `varys`, `rc-new`, `rc-close`, `rc-ensure`, … |
 | `~/.local/share/varys/` | the queue (`queue.db`), plans, Varys's folder (`CLAUDE.md`, `NOTEBOOK.md`, `OPERATOR.md`), backups |
 | `~/.config/varys/config` | settings, every default listed and commented |
 | each chosen account's `settings.json` | a PermissionRequest hook (the gate), with a backup beside it (none for a token seat's, which holds its token) |
@@ -489,7 +489,7 @@ version (a different minor version is refused). `q node status` on the node, `q 
 
 ### Updating and moving an existing install
 
-`git pull && ./setup.sh` (or update the plugin and run `/godfather-setup update`): the new version is copied in,
+`git pull && ./setup.sh` (or update the plugin and run `/varys-setup update`): the new version is copied in,
 `current` flips to it, and nothing you set changes. `./setup.sh --adopt` moves an install made before this package
 (an `varys` skill folder with its own `install.sh`) onto it: commands, services and hooks move to the package;
 the queue, the notebook, `OPERATOR.md` and the settings file are never written (an answers file only adds settings the
@@ -552,7 +552,7 @@ stay as they were and nobody asks who you are); the old skill folder is moved in
 
 `tests/run-unit.sh` (Python and shell tests, each in a sandbox; a test run outside one refuses to start, because it writes fake logins under `$HOME`, #430: use `tests/sandbox.sh <command>`), `tests/e2e.sh` (Fedora and Ubuntu containers with
 systemd: setup, then add → plan → approve → worker → park → answer → done with a stand-in `claude`),
-`tests/run-ui.sh` (browser tests; needs playwright-core and Chromium). The two skills are `skills/godfather` and `skills/session-tools`.
+`tests/run-ui.sh` (browser tests; needs playwright-core and Chromium). The two skills are `skills/varys` and `skills/session-tools`.
 
 ## License
 

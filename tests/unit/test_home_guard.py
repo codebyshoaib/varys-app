@@ -49,7 +49,7 @@ def snapshot():
 
 
 before = snapshot()
-S = ROOT / "skills/godfather/scripts/tests"
+S = ROOT / "skills/varys/scripts/tests"
 runs = {
     "a python test (test_vampire.py)": [sys.executable, str(S / "test_vampire.py")],
     "a python test (test_token_accounts.py)": [sys.executable, str(S / "test_token_accounts.py")],

@@ -73,7 +73,7 @@ check "…and linked no commands" test ! -e "$HOME/.local/bin/q"
 echo "── setup with an answers file"
 ./setup.sh --answers "$ANSWERS" > $T/setup.out 2>&1; rc=$?
 check "setup exits 0" test $rc = 0 || tail -30 $T/setup.out
-for c in q q-dispatch q-gate godfather-ui godfather rc-new rc-close rc-ensure; do
+for c in q q-dispatch q-gate varys-ui godfather rc-new rc-close rc-ensure; do
   check "command $c" test -x "$HOME/.local/bin/$c"
 done
 # The host's load counts inside a container too: relax the machine guard here (its own unit tests cover it).
@@ -90,7 +90,7 @@ if ! grep -q '^SERVICES=off' "$ANSWERS"; then
   check "dashboard service active" systemctl --user is-active varys-ui.service
 fi
 if ! systemctl --user is-active --quiet varys-ui.service 2>/dev/null; then
-  godfather-ui >$T/ui.log 2>&1 &   # SERVICES=off: the test runs the dashboard itself
+  varys-ui >$T/ui.log 2>&1 &   # SERVICES=off: the test runs the dashboard itself
   UI_PID=$!
 fi
 for _ in $(seq 1 20); do curl -fs http://127.0.0.1:28765/api/state >/dev/null && break; sleep 1; done

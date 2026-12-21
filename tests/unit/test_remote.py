@@ -39,7 +39,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-S = ROOT / "skills/godfather/scripts"
+S = ROOT / "skills/varys/scripts"
 fails = 0
 
 
@@ -59,13 +59,13 @@ def eq(name, got, want, detail=None):
 # ── where Tailscale is named ──────────────────────────────────────────────────────────────────
 # #263: other computers join over the same private network, so the nodes module (opq_nodes.py) and the words that tell the
 # operator how to join one (the Computers panel, q node add / join) name it too.
-ALLOWED_FILES = {"skills/godfather/scripts/opq_remote.py", "skills/godfather/scripts/godfather_setup.py",
-                 "skills/godfather/scripts/opq_nodes.py"}
+ALLOWED_FILES = {"skills/varys/scripts/opq_remote.py", "skills/varys/scripts/varys_setup.py",
+                 "skills/varys/scripts/opq_nodes.py"}
 ALLOWED_LINES = {
-    "skills/godfather/scripts/q": ("q node join HUB CODE", 'else "https://<this pc>.<tailnet>.ts.net"', "signed in to your tailnet as you"),
-    "skills/godfather/scripts/system-guard.sh": ("|tailscaled|",),  # the OOM guard never kills the operator's own daemon
+    "skills/varys/scripts/q": ("q node join HUB CODE", 'else "https://<this pc>.<tailnet>.ts.net"', "signed in to your tailnet as you"),
+    "skills/varys/scripts/system-guard.sh": ("|tailscaled|",),  # the OOM guard never kills the operator's own daemon
     # the setting's own value and its comment
-    "skills/godfather/scripts/opq.py": ("# The phone link (#197): tailscale (the default): whenever Tailscale here is logged in",
+    "skills/varys/scripts/opq.py": ("# The phone link (#197): tailscale (the default): whenever Tailscale here is logged in",
                                         "# https://<this pc>.<tailnet>.ts.net to the dashboard",
                                         "# name and login; empty: what Tailscale reports here",
                                         '"REMOTE": "tailscale",'),
@@ -187,7 +187,7 @@ def first_visit(path="/", **kw):
     return ck, (m.group(1) if m else ""), r
 
 
-srv = subprocess.Popen([sys.executable, str(S / "godfather-ui")], env=os.environ.copy(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+srv = subprocess.Popen([sys.executable, str(S / "varys-ui")], env=os.environ.copy(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(80):
         try:

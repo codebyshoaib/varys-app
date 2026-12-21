@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-S = ROOT / "skills/godfather/scripts"
+S = ROOT / "skills/varys/scripts"
 RS = ROOT / "skills/session-tools/scripts"
 if not os.environ.get("TMUX_TMPDIR") or not os.environ.get("SANDBOX"):
     sys.exit("run it in a sandbox (tests/sandbox.sh): it starts sessions and a dashboard")
@@ -122,7 +122,7 @@ def gate(cmd, tid):
     return o.get("permissionDecision") or "allow", o.get("permissionDecisionReason") or r.stdout + r.stderr
 
 
-srv = subprocess.Popen([sys.executable, str(S / "godfather-ui")], env=HUB_ENV, stdout=subprocess.DEVNULL,
+srv = subprocess.Popen([sys.executable, str(S / "varys-ui")], env=HUB_ENV, stdout=subprocess.DEVNULL,
                        stderr=open(SB / "ui.log", "w"))
 try:
     import urllib.request
@@ -253,7 +253,7 @@ try:
     r2b = node_q("step", str(t2), "Wrote the tests", "--why", "second half", env={"OPQ_TASK": str(t2), "OPQ_ROLE": "worker"})
     check("q with the hub away: kept in the outbox", r.returncode == 0 and "queued for the hub" in r.stdout and r2b.returncode == 0,
           r.stdout + r.stderr)
-    srv = subprocess.Popen([sys.executable, str(S / "godfather-ui")], env=HUB_ENV, stdout=subprocess.DEVNULL,
+    srv = subprocess.Popen([sys.executable, str(S / "varys-ui")], env=HUB_ENV, stdout=subprocess.DEVNULL,
                            stderr=open(SB / "ui2.log", "w"))
     wait(lambda: subprocess.run(["curl", "-sf", f"{HUBURL}/api/health"], capture_output=True).returncode == 0, 40)
     node_q("node", "tick")

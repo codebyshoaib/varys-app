@@ -1,15 +1,15 @@
 {
-  "name": "godfather",
+  "name": "varys",
   "owner": {
     "name": "Shoaib Ud Din"
   },
   "description": "Varys: an orchestrator session, a work queue, unattended sessions behind a gate, and a dashboard.",
   "plugins": [
     {
-      "name": "godfather",
+      "name": "varys",
       "source": "./",
       "version": "0.9.1",
-      "description": "Varys: a queue, unattended sessions behind a gate, and a dashboard. After installing, run /godfather-setup."
+      "description": "Varys: a queue, unattended sessions behind a gate, and a dashboard. After installing, run /varys-setup."
     }
   ]
 }

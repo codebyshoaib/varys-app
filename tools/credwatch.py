@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 WATCH = ("settings.json", ".credentials.json")
-NAMED = ("test_", "/tests/", "setup.sh", "godfather_setup", "opq_", "q-dispatch", "rc-new", "rc.py", "vampire", ".mjs", "q account", "install.sh")
+NAMED = ("test_", "/tests/", "setup.sh", "varys_setup", "opq_", "q-dispatch", "rc-new", "rc.py", "vampire", ".mjs", "q account", "install.sh")
 SKIP = ("/hooks/", "statusline", "q-gate", "shell-snapshots")   # run on every tool call: noise
 
 

@@ -29,7 +29,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skills/godfather/scripts"
+SCRIPTS = ROOT / "skills/varys/scripts"
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "tests/onscreen"
 OUT.mkdir(parents=True, exist_ok=True)
 base = Path.home() / ".local/share/godfather-tests"
@@ -131,7 +131,7 @@ def lock_pid():
         return None
 
 
-ui = subprocess.Popen([sys.executable, str(SCRIPTS / "godfather-ui")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+ui = subprocess.Popen([sys.executable, str(SCRIPTS / "varys-ui")], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(60):
         try:
