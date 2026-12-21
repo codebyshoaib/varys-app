@@ -31,6 +31,10 @@
     gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     check: '<path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/>',
     spin: '<path d="M21 12a9 9 0 1 1-6.22-8.56"/>',
+    list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+    home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   };
   const icon = (name) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICONS[name]; return s; };
@@ -91,9 +95,9 @@
     { key: "docket", label: "Docket", href: "/v", icon: "inbox" },
     { key: "chat", label: "Chat", href: "/text", phone: "/m", icon: "chat" },
     { key: "tasks", label: "Tasks", href: "/text", phone: "/m", icon: "tasks" },
-    { key: "lists", label: "Lists", href: "/text#lists" },
-    { key: "people", label: "People", href: "/text#kb" },
-    { key: "stats", label: "Stats", href: "/text#stats" },
+    { key: "lists", label: "Lists", href: "/text#lists", side: "list" },
+    { key: "people", label: "People", href: "/text#kb", side: "users" },
+    { key: "stats", label: "Stats", href: "/text#stats", side: "chart" },
   ];
   const OLD = "Opens the current page until the new one is built";
   function navCount(key) {
@@ -107,9 +111,10 @@
     for (const p of PAGES) {
       const c = navCount(p.key);
       nav.append(h("a.navitem", { href: p.href, "aria-current": p.key === "docket" ? "page" : null, title: p.key === "docket" ? null : OLD },
-        p.label, c && c.n ? h(c.you ? "span.navcount.you" : "span.navnum", String(c.n)) : null));
+        icon(p.icon || p.side), h("span.lbl", p.label), c && c.n ? h(c.you ? "span.navcount.you" : "span.navnum", String(c.n)) : null));
     }
-    nav.append(h("a.navitem", { href: "/text", title: OLD }, "More", icon("down")));
+    nav.append(h("a.navitem.sep", { href: "/text#home", title: OLD }, icon("home"), h("span.lbl", "Home and pins")),
+      h("a.navitem", { href: "/text#settings", title: OLD }, icon("gear"), h("span.lbl", "Settings")));
     const tb = $(".tabbar"); tb.replaceChildren();
     for (const p of [...PAGES.filter(p => p.icon), { key: "more", label: "More", href: "/m", icon: "more" }]) {
       const c = navCount(p.key);
@@ -120,13 +125,18 @@
   const HEALTH = { online: ["Online", "run"], starting: ["Starting", ""], paused: ["Paused", ""], shutdown: ["Shut down", "bad"],
     down: ["Not running", "bad"], failed: ["Didn't start", "bad"] };
   function renderStatus() {
-    const st = $(".status"); st.replaceChildren();
-    if (offline) { st.append(h("span.health", h("span.dot.bad"), "Offline")); return; }
+    const st = $(".status"), ms = $(".mstatus"); st.replaceChildren(); ms.replaceChildren();
+    if (offline) { st.append(h("span.health", h("span.dot.bad"), "Offline")); ms.append(h("span.dot.bad"), "Offline"); return; }
     const hs = S.health || {}; const [label, k] = HEALTH[hs.state] || [cap(hs.state || "unknown"), ""];
     st.append(h("span.health", h("span.dot" + (k ? "." + k : "")), label));
-    const a = (S.accounts || []).find(x => x.name === hs.account) || (S.accounts || [])[0];
-    if (a && a.usage && a.usage.ok) st.append(h("span.acct", `Account ${a.name} at ${Math.round(a.usage.five_hour)}%`));
-    st.append(h("a.gear", { href: "/text#settings", title: "Settings", "aria-label": "Settings" }, icon("gear")));
+    ms.append(h("span.dot" + (k ? "." + k : "")), label);
+    for (const a of S.accounts || []) {
+      const u = a.usage || {};
+      const pct = u.ok ? Math.round(u.five_hour) : null;
+      st.append(h("div.acct", { title: u.ok ? `${pct}% of the 5-hour window, ${Math.round(u.seven_day)}% of the week` : null },
+        h("div.top", h("span", `Account ${a.name}`), h("span", u.ok ? `${pct}%` : (a.credential && a.credential.word) || "unknown")),
+        h("div.bar", h("i" + (pct >= (a.launch_cap || 85) ? ".high" : ""), { style: `width:${pct || 0}%` }))));
+    }
   }
 
   // ---- the page ----
@@ -146,13 +156,9 @@
 
   function band() {
     const m = morning();
-    const d = new Date();
-    const date = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ", " +
-      d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     const count = (n, label, cls) => h("span.count" + (cls || ""), h("b", String(n)), label);
     return h("section.band", { "aria-label": "This morning" },
-      h("div.date", date),
-      h("h1", m.line),
+      h("p.line1", m.line),
       h("div.counts",
         count(m.needs, "need you", m.needs ? ".you" : ""),
         m.fin ? count(m.fin, "finished") : null,
@@ -263,8 +269,8 @@
       catch (e) { b.disabled = false; toast(e.message); }
     });
     return h("section.sec", { "aria-label": "Finished while you were away" },
-      h("div.sechead", h("h2.small", "Finished while you were away"), h("span.sub", ""), b),
-      h("div.lines", items.map(i => h("div.line",
+      h("div.sechead", h("h2", "Finished while you were away"), h("span.n", String(items.length)), h("span.sub"), b),
+      h("div.list", items.map(i => h("div.line",
         h("span.mark.done"), h("span.id", `#${i.id}`),
         h("span.t", h("span.tt", i.title), i.outcome ? h("span.o", i.outcome) : null),
         h("span.when", i.finished_at ? clock(i.finished_at) : "")))));
@@ -274,18 +280,16 @@
     const rs = S.tasks.filter(t => t.status === "running");
     if (!rs.length) return null;
     return h("section.sec", { id: "running", "aria-label": "Running now" },
-      h("div.sechead", h("h2.small", "Running now")),
-      h("div.lines", rs.map(t => h("div.line",
+      h("div.sechead", h("h2", "Running now"), h("span.n", String(rs.length))),
+      h("div.list", rs.map(t => h("div.line",
         h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), h("span.t", h("span.tt", t.title)),
         h("span.when", t.progress || "")))));
   }
 
   function cleared() {
-    const go = h("button.btn", { type: "button", onclick: () => { const r = $("#running"); if (r) r.scrollIntoView({ behavior: "smooth" }); } }, "See what's running");
-    const anyRunning = S.tasks.some(t => t.status === "running");
-    return h("div.cleared", h("span.ok", icon("check")), h("h3", "Your docket is clear"),
-      h("p", "Varys will put anything new here, and tell your phone."),
-      h("div.actions.center", h("a.btn.primary", { href: "/text", title: OLD }, "Give Varys a task"), anyRunning ? go : null));
+    return h("div.list", h("div.cleared", h("span.ok", icon("check")),
+      h("div.txt", h("h3", "Your docket is clear"), h("p", "Varys will put anything new here, and tell your phone.")),
+      h("a.btn", { href: "/text", title: OLD }, "Give Varys a task")));
   }
 
   function render() {
@@ -299,15 +303,19 @@
     // keep a row whose words box or details are open, while the rest redraws
     const keepOpen = new Map();
     main.querySelectorAll(".row").forEach(r => { if (r.querySelector(".words textarea, .detail")) keepOpen.set(r.dataset.key, r); });
+    const d = new Date();
+    const date = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ", " +
+      d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     main.replaceChildren(...[
+      h("div.pagehead", h("h1", "Docket"), h("span.date", date)),
       offline ? h("div.banner", { role: "status" }, h("span.dot.bad"), h("span.grow", h("b", "This page can't reach Varys. "),
-        `Last heard from at ${new Date(lastOk).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. What you see is from then.`),
+        `Last heard from at ${new Date(lastOk).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}. What you see is from then.`),
         h("button.btn", { type: "button", onclick: refresh }, "Try now")) : null,
       band(),
       S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null,
-      rows.length ? h("section.sec", { "aria-label": "Your docket" },
-        h("div.sechead", h("h2", "Your docket"), h("span.sub", "Settle a row and it folds away.")),
-        h("div.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r)))) : cleared(),
+      h("section.sec", { "aria-label": "Your docket" },
+        h("div.sechead", h("h2", "Needs you"), rows.length ? h("span.n", String(rows.length)) : null),
+        rows.length ? h("div.list.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r))) : cleared()),
       finished(),
       running()].filter(Boolean));
   }

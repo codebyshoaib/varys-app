@@ -61,7 +61,7 @@ try {
   check('the band counts the decisions', (await p.textContent('.count.you b')) === String(N));
   check('the nav count is the same', (await p.textContent('.navitem[aria-current="page"] .navcount')) === String(N));
   check('tokens.css is loaded', await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--signal').trim().toUpperCase() === '#FFD23F'));
-  check('the morning line is one sentence or two', /^[A-Z][a-z]+ things wait for you\./.test(await p.textContent('.band h1')), await p.textContent('.band h1'));
+  check('the morning line is one sentence or two', /^[A-Z][a-z]+ things wait for you\./.test(await p.textContent('.band .line1')), await p.textContent('.band .line1'));
 
   // Read plan opens the plan's text
   await p.click('.row[data-key="t5"] button:has-text("Read plan")');
@@ -113,15 +113,15 @@ try {
 
   // finished while away: mark seen
   await p.click('button:has-text("Mark all seen")');
-  await until(async () => !(await p.$('.li')));
-  check('Mark all seen empties the list', !(await p.$('.li')));
+  await until(async () => !(await p.$('.line .mark.done')));
+  check('Mark all seen empties the list', !(await p.$('.line .mark.done')));
   check('no page errors', errors.length === 0, errors);
 
   // dark, at phone width: the tokens switch, the tab bar shows, nothing is wider than the screen
   const m = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
   await m.goto(`http://localhost:${PORT}/v`, { waitUntil: 'load' });
   await m.waitForSelector('.row');
-  check('dark tokens apply', await m.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(13, 24, 20)', await m.evaluate(() => getComputedStyle(document.body).backgroundColor));
+  check('dark tokens apply', await m.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(20, 35, 29)', await m.evaluate(() => getComputedStyle(document.body).backgroundColor));
   check('the phone has the tab bar', await m.isVisible('.tabbar'));
   check('the desk nav is hidden on the phone', !(await m.isVisible('.mainnav')));
   check('nothing is wider than the phone', await m.evaluate(() => document.documentElement.scrollWidth <= 390), await m.evaluate(() => document.documentElement.scrollWidth));
