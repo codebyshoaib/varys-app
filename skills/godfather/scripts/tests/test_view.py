@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""#136: the scene opens first. Every way in (the app's /?open=1, localhost:8775, `varys open`) lands on the scene,
-3D or 2D, as VIEW says (auto | 3d | 2d); /3d and /2d force one; /text is the text view, and / serves it only while the
-TEXT_VIEW switch is on. The two settings are plain Settings rows (checked, an audit line each), the Text view row
-carries its notice and asks before it turns on, and the installed app's shortcuts are Stats and Settings.
+"""varys-eyf.6: every way in (the app's /?open=1, localhost:8775, `varys open`, the old /3d, /2d, /text, /v and /m)
+lands on the interface at /. VIEW and TEXT_VIEW stay plain Settings rows (checked, an audit line each), read by nothing
+that serves a page now; the installed app's shortcuts are Call, Chat and Tasks.
 
 Against a throwaway queue and a real dashboard on a port of its own. Run: tests/run-unit.sh view"""
 from __future__ import annotations
@@ -18,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -57,21 +57,6 @@ def q(*args):
 
 con = opq.db()
 ui = SourceFileLoader("gfui", str(HERE / "godfather-ui")).load_module()
-
-# ── which page a path serves (godfather-ui's page_for) ──
-P3, PT = ui.PAGE_3D.name, ui.PAGE.name
-check("/ with nothing set: the scene, Auto", ui.page_for("/", {}), (P3, "auto"))
-check("/index.html: the same", ui.page_for("/index.html", {}), (P3, "auto"))
-check("/ with VIEW=2d: the scene, 2D", ui.page_for("/", {"VIEW": "2d"}), (P3, "2d"))
-check("/ with VIEW=3d: the scene, 3D", ui.page_for("/", {"VIEW": "3d"}), (P3, "3d"))
-check("/ with a VIEW it doesn't know: Auto", ui.page_for("/", {"VIEW": "4d"}), (P3, "auto"))
-check("/ with TEXT_VIEW=on: the text view", ui.page_for("/", {"TEXT_VIEW": "on", "VIEW": "2d"}), (PT, "text"))
-check("/3d forces 3D whatever VIEW says", ui.page_for("/3d", {"VIEW": "2d"}), (P3, "3d"))
-check("/2d forces 2D", ui.page_for("/2d", {"VIEW": "3d"}), (P3, "2d"))
-check("/3d stays the scene with the text view on", ui.page_for("/3d", {"TEXT_VIEW": "on"}), (P3, "3d"))
-check("/text is always the text view", ui.page_for("/text", {}), (PT, "text"))
-check("/text with the switch off too", ui.page_for("/text", {"TEXT_VIEW": "off"}), (PT, "text"))
-check("an unknown path is no page", ui.page_for("/4d", {}), None)
 
 # ── the two settings ──
 check("VIEW defaults to auto", opq.setting_default("VIEW"), "auto")
@@ -126,8 +111,11 @@ try:
             time.sleep(0.25)
 
     def get(path):
-        with urllib.request.urlopen(base + path, timeout=10) as resp:
-            return resp.status, resp.read().decode()
+        try:
+            with urllib.request.urlopen(base + path, timeout=10) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
 
     def view_of(html):
         import re
@@ -137,7 +125,7 @@ try:
     # varys-eyf.6: the interface at / retired the scene and the text view. Every old way in lands on it, whatever
     # VIEW and TEXT_VIEW say (they stay settings, read by nothing that serves a page now).
     new_ui = lambda html: "window.VARYS = { token:" in html and "/v/app.js" in html  # noqa: E731
-    for path in ("/", "/index.html", "/?open=1", "/3d", "/2d", "/2d?motion=still", "/text", "/v"):
+    for path in ("/", "/index.html", "/?open=1", "/3d", "/2d", "/2d?motion=still", "/text", "/v", "/m", "/m?app"):
         check(f"{path} opens the interface", new_ui(get(path)[1]), True)
     with urllib.request.urlopen(base + "/text?open=1", timeout=10) as resp:
         check("an old address keeps ?open=1 on its way to /", resp.url.endswith("/?open=1"), True)
@@ -149,15 +137,14 @@ try:
     q("settings", "KEYS=off")
     check("…and the state says so", json.loads(get("/api/state")[1])["view"]["keys"], "off")
     q("settings", "KEYS=vim")
-    code, body = get("/keys.js")
-    check("/keys.js is served, with the key table", (code, "GF.keys = {" in body, "TABLE" in body), (200, True, True))
-    for js in ("/scene3d.js", "/scene2d.js", "/scene.js"):  # #215: the layout, shared with the phone
-        code, body = get(js)
-        check(f"{js} is served", (code, "SCENE" in body), (200, True))
+    for gone in ("/keys.js", "/scene3d.js", "/scene2d.js", "/scene.js", "/common.js", "/m.js", "/call.js", "/stats.js", "/m/manifest.webmanifest"):
+        check(f"{gone} is gone with the old pages", get(gone)[0], 404)
+    code, body = get("/v/call.js")
+    check("the call mode is served with the interface (/v/call.js)", (code, "window.GFCall" in body), (200, True))
     man = json.loads(get("/manifest.webmanifest")[1])
-    check("the app opens /?open=1 (the scene now)", man["start_url"], "/?open=1")
-    check("the app's shortcuts are Stats and Settings", [(s["name"], s["url"]) for s in man["shortcuts"]],
-          [("Stats", "/#stats"), ("Settings", "/#settings")])
+    check("the app opens /?open=1", man["start_url"], "/?open=1")
+    check("the app's shortcuts are Call, Chat and Tasks", [(s["name"], s["url"]) for s in man["shortcuts"]],
+          [("Call", "/#/call"), ("Chat", "/#/chat"), ("Tasks", "/#/tasks")])
 finally:
     srv.terminate()
     srv.wait(timeout=10)

@@ -9,8 +9,7 @@ import { realpathSync as _rp } from 'node:fs'; import { userInfo as _ui } from '
 // picture cross-fades in; a 204 at the desk keeps the last one; the dashboard stopped: the picture goes after 2 minutes
 // and one dim line says so, and both come back with it. The bundle's offline copy says so at once and loads the real
 // page when the dashboard answers. The preview (?preview=1) shows the picture at the desk too. Idle: no animation, no
-// frame loop, under 1% of a core. Settings' Lock screen row on a Mac: its words, the preview with the backdrop and
-// clock, and when the screen saver was last shown.
+// frame loop, under 1% of a core.
 //
 //   PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node tests/lock_saver_ui.mjs
 // Starts its own throwaway dashboard (a temp queue, a free port); run it through tests/run-ui.sh (a sandbox).
@@ -215,40 +214,6 @@ check('…and the line gone', !(await awayLine()));
   check('preview: the picture even at the desk, at thumbnail size', await p4.waitForSelector('#stage svg.pic', { timeout: 10000 }).then(() => true).catch(() => false));
   check('…from /lock.svg, the preview\'s own', /S I N C E/.test(await p4.textContent('#stage')));
   await p4.close();
-}
-
-// ── Settings › Appearance › Lock screen, on a Mac: its words, the preview with the backdrop and clock ──
-{
-  const LK = '#settings-page [data-row="lock"]';
-  const p5 = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en-GB' });
-  const open = async () => {
-    await p5.goto(base + '/', { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await p5.click('#settings-btn');
-    await p5.waitForSelector(`${LK} .lock-status`, { timeout: 15000 });
-    return p5.$eval(`${LK} section[aria-label="Lock screen"]`, s => ({ status: s.querySelector('.lock-status').textContent, text: s.textContent,
-      mac: !!s.querySelector('.lock-mac .lock-clock'), bg: getComputedStyle(s.querySelector('.lock-mac') || s).backgroundImage }));
-  };
-  let row = await open();
-  check('Settings on a Mac without the Command Line Tools: says to install them first', /Not on this computer: .*xcode-select --install/.test(row.status), row.status);
-  // with them (the stand-ins from tests/fakes), after a restart (the dashboard looks once per 5 minutes)
-  for (const t of ['clang', 'xcode-select']) { writeFileSync(join(T, 'bin', t), readFileSync(join(S, '../../../tests/fakes', t))); chmodSync(join(T, 'bin', t), 0o755); }
-  await stopUi();
-  await startUi();
-  row = await open();
-  check('Settings on a Mac, not installed: says how to install it', /The Varys screen saver isn't installed: run setup\.sh with LOCKSCREEN=on\./.test(row.status), row.status);
-  check('…the words are the Mac\'s: while you\'re away, since you left', /While you're away and the screen saver shows/.test(row.text) && /how long since you left/.test(row.text), row.text.slice(0, 300));
-  check('…the preview has the screen saver\'s backdrop and clock', row.mac && /radial-gradient/.test(row.bg), row);
-  check('…and the picture in it', await p5.waitForFunction(() => { const i = document.querySelector('#settings-page [data-row="lock"] img.lock-preview'); return i && i.complete && i.naturalWidth > 0; },
-    null, { timeout: 10000 }).then(() => true).catch(() => false));
-  // installed (a bundle with our id), after the screen saver above asked: when it was last shown
-  const B = join(process.env.HOME, 'Library/Screen Savers/Varys.saver/Contents');
-  mkdirSync(B, { recursive: true });
-  writeFileSync(join(B, 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>local.varys.saver</string></dict></plist>\n');
-  row = await open();
-  check('installed and shown: when it was last shown, and for how long', /The Varys screen saver is installed\. Last shown today \d\d:\d\d, for \d+ m\./.test(row.status), row.status);
-  check('…and where to pick it if it isn\'t showing', /Not showing\? System Settings → Wallpaper → Screen Saver… → Other → Varys, and Require password after screen saver begins: Immediately\./.test(row.status), row.status);
-  if (SHOTS) { await p5.$eval(`${LK} section[aria-label="Lock screen"]`, s => s.scrollIntoView()); await p5.screenshot({ path: join(SHOTS, 'settings-mac.png') }); }
-  await p5.close();
 }
 
 await browser.close();

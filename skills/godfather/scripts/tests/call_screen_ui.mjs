@@ -72,11 +72,11 @@ try {
       pop: !!q('.gc-pop') && !q('.gc-pop').hidden, popText: (q('.gc-pop') || {}).innerText || '' };
   });
   const say = (t, f = true) => page.evaluate(([a, b]) => window.__call.say(a, b), [t, f]);
-  await page.goto(E.base + '/m');
-  await page.locator('#p-home').waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => window.GFM && window.GFM.state());
+  await page.goto(E.base + '/#/call');
+  await page.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => window.V && window.V.phone && window.V.state());
 
-  await page.locator('#m-call').click();
+  await page.getByRole('button', { name: 'Start the call' }).click();
   await page.locator('#gf-call').waitFor({ timeout: 10000 });
   check('Listening: one state lit, big, with what happens now', await waitFor(async () => { const s = await S(); return s.s === 'listening' && s.on.join() === 'Listening' && /Talk now · it sends when you pause \(0\.6 s\)/.test(s.sub); }), await S());
   let s = await S();

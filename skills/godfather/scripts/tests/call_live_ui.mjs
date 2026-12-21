@@ -75,10 +75,10 @@ try {
   const C = () => page.evaluate(() => ({ ...(window.GFCall && window.GFCall.debug() || {}), active: !!window.__call.active, spoken: window.__call.spoken, cancels: window.__call.cancels }));
   const said = async () => (await C()).spoken.map(s => s.text).filter(t => t !== 'Hmm.');  // (the silent lead-in is "Hmm." at volume 0)
   const say = (text, final = true) => page.evaluate(([t, f]) => window.__call.say(t, f), [text, final]);
-  await page.goto(E.base + '/m');
-  await page.locator('#p-home').waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => window.GFM && window.GFM.state());
-  await page.locator('#m-call').click();
+  await page.goto(E.base + '/#/call');
+  await page.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => window.V && window.V.phone && window.V.state());
+  await page.getByRole('button', { name: 'Start the call' }).click();
   await page.locator('#gf-call').waitFor({ timeout: 10000 });
   check('the call is open, your turn', await waitFor(async () => { const c = await C(); return c.state === 'listening' && c.active; }));
   await sleep(1500);  // the stream is open

@@ -62,8 +62,6 @@ def eq(name, got, want, detail=None):
 ALLOWED_FILES = {"skills/godfather/scripts/opq_remote.py", "skills/godfather/scripts/godfather_setup.py",
                  "skills/godfather/scripts/opq_nodes.py"}
 ALLOWED_LINES = {
-    "skills/godfather/scripts/godfather-common.js": ("Revoke ${n.name}?", "j.hub_url ||", "open Tailscale and sign in as you",
-                                                     "on your tailnet, runs the tasks you pin to it"),
     "skills/godfather/scripts/q": ("q node join HUB CODE", 'else "https://<this pc>.<tailnet>.ts.net"', "signed in to your tailnet as you"),
     "skills/godfather/scripts/system-guard.sh": ("|tailscaled|",),  # the OOM guard never kills the operator's own daemon
     # the setting's own value and its comment
@@ -228,7 +226,8 @@ try:
     r2 = call("/", cookie=cookie)
     r3 = call("/m", cookie=cookie)
     eq("the old phone app's address goes to the interface at /", (r3.code, r3.headers.get("Location")), (302, "/"))
-    check("… /m?app (calls, turning notifications on) still opens the old app", call("/m?app", cookie=cookie).code == 200)
+    r4 = call("/m?app", cookie=cookie)
+    eq("… /m?app too: the call and notifications are in the interface now", (r4.code, r4.headers.get("Location")), (302, "/"))
     check("the next visit with its cookie: the same phone, no new cookie", n_devices() == 1 and not r2.headers.get("Set-Cookie"), r2.headers.get("Set-Cookie"))
     hello = call("/api/m/hello", cookie=cookie).json()
     eq("hello: signed in, this phone, a fingerprint may be set up now", (hello.get("paired"), (hello.get("device") or {}).get("name"),

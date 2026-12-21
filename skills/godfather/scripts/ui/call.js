@@ -1,4 +1,4 @@
-// godfather-call.js — the phone app's call mode (#197), loaded on the first ✆. 
+// call.js — the call mode (#197), loaded by phone.js on the first call (served at /v/call.js). 
 //
 // Half-duplex with barge-in, speech in and out on the phone itself (its recogniser and voices: no keys, no load on the PC):
 //   Varys speaking   each text block is spoken as it lands (the chat's stream); the mic is closed, but a level meter
@@ -40,12 +40,12 @@
   // and speaks at the top; a thin mic level; the words to say as chips; "the mic is blocked" only as a pop-up, only when
   // it really is (the mockup: page "Call screen mockup" on #307).
   const CSS = `
-dialog.gf-call { --c-bg: #15131c; --c-panel: #221f2b; --c-ink: #f1eef9; --c-muted: #aaa4bb; --c-line: #35303f;
-  --c-listen: #4fd68c; --c-think: #f2b84b; --c-speak: #93b2ff; --c-mute: #8d879c; --s: var(--c-listen);
+dialog.gf-call { --c-bg: #121315; --c-panel: #17181B; --c-ink: #D7D9DC; --c-muted: #9A9EA4; --c-line: #2A2C30;
+  --c-listen: #7FC79A; --c-think: #B9A7E3; --c-speak: #8FB3E8; --c-mute: #6B7078; --s: var(--c-listen); font-family: var(--font-ui);
   border: 0; padding: 0; margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; background: var(--c-bg); color: var(--c-ink); color-scheme: dark; }
 dialog.gf-call, dialog.gf-call * { box-sizing: border-box; }
 dialog.gf-call[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; grid-template-columns: minmax(0, 1fr); }
-dialog.gf-call::backdrop { background: #15131c; }
+dialog.gf-call::backdrop { background: #121315; }
 dialog.gf-call[data-s="working"] { --s: var(--c-think); }
 dialog.gf-call[data-s="speaking"] { --s: var(--c-speak); }
 dialog.gf-call[data-s="muted"] { --s: var(--c-mute); }
@@ -59,7 +59,7 @@ dialog.gf-call[data-s="muted"] { --s: var(--c-mute); }
 .gc-step { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 66px; padding: 6px 4px; border-radius: 16px;
   color: var(--c-muted); font-size: 13px; opacity: .5; }
 .gc-step svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.gc-step.on { opacity: 1; background: var(--s); color: #15131c; font-size: 18px; font-weight: 750; }
+.gc-step.on { opacity: 1; background: var(--s); color: #121315; font-size: 18px; font-weight: 750; }
 .gc-step.on svg { width: 26px; height: 26px; stroke-width: 2.2; }
 @media (prefers-reduced-motion: no-preference) {
   .gc-step.on svg { animation: gc-pulse 1.6s ease-in-out infinite; }

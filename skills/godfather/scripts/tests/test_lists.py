@@ -486,7 +486,6 @@ try:
     check("/api/state carries the two counts and the lane's top (#392), not the lists", {k: s["lists"].get(k) for k in ("you", "open")} == {"you": v["you"], "open": v["open"]}
           and isinstance(s["lists"].get("top"), list) and len(s["lists"]["top"]) <= 8 and "history" not in json.dumps(s.get("lists")), s.get("lists"))
     check("/api/m/state carries the same", get("/api/m/state").get("lists") == s["lists"], None)
-    check("/lists.js is served", urllib.request.urlopen(f"http://localhost:{PORT}/lists.js", timeout=5).read().startswith(b"// godfather-lists.js"), None)
     code, j = post("/api/lists/item", {"action": "tick", "list": "tuesday", "n": 9}, token=False)
     check("a change without the page's token is refused", code == 403, code)
     code, j = post("/api/lists/item", {"action": "tick", "list": "tuesday", "n": 9})

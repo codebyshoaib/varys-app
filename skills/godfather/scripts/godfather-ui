@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """godfather-ui — the dashboard: chat with Varys, the queue, what needs the operator, limits,
-sessions, the machine. Every way in opens the scene (#136): / (also the app's /?open=1 and `varys open`) serves
-it as VIEW says: auto (3D, or a flat 2D scene when this PC draws 3D slowly; the page decides and says why), 3d or 2d.
-/3d and /2d force one. The text view is opt-in: /text always, and / while TEXT_VIEW=on (Settings › Appearance).
+sessions, the machine. Every way in opens the interface at / (also the app's /?open=1 and `varys open`), on the desk
+and on the phone.
 
   godfather-ui            serve on 127.0.0.1:<UI_PORT> (default 8775), for this computer: a request that doesn't
                           ask for localhost or 127.0.0.1 is refused (#133), unless the phone link is on (#197,
@@ -12,15 +11,13 @@ it as VIEW says: auto (3D, or a flat 2D scene when this PC draws 3D slowly; the 
   godfather-ui --state    print the JSON the page reads, once, and exit
 
   / · /v/<file>           the Varys interface (varys-eyf.6; ui/): one page for desk and phone, on this same /api. Its
-                          files are ui/<name> (tokens.css, app.css, app.js, page-*.js, fonts/…), by a checked name. The
-                          old pages are retired: /text, /3d, /2d and /v send you to /; /m too, except /m?app (the old
-                          phone app, kept for calls and turning notifications on until they move over)
+                          files are ui/<name> (tokens.css, app.css, app.js, page-*.js, phone.js, call.js, fonts/…), by a
+                          checked name. The old pages are retired: /text, /3d, /2d, /v and the old phone app (/m) send
+                          you to /
   /api/misses[?since=3d]  what went wrong (q misses --json)   /api/perf[/<id>]  how tasks went (q perf --json)
   /api/stats[?since=24h&until=…]  the Stats view: utilisation, task lanes and totals on one time axis (opq_perf.stats)
-  /play.js                        Stats' Play: the range played back on a stage (godfather-play.js, #42)
   /api/settings                   every setting by group, the checks, Recent changes (opq.settings_view, #58); POST
                                   {change: {KEY: value}} writes the plain ones, checked; gate and trust keys get a 400
-  /settings.js                    the Settings surface (godfather-settings.js), loaded when it first opens
   POST /api/open-external {url}   #462: an outside link clicked on the desk page opens in the system's default browser (xdg-open /
                                   open): this computer's own browser only, http(s) only, never the dashboard's own address, and
                                   not while LINKS_EXTERNAL=window; the page opens it itself when this says no
@@ -38,7 +35,6 @@ it as VIEW says: auto (3D, or a flat 2D scene when this PC draws 3D slowly; the 
   /api/docs/<n|slug> · /api/docs/search?q=   the document library (#91): a doc with its text, a full-text search; POST
                                   /api/docs/<n>/refresh fetches it again (the back office for a private link). The People
                                   page's Docs tab; /api/kb carries the list (never the text). Not in /api/state
-  /kb.js                          the People page (godfather-kb.js), loaded when it first opens
   /api/lists · /api/m/lists       the running lists (#276, opq_lists): every list with its items and their history, for the
                                   Lists page (desk) and the phone's (kept offline, read-only there). POST /api/lists/item
                                   {action: tick|reopen|drop|wait|decide|task|add|move, list, n, text, priority, under, all}: the same changes
@@ -47,16 +43,9 @@ it as VIEW says: auto (3D, or a flat 2D scene when this PC draws 3D slowly; the 
   /api/pins · /api/m/pins         pinned links (#390, opq_pins): the pins in the operator's order and the frequent ones to pin, for the Pins
                                   page (desk), the Home strip and the phone's page (kept offline). POST /api/pins {action: add|rm|move|rename|
                                   open|dismiss, url|id, title, to}: the same changes q pin makes. Never in /api/state (nor the lock screen)
-  /pins.js                        the Pins page (godfather-pins.js), loaded when it first opens (/#pins)
-  /keys.js                        the desk's vim-style keyboard layer (godfather-keys.js, #359), loaded by both desk pages, never the phone's /m
-  /lists.js                       the Lists page (godfather-lists.js), loaded when it first opens (/#lists)
   /api/home · /api/mon/<id>       Home (#125): the morning line, red, the inbox (by monitor too, #225), the tiles by group; one tile with its readings.
                                   POST /api/mon {action: approve|pause|resume|rm|try|run|quiet|task|seen|item, id, sub}: q mon.
                                   /api/state carries a lamp per monitor (monitors.lamps) for the scene's console (#139)
-  /home.js                        Home (godfather-home.js), loaded when it first opens (/#home; first on a phone, HOME_FIRST)
-  /scene3d.js · /scene2d.js       the scene's two renderers (#136): the 3D table (CSS 3D) and the flat plan (2D, no 3D
-                                  transform anywhere); the page loads only the one it shows. /scene.js: their one layout
-                                  (where every task stands), shared by the desk's scene and the phone app (#215)
   POST /api/task/<id>/say {text}  a task's box (#64): the operator's words to Varys, tagged with the task (q say --task)
   GET/POST /api/slash             #80: the slash commands' table (the "/" menu); POST {text, task?} runs one as the operator,
                                   the same q command its button runs (run_action), keeps its answer for the chat (/api/chat's
@@ -71,9 +60,7 @@ it as VIEW says: auto (3D, or a flat 2D scene when this PC draws 3D slowly; the 
                                   queue-next {id, text: which --next line} and page-share {id, text: the page's name}
   /api/devices                    the phone link and the phones that opened it (#197); POST {action: unpair, id}: forget one
                                   (a phone may forget only itself), {action: test}: a test notification
-  /m · /m.js · /call.js           the phone app (#197; #215: the 3D table first, the Varys button opens the chat, a portrait
-                                  2D page, the decisions one tap each) and the call mode (loaded on its first call)
-  /api/m/hello · /api/m/pages     the app's first question (signed in? notifications? fingerprint?) and the pages to open
+  /api/m/hello · /api/m/pages     the phone's first question (signed in? notifications? fingerprint?) and the pages to open
   /api/m/state                    the phone's state (#215): only what it draws (the table, the bars, Varys's lamp, the
                                   decisions), about a tenth of /api/state; the stream's "queue" event says when to read it again
   gzip                            text answers over 1.4 KB go compressed to a browser that asks (#215: the phone on mobile data)
@@ -130,22 +117,6 @@ import opq_push  # noqa: E402  the phone's notifications (#197)
 import opq_webauthn  # noqa: E402  the phone's fingerprint (#197)
 import opq_voice  # noqa: E402  the call's ears and voice through this computer (#307)
 
-PAGE = HERE / "godfather-ui.html"
-PAGE_3D = HERE / "godfather-3d.html"
-COMMON_JS = HERE / "godfather-common.js"
-KEYS_JS = HERE / "godfather-keys.js"  # the desk's vim-style keyboard layer (#359): one key table, the ? sheet, the : line
-STATS_JS = HERE / "godfather-stats.js"  # the Stats view: one time axis, utilisation, task lanes, totals (#29)
-PLAY_JS = HERE / "godfather-play.js"  # Stats' Play: the range played back on a stage (#42)
-SETTINGS_JS = HERE / "godfather-settings.js"  # the Settings surface: every setting in one place, both views (#58)
-KB_JS = HERE / "godfather-kb.js"  # the People page: people, projects and decisions from the knowledge base (#69)
-LISTS_JS = HERE / "godfather-lists.js"  # the Lists page: the running lists Varys keeps (#276)
-PINS_JS = HERE / "godfather-pins.js"  # the Pins page: the links the operator opens often (#390)
-HOME_JS = HERE / "godfather-home.js"  # Home: the monitors' tiles by group, the inbox, red, the morning line (#125)
-SCHEDULE_JS = HERE / "godfather-schedule.js"  # Schedule: the rules, then the order work starts in (#137)
-SCENE_JS = {"/scene3d.js": HERE / "godfather-scene3d.js",  # the scene's renderers (#136): the 3D table, the flat 2D plan
-            "/scene2d.js": HERE / "godfather-scene2d.js",
-            "/scene.js": HERE / "godfather-scene.js"}  # their shared layout (#215: out of the desk page, for the phone too)
-VIEWS = ("auto", "3d", "2d")
 
 
 def keys_mode(cfg: dict) -> str:
@@ -176,30 +147,15 @@ def external_url(url, own_port: int) -> str:
     return url
 
 
-def page_for(path: str, cfg: dict) -> tuple[str, str] | None:
-    """(the page file's name, the view it opens) for a page path, or None (#136). The scene opens first: / as VIEW says
-    (auto, 3d, 2d), unless TEXT_VIEW is on; /3d and /2d force a view; /text is always the text view."""
-    if path == "/text":
-        return PAGE.name, "text"
-    if path in ("/3d", "/2d"):
-        return PAGE_3D.name, path[1:]
-    if path in ("/", "/index.html"):
-        if (cfg.get("TEXT_VIEW") or "off").strip().lower() == "on":
-            return PAGE.name, "text"
-        v = (cfg.get("VIEW") or "auto").strip().lower()
-        return PAGE_3D.name, v if v in VIEWS else "auto"
-    return None
 # the tab icon: Varys's block with its lamp (godfather-icon.svg; make_icons.mjs renders the other two from it)
 ICONS = {"/favicon.svg": ("godfather-icon.svg", "image/svg+xml"), "/favicon.ico": ("godfather-icon.ico", "image/x-icon"),
          "/apple-touch-icon.png": ("godfather-icon-180.png", "image/png"),
          "/icon-192.png": ("godfather-icon-192.png", "image/png"), "/icon-512.png": ("godfather-icon-512.png", "image/png"),
          "/icon-maskable-512.png": ("godfather-icon-maskable-512.png", "image/png")}
 SW_JS = HERE / "godfather-sw.js"
-M_PAGE = HERE / "godfather-m.html"  # the phone app (#197)
-M_JS = HERE / "godfather-m.js"
-CALL_JS = HERE / "godfather-call.js"  # its call mode, loaded on the first call
-# The new Varys interface (varys-eyf.6), at /v while the old one stays at / until it covers daily use. One page for desk
-# and phone (it lays itself out by width); its files are ui/<name>, served only by this checked pattern.
+# The Varys interface (varys-eyf.6), at /: one page for the desk and the phone (it lays itself out by width), the call
+# and the phone's notifications and fingerprint included (ui/phone.js, ui/call.js). Its files are ui/<name>, served at
+# /v/<name> only by this checked pattern.
 UI_DIR = HERE / "ui"
 UI_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2",
             ".jpg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml"}
@@ -215,16 +171,7 @@ def ui_file(page_path: str) -> Path | None:
     return p if p.is_file() else None
 
 
-RETIRED = {"/text", "/3d", "/2d", "/v", "/v/"}  # old addresses that now open the interface at /
-
-
-def m_manifest() -> dict:
-    """#197: the phone app's manifest: its own id and start (/m), so it installs apart from the desk's."""
-    name = opq.config().get("DISPLAY_NAME") or "Varys"
-    man = manifest()
-    return {**man, "name": name, "short_name": name[:12], "id": "/m", "start_url": "/?open=1", "scope": "/",
-            "description": "Varys on your phone: the table, chat, what needs you, and calls.",
-            "shortcuts": [{"name": "Docket", "url": "/"}, {"name": "Call", "url": "/m?app#call"}]}
+RETIRED = {"/text", "/3d", "/2d", "/v", "/v/", "/m", "/m/"}  # old addresses (the old desk pages, the old phone app) that now open /
 
 
 def call_settings(cfg: dict) -> dict:
@@ -295,8 +242,8 @@ def _cut(v, n):
 # kept open across an install (the phone, 27 Nov: loaded at 07:24, 0.6.11 went in at 07:29, the old page ran until 09:03; the
 # desk, 4 Dec: 0.9.10's `i` key worked only after Ctrl+Shift+R) sees them differ and reloads itself at a quiet moment.
 # Every file is already sent no-store, so a reload is enough: the page just has to know it is old.
-M_BUILD_FILES = (M_PAGE, M_JS, COMMON_JS, CALL_JS, HOME_JS, SW_JS, *SCENE_JS.values(),
-                 PAGE, PAGE_3D, KEYS_JS, STATS_JS, PLAY_JS, SETTINGS_JS, KB_JS, LISTS_JS, PINS_JS, SCHEDULE_JS)
+def _ui_files() -> list:
+    return [SW_JS, *sorted(f for f in UI_DIR.rglob("*") if f.is_file())]
 _BUILD_SEEN: dict = {}  # file -> ((mtime_ns, size), digest): read again only when the file changed
 
 
@@ -321,7 +268,7 @@ def m_build() -> str:
     """The build id: version-<10 hex>. By content, not time: an install that copies the same files changes nothing."""
     import hashlib
     h = hashlib.sha1(opq_app._version().encode())
-    for f in M_BUILD_FILES:
+    for f in _ui_files():
         h.update(f"{f.name}:{_file_digest(f)};".encode())
     return opq_app._version() + "-" + h.hexdigest()[:10]
 
@@ -382,13 +329,13 @@ def manifest() -> dict:
         # stays "/", so an app installed before keeps its place. A second launch focuses the open window.
         "name": name, "short_name": name[:12], "id": "/", "start_url": "/?open=1", "scope": "/", "display": "standalone",
         "launch_handler": {"client_mode": ["focus-existing", "auto"]},
-        "description": "Your queue of work: plans to approve, sessions running, what needs you.",
-        "background_color": "#e8e6e0", "theme_color": "#1c1d21",
+        "description": "Your queue of work: what needs you, sessions running, the chat and calls.",
+        "background_color": "#121315", "theme_color": "#17181B",
         "icons": [{"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml"},
                   {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
                   {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
                   {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
-        "shortcuts": [{"name": "Stats", "url": "/#stats"}, {"name": "Settings", "url": "/#settings"}],  # the scene opens first (#136)
+        "shortcuts": [{"name": "Call", "url": "/#/call"}, {"name": "Chat", "url": "/#/chat"}, {"name": "Tasks", "url": "/#/tasks"}],
     }
 Q = HERE / "q"
 ACTIONS = {  # button → q command; text actions carry the operator's words
@@ -1403,9 +1350,8 @@ class Handler(BaseHTTPRequestHandler):
             if page_path in DESK_ONLY_GET or page_path.startswith("/lock/"):
                 return self._json(403, {"error": "on the computer only"})
         # The interface (varys-eyf.6) is at /, for the desk and the phone alike. The old pages retired: /text, the scene
-        # (/3d, /2d) and /v go to it; the old phone app stays only at /m?app, for calls and turning notifications on,
-        # until those move over (a bare /m, as an installed app or an old link opens it, goes to / too).
-        if page_path in RETIRED or (page_path in ("/m", "/m/") and "app" not in parse_qs(urlsplit(self.path).query, keep_blank_values=True)):
+        # (/3d, /2d), /v and the old phone app (/m, as an installed app or an old link opens it) go to it.
+        if page_path in RETIRED:
             q = urlsplit(self.path).query
             keep = "?open=1" if "open=1" in q.split("&") else ""
             return self._send(302, b"", headers={"Location": "/" + keep})
@@ -1425,17 +1371,6 @@ class Handler(BaseHTTPRequestHandler):
             con = opq.db()
             return self._json(200, {"link": opq_remote.view(), "devices": opq_remote.devices(con), "here": self.kind,
                                     "me": self.device["id"] if self.device else None})
-        served = None  # the old desk pages are retired (above); page_for stays for their tests
-        if served:
-            name, view = served
-            import html as _html
-            names = [a["name"] for a in opq.accounts()]  # the scene gives the first two their bars on the dais
-            html = ((HERE / name).read_text().replace("@@TOKEN@@", self._token())
-                    .replace("@@ACCOUNTS@@", _html.escape(json.dumps(names), quote=True))
-                    .replace("@@BUILD@@", m_build()).replace("@@KEYS@@", keys_mode(opq.config())).replace("@@LINKS@@", links_mode(opq.config())).replace("@@VIEW@@", view).replace("@@VIEW_SRC@@", "route" if page_path in ("/3d", "/2d") else "setting"))
-            return self._send(200, html.encode(), "text/html; charset=utf-8")
-        if self.path in SCENE_JS:  # the scene's renderer (#136), loaded by the page for the view it shows
-            return self._send(200, SCENE_JS[self.path].read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/state":
             try:
                 return self._json(200, state())
@@ -1457,12 +1392,6 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/sw.js":  # #308: the page it shows when this computer can't be reached names the private network
             sw = SW_JS.read_text().replace('"@@NET@@"', json.dumps(opq_remote.network_name(opq.config())))
             return self._send(200, sw.encode(), "text/javascript; charset=utf-8")
-        if self.path.split("?")[0] == "/theme.css":  # the one theme file every page loads (#43): empty for Paper
-            return self._send(200, opq.theme_css().encode(), "text/css; charset=utf-8")
-        if self.path == "/common.js":
-            return self._send(200, COMMON_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if self.path == "/keys.js":  # #359: the desk pages' keyboard layer (the phone app does not load it)
-            return self._send(200, KEYS_JS.read_bytes(), "text/javascript; charset=utf-8")
         if self.path == "/api/health":  # the line under the header, and `varys open`'s "is it up?" (#51)
             try:
                 return self._json(200, opq_app.health(opq.db()))
@@ -1486,21 +1415,6 @@ class Handler(BaseHTTPRequestHandler):
                 code, body, why = 204, "", "error"
                 print(f"screen saver: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             return self._send(code, body.encode(), "image/svg+xml; charset=utf-8", {"X-Varys-Lock": why})
-        if page_path in ("/m", "/m/"):  # #197: the phone app (also at the desk, for a look)
-            cfg = opq.config()
-            import html as _html
-            names = [a["name"] for a in opq.accounts()]  # #215: the table on the phone gives the first two their bars
-            page = (M_PAGE.read_text().replace("@@TOKEN@@", self._token()).replace("@@ACCOUNTS@@", _html.escape(json.dumps(names), quote=True))
-                    .replace("@@NAME@@", _html.escape(cfg.get("DISPLAY_NAME") or "Varys"))
-                    .replace("@@KIND@@", self.kind).replace("@@PAIRED@@", "1" if self.kind == "local" or self.device else "0")
-                    .replace("@@BUILD@@", m_build()))
-            return self._send(200, page.encode(), "text/html; charset=utf-8")
-        if page_path == "/m.js":
-            return self._send(200, M_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if page_path == "/call.js":
-            return self._send(200, CALL_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if page_path == "/m/manifest.webmanifest":
-            return self._send(200, json.dumps(m_manifest()).encode(), "application/manifest+json")
         if page_path == "/api/m/hello":  # #197: the app's first question
             cfg, con = opq.config(), opq.db()
             dev = self.device
@@ -1550,25 +1464,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(500, {"error": f"{type(e).__name__}: {e}"})
         # how the agents performed (opq_perf): the same JSON as `q misses --json` / `q perf --json`
         route, _, query = self.path.partition("?")
-        if route == "/schedule.js":  # the Schedule view (#137), loaded when it first opens
-            return self._send(200, SCHEDULE_JS.read_bytes(), "text/javascript; charset=utf-8")
         if route == "/api/schedule":  # #137: the rules and the line, from the dispatcher's own pickup(); polled while open
             try:
                 return self._json(200, schedule())
             except Exception as e:  # never take the page down with one bad read
                 return self._json(500, {"error": f"{type(e).__name__}: {e}"})
-        if route == "/stats.js":  # the Stats view (#29), loaded when it first opens
-            return self._send(200, STATS_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if route == "/play.js":  # Stats' Play (#42), loaded on the first press
-            return self._send(200, PLAY_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if route == "/settings.js":  # the Settings surface (#58), loaded when it first opens
-            return self._send(200, SETTINGS_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if route == "/kb.js":  # the People page (#69), loaded when it first opens
-            return self._send(200, KB_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if route == "/lists.js":  # the Lists page (#276), loaded when it first opens
-            return self._send(200, LISTS_JS.read_bytes(), "text/javascript; charset=utf-8")
-        if route == "/pins.js":  # the Pins page (#390), loaded when it first opens
-            return self._send(200, PINS_JS.read_bytes(), "text/javascript; charset=utf-8")
         if route in ("/api/pins", "/api/m/pins"):  # #390: the pins and the frequent links; the phone's copy is kept offline
             import opq_pins
             try:
@@ -1591,8 +1491,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, v) if v else self._json(404, {"error": "no such doc"})
             except Exception as e:  # a bad read never takes the page down
                 return self._json(500, {"error": f"{type(e).__name__}: {e}"})
-        if route == "/home.js":  # Home (#125), loaded when it first opens
-            return self._send(200, HOME_JS.read_bytes(), "text/javascript; charset=utf-8")
         if route == "/api/home" or re.match(r"^/api/mon/\d+$", route):  # Home (#125): everything on it; one tile opened
             import opq_monitor
             try:

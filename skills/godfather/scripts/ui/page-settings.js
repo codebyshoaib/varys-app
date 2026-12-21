@@ -659,9 +659,7 @@
   function phone(body) {
     const r = row("devices") || {};
     const box = h("div.list.settings-devices", h("p.loading", "Reading the phones…"));
-    // calls, and turning notifications or the fingerprint on, are still in the old phone app (/m?app) until they move here
-    body.append(h("div.banner.settings-oldapp", h("span.grow", "To call Varys, or to turn on notifications or the fingerprint on this phone, ",
-      h("a", { href: "/m?app" }, "open the phone app"), ". The rest is here.")));
+    if (V.phone) body.append(V.phone.thisPhone());
     body.append(box);
     const when = (ts) => (ts ? ago(ts) : "never");
     const drawDevices = (v) => {

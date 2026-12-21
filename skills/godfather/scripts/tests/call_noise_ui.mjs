@@ -62,12 +62,12 @@ try {
   const C = () => page.evaluate(() => ({ ...(window.GFCall && window.GFCall.debug() || {}), spoken: window.__call.spoken.filter(s => s.volume !== 0), cancels: window.__call.cancels }));
   const said = async () => (await C()).spoken.map(s => s.text);
   const hearCalls = () => flog().filter(l => l.path.endsWith('/audio/transcriptions'));
-  await page.goto(E.base + '/m');
-  await page.locator('#p-home').waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => window.GFM && window.GFM.state());
+  await page.goto(E.base + '/#/call');
+  await page.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => window.V && window.V.phone && window.V.state());
   reply('old');
   piece('An old reply from before the call.', true);  // the stream hands the newest reply over at once when a call opens
-  await page.locator('#m-call').click();
+  await page.getByRole('button', { name: 'Start the call' }).click();
   await page.locator('#gf-call').waitFor({ timeout: 10000 });
   check('✆: Groq hears, the phone speaks', await waitFor(async () => { const c = await C(); return c.ears === 'groq' && c.mic && c.state === 'listening'; }), await C());
   await sleep(2500);

@@ -80,12 +80,12 @@ try {
   const talk = async (ms) => { await page.evaluate(() => { window.__call.gain.gain.value = 0.5; }); await sleep(ms); await page.evaluate(() => { window.__call.gain.gain.value = 0; }); };
   const sent = (text) => E.got().some(g => g.text === text);
   const hearCalls = () => flog().filter(l => l.path.endsWith('/audio/transcriptions'));
-  await page.goto(E.base + '/m');
-  await page.locator('#p-home').waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => window.GFM && window.GFM.state());
+  await page.goto(E.base + '/#/call');
+  await page.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => window.V && window.V.phone && window.V.state());
 
   // ── ✆: Groq hears, Piper and Soniox speak ──
-  await page.locator('#m-call').click();
+  await page.getByRole('button', { name: 'Start the call' }).click();
   await page.locator('#gf-call').waitFor({ timeout: 10000 });
   check('✆: Groq hears (the app owns the mic, not the phone’s recogniser), Piper speaks English, the phone Urdu', await waitFor(async () => {
     const c = await C(); return c.ears === 'groq' && c.mic && !c.sr && c.voices.en === 'piper' && c.voices.ur === 'phone' && c.state === 'listening'; }), await C());
@@ -173,7 +173,7 @@ try {
 
   // the week's cap: Groq and Soniox give way, Piper (free) still speaks
   await E.desk('/api/settings', { change: { CALL_WEEK_USD: '0' } });
-  await page.locator('.m-call:visible').first().click();
+  await page.evaluate(() => { location.hash = '#/call'; }); await page.getByRole('button', { name: 'Start the call' }).click();
   check('at the cap: the phone hears, English stays Piper (free)', await waitFor(async () => { const c = await C(); return c.ears === 'phone' && c.sr && c.voices.en === 'piper'; }), await C());
   await page.locator('#gf-call').getByRole('button', { name: 'End' }).click();
   await E.desk('/api/settings', { change: { CALL_WEEK_USD: '1' } });
@@ -181,7 +181,7 @@ try {
   // the default voice: the phone's own
   await E.desk('/api/settings', { change: { CALL_VOICE: 'phone' } });
   await page.evaluate(() => { window.__call.spoken = []; });
-  await page.locator('.m-call:visible').first().click();
+  await page.evaluate(() => { location.hash = '#/call'; }); await page.getByRole('button', { name: 'Start the call' }).click();
   check('CALL_VOICE=phone: Groq hears, the phone’s voice reads', await waitFor(async () => { const c = await C(); return c.ears === 'groq' && c.voices.en === 'phone' && c.state === 'listening'; }), await C());
   const p1 = plog().length;
   E.say('Two things wait for you. Next?');
@@ -190,21 +190,6 @@ try {
   await page.locator('#gf-call').getByRole('button', { name: 'End' }).click();
   await E.desk('/api/settings', { change: { CALL_VOICE: 'piper' } });
 
-  // ⋯ › Calls
-  await page.locator('#p-home [aria-label="This phone"]').click();
-  await page.locator('#m-sheet').waitFor({ timeout: 5000 });
-  check('⋯: a Calls line says what hears and speaks, and this week’s spend', /Hears: Groq · speaks: Piper · \$0\.\d\d of \$1 this week/.test(await page.locator('#m-sheet').innerText()), await page.locator('#m-sheet').innerText());
-  await page.locator('#m-sheet').getByRole('button', { name: 'Set up' }).click();
-  await page.locator('#m-calls').waitFor({ timeout: 5000 });
-  const sheet = await page.locator('#m-calls').innerText();
-  check('⋯ › Calls: hears, the voice (now), this week, the key found; no paid voice offered', /Hears you/.test(sheet) && /Voice/.test(sheet) && /Urdu: the phone/.test(sheet)
-    && /Groq key found/.test(sheet) && !/gsk_ui_test_key/.test(sheet) && !/Soniox|xAI|Orpheus/.test(sheet), sheet);
-  check('… at 390 px it fits', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1 && document.getElementById('m-calls').scrollWidth <= innerWidth + 1));
-  await shot(page, 'call-voice-settings');
-  await page.locator('#m-calls').getByRole('button', { name: 'The phone' }).first().click();
-  check('… a picker writes the setting (CALL_EARS=phone)', await waitFor(() => /CALL_EARS=phone/.test(readFileSync(join(E.T, 'config'), 'utf8'))));
-  await page.locator('#m-calls').waitFor({ timeout: 5000 });
-  check('… and the sheet shows it', await waitFor(async () => await page.locator('#m-calls').getByRole('button', { name: 'The phone' }).first().getAttribute('aria-pressed') === 'true', 6000));
   check('no script errors', !errors.length, errors);
   await ctx.close();
   await E.desk('/api/settings', { change: { CALL_EARS: 'groq' } });
@@ -225,12 +210,12 @@ try {
     const ctx2 = await b2.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, permissions: ['microphone'] });
     await ctx2.addInitScript(() => { Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => ({ release: async () => {} }) }, configurable: true }); });
     const p2 = await ctx2.newPage();
-    await p2.goto(E.base + '/m');
-    await p2.locator('#p-home').waitFor({ timeout: 20000 });
+    await p2.goto(E.base + '/#/call');
+    await p2.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
     const k0 = hearCalls().length;
     hears('the real mic works', 'the real mic works', 'the real mic works');
     E.plan('[voice] the real mic works', { do: 'turn' });
-    await p2.locator('#m-call').click();
+    await p2.getByRole('button', { name: 'Start the call' }).click();
     check('Chromium’s fake mic (a WAV file): a clip reaches Groq through the real capture path', await waitFor(() => hearCalls().length > k0, 15000), hearCalls().slice(k0));
     const h2 = hearCalls()[k0] || {};
     check('… 16 kHz, with sound, about the burst’s length', h2.rate === 16000 && h2.peak > 500 && h2.seconds >= 0.8 && h2.seconds <= 3.5, h2);

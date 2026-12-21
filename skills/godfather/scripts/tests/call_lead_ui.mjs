@@ -83,13 +83,13 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(E.base + '/m');
-  await page.locator('#p-home').waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => window.GFM && window.GFM.state());
+  await page.goto(E.base + '/#/call');
+  await page.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => window.V && window.V.phone && window.V.state());
 
   // ── ✆ ──
   const t0 = await page.evaluate(() => performance.now());
-  await page.locator('#m-call').click();
+  await page.getByRole('button', { name: 'Start the call' }).click();
   await page.locator('#gf-call').waitFor({ timeout: 10000 });
   check('✆: the call reads the phone’s voice here (no keys)', await waitFor(async () => { const c = await C(page); return c && c.voices.en === 'phone' && c.state === 'listening'; }), await C(page));
   const ev0 = await tl(page);
@@ -155,10 +155,10 @@ try {
     const ctx2 = await b2.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, permissions: ['microphone'] });
     await ctx2.addInitScript(FAKES, false);
     const p2 = await ctx2.newPage();
-    await p2.goto(E.base + '/m');
-    await p2.locator('#p-home').waitFor({ timeout: 20000 });
-    await p2.waitForFunction(() => window.GFM && window.GFM.state());
-    await p2.locator('#m-call').click();
+    await p2.goto(E.base + '/#/call');
+    await p2.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
+    await p2.waitForFunction(() => window.V && window.V.phone && window.V.state());
+    await p2.getByRole('button', { name: 'Start the call' }).click();
     await waitFor(async () => { const c = await C(p2); return c && c.state === 'listening'; }, 10000);
     E.plan('[voice] and the plan', { do: 'turn' });
     await p2.evaluate(() => window.__lead.say('and the plan'));

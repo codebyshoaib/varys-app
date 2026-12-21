@@ -2,8 +2,7 @@
 """#215: the phone reads little. /api/m/state is only what the phone draws (each task's stage, priority, size and account;
 the bars; Varys's lamp; the decisions with their cards, long text cut, no commands; the piles), a fraction of
 /api/state; text answers go gzip-compressed to a browser that asks (and plain to one that doesn't); the chat stream says
-"queue" when a task or a decision changes, so the phone reads its state then instead of every 8 s; /m carries the
-accounts' names for the table; /scene.js (the scene's layout, moved out of the desk page) is served.
+"queue" when a task or a decision changes, so the phone reads its state then instead of every 8 s.
 
 Against a throwaway queue (tests/scene_sample.py) and a real dashboard on a port of its own. Run: tests/run-unit.sh m_state"""
 from __future__ import annotations
@@ -101,9 +100,9 @@ try:
     check("gzip to a browser that asks: Content-Encoding, Vary, the length on the wire", head.get("Content-Encoding") == "gzip"
           and head.get("Vary") == "Accept-Encoding" and int(head.get("Content-Length")) == len(zbody), head)
     check("… and it unpacks to the same answer's shape", set(json.loads(gzip.decompress(zbody))) == set(m))
-    code, head, js = get("/common.js", gz=True)
-    check(f"… scripts too (common.js {len(js)} bytes on the wire)", head.get("Content-Encoding") == "gzip" and len(js) < 150_000, (head.get("Content-Encoding"), len(js)))
-    code, head, _ = get("/common.js")
+    code, head, js = get("/v/app.js", gz=True)
+    check(f"… scripts too (app.js {len(js)} bytes on the wire)", head.get("Content-Encoding") == "gzip" and len(js) < 150_000, (head.get("Content-Encoding"), len(js)))
+    code, head, _ = get("/v/app.js")
     check("… plain to one that doesn't ask", "Content-Encoding" not in head, head)
     # #225: new items in two inboxes (and a third monitor with none): the phone's chip says how many and from how many monitors
     import opq_monitor as mon
@@ -120,10 +119,6 @@ try:
     mc.commit()
     m2 = json.loads(get("/api/m/state")[2])
     check("… one monitor marked seen: the other's", m2.get("mon_new") == {"count": 1, "monitors": 1}, m2.get("mon_new"))
-    code, head, js = get("/scene.js")
-    check("/scene.js: the scene's layout, served", code == 200 and b"window.SCENE" in js and b"function layout(S)" in js, code)
-    code, head, page = get("/m?app")
-    check("/m carries the accounts' names for the table", b'name="gf-accounts" content="[&quot;main&quot;, &quot;second&quot;]"' in page, page[:600])
 
     # the stream: "queue" when a task changes
     events, got = [], threading.Event()

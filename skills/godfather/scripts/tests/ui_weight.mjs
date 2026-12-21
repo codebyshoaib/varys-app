@@ -30,7 +30,7 @@ const { chromium } = require(pwPath);
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? Number(args[i + 1]) : d; };
-const url = args.find(a => a.startsWith('http')) || 'http://localhost:8775/3d';
+const url = args.find(a => a.startsWith('http')) || 'http://localhost:8775/';
 const SETTLE = flag('settle', 6), WINDOW = flag('window', 20), PHONE = args.includes('--phone'), CALM = args.includes('--reduced-motion');
 const SOFT = args.includes('--software'), BUDGET = flag('budget', 15), MACHINE_OK = args.includes('--machine-ok');
 

@@ -22,7 +22,7 @@ for t in "$ROOT"/skills/godfather/scripts/tests/*.mjs; do
   start=$(date +%s)
   run=(node "$t")
   # These two read a dashboard at http://localhost:8775 (the live one, run by hand): in the sandbox, a throwaway one.
-  case "$name" in chat_view.mjs|ui_weight.mjs)
+  case "$name" in ui_weight.mjs)
     run=(bash -c 'mkdir -p "$HOME/.config/varys"; echo PRESET=engineer >> "$HOME/.config/varys/config"  # today'"'"'s words, no "Who are you?" (#59)
       python3 "$1" >/dev/null 2>&1 & for _ in $(seq 1 40); do curl -fs http://localhost:8775/api/state >/dev/null && break; sleep 0.5; done; node "$2"; r=$?; kill %1; exit $r' _ "$ROOT/skills/godfather/scripts/godfather-ui" "$t") ;;
   esac

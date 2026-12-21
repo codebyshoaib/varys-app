@@ -1,22 +1,19 @@
-// godfather-sw.js — the dashboard's service worker (/sw.js). It makes the dashboard installable as an app (its own
-// window and launcher icon) and, when this computer can't be reached, says so plainly instead of a browser error, and
-// keeps trying: the page opens by itself once the dashboard answers (#51).
-// The desk's pages and calls always go to the live dashboard. The phone app (/m, #197) is kept for when the phone is
-// offline: its page and scripts, and the last state, chat and pages it read (asked with X-Varys-App: m), shown
-// read-only. It also shows the phone's notifications (Web Push) and runs a plan's "Approve" from the lock screen.
-// #308: the operator's installed phone app opened on a blank page with the private network off on the phone. The page kept for /m
-// is only a shell (an empty #app its scripts fill), and its scripts were never kept: every response says
-// Referrer-Policy: no-referrer, so a script's request named no page and the check "is this for the phone app?" always
-// said no. Now any navigation that fails (the name doesn't resolve, the connection is refused, nothing answers within
-// WAIT, or a gateway answers 502/503/504) gets the page below: what's wrong in one line, a Retry button, and a retry by
-// itself that opens the page as soon as the computer answers. Never a blank page. The app's files are kept by the page
-// that asked for them (its client), and the kept app opens only when asked ("See the last state").
+// godfather-sw.js — the interface's service worker (/sw.js). It makes Varys installable as an app (its own window and
+// launcher icon) and, when this computer can't be reached, says so plainly instead of a browser error, and keeps trying:
+// the page opens by itself once the dashboard answers (#51).
+// The interface (/ and its files under /v/, varys-eyf.6) is kept for when the phone is offline: "See the last state" opens
+// the kept page, which says it can't reach Varys and keeps trying. It also shows the phone's notifications (Web Push)
+// and runs a plan's "Approve" from the lock screen.
+// #308: any navigation that fails (the name doesn't resolve, the connection is refused, nothing answers within WAIT, or a
+// gateway answers 502/503/504) gets the page below: what's wrong in one line, a Retry button, and a retry by itself that
+// opens the page as soon as the computer answers. Never a blank page. The files are kept by the page that asked for them
+// (its client; every response says Referrer-Policy: no-referrer, so a referrer says nothing).
 // NET: the private network's name, put in by the dashboard from its config (opq_remote.network_name); "" names none.
 const NET_SET = "@@NET@@";
 const NET = /^@@/.test(NET_SET) ? '' : NET_SET;
-const KEEP = 'gf-m-1';
-const APP_FILES = new Set(['/m', '/m.js', '/common.js', '/call.js', '/home.js', '/theme.css', '/favicon.svg', '/icon-192.png', '/scene.js', '/scene3d.js']);  // #215: the table; #225: the new items' sheet
-const APP_NEEDS = ['/m', '/m.js', '/common.js', '/theme.css', '/scene.js', '/scene3d.js'];  // what the kept app needs to draw
+const KEEP = 'varys-ui-1';
+const appFile = (p) => p.startsWith('/v/') || p === '/icon-192.png';  // the interface's files (kept by path, without ?b=)
+const APP_NEEDS = ['/', '/v/tokens.css', '/v/app.css', '/v/app.js'];  // what the kept page needs to draw
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(self.location.hostname);  // the desk: this computer itself
 // a navigation with no answer by then gets the page below: a connection that hangs (a computer asleep, a phone's
 // network that swallows it). Longer on the computer itself, where a slow page is likelier than a lost connection.
@@ -50,7 +47,7 @@ button{border:0;background:var(--accent);color:var(--accent-ink)}a.btn{border:1p
 code{font-size:.92em}</style></head>
 <body><main><h1>${words[0]}</h1><p class="lead">${words[1]}</p><p class="more">${words[2]}</p>
 <p><span class="spin" aria-hidden="true"></span></p>
-<div class="acts"><button type="button" id="retry">Retry</button>${last ? '<a class="btn" id="last" href="/m?offline">See the last state (read-only)</a>' : ''}</div>
+<div class="acts"><button type="button" id="retry">Retry</button>${last ? '<a class="btn" id="last" href="/?offline">See the last state (read-only)</a>' : ''}</div>
 <div id="st" role="status" aria-live="polite"></div></main>
 <script>
 // retry by itself (#51, #308): every few seconds, longer apart the longer it's down, at once when the phone's network
@@ -90,7 +87,7 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 // a copy is taken at once, before the page reads the answer (a copy taken later finds its body used)
 const keep = (key, r) => { if (!r.ok || r.redirected || r.type !== 'basic') return Promise.resolve();
   const copy = r.clone(); return caches.open(KEEP).then(c => c.put(key, copy)); };
-// the network first, always; a good answer for the phone app is kept, and given back (marked) when the network fails
+// the network first, always; a good answer for the interface is kept, and given back when the network fails
 async function kept(req, key, mark) {
   try {
     const r = await fetch(req);
@@ -112,30 +109,29 @@ async function appKept() {
 }
 const late = (ms) => new Promise((res, rej) => setTimeout(() => rej(new Error('no answer')), ms));
 async function navigate(req, url) {
-  const app = url.pathname === '/m' || url.pathname === '/m/';
-  if (app && url.searchParams.has('offline') && await appKept()) return (await caches.open(KEEP)).match('/m');  // "See the last state"
+  const app = url.pathname === '/';
+  if (app && url.searchParams.has('offline') && await appKept()) return (await caches.open(KEEP)).match('/');  // "See the last state"
   const net = fetch(req);
-  if (app) net.then(r => keep('/m', r)).catch(() => {});
+  if (app) net.then(r => keep('/', r)).catch(() => {});
   let r = null;
   try { r = await Promise.race([net, late(WAIT)]); } catch (err) { r = null; }
   if (r && ![502, 503, 504].includes(r.status)) return r;
   const last = (app || !LOCAL) && await appKept();
   return page(LOCAL ? 'local' : r ? 'dashboard' : 'network', last);
 }
-// a request from the phone app's page (the client that asked; a referrer says nothing here, #308)
+// a request from the interface's page (the client that asked; a referrer says nothing here, #308)
 async function fromApp(e) {
   const c = e.clientId ? await self.clients.get(e.clientId) : null;
-  return !!c && new URL(c.url).pathname.startsWith('/m');
+  return !!c && new URL(c.url).pathname === '/';
 }
 self.addEventListener('fetch', (e) => {
   const req = e.request, url = new URL(req.url);
   if (url.origin !== location.origin || req.method !== 'GET') return;
   if (req.mode === 'navigate') { e.respondWith(navigate(req, url)); return; }
-  if (APP_FILES.has(url.pathname)) {
+  if (appFile(url.pathname)) {
     e.respondWith(fromApp(e).then(mine => mine ? kept(req, url.pathname) : fetch(req)));
     return;
   }
-  if (req.headers.get('X-Varys-App') === 'm') e.respondWith(kept(req, url.pathname, true));
   // everything else: straight to the network, untouched
 });
 
@@ -150,7 +146,7 @@ self.addEventListener('push', (e) => {
 });
 async function openApp(url) {
   const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-  const w = all.find(c => new URL(c.url).pathname === '/') || all.find(c => new URL(c.url).pathname.startsWith('/m')) || all[0];  // the interface at / first
+  const w = all.find(c => new URL(c.url).pathname === '/') || all[0];  // the interface at / first
   if (w) { await w.focus(); if ('navigate' in w) return w.navigate(url); return w; }
   return self.clients.openWindow(url);
 }

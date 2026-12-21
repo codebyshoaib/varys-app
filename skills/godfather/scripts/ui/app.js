@@ -34,6 +34,7 @@
     list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+    phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
     home: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   };
   const icon = (name) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -66,12 +67,31 @@
     answer: ["Your answer", "Send answer"] };
 
   // ---- the API ----
+  // A risky step sent from a phone that has a fingerprint set up comes back 428 with a challenge bound to that one action
+  // (#197): the phone asks for the fingerprint, then the same request goes again with the signed answer in X-Varys-Key.
+  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const unb64u = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "=";
+    return Uint8Array.from(atob(s), c => c.charCodeAt(0)); };
+  async function assertKey(fp) {
+    const cred = await navigator.credentials.get({ publicKey: { challenge: unb64u(fp.challenge), rpId: fp.rpId, timeout: fp.timeout,
+      allowCredentials: (fp.allow || []).map(id => ({ type: "public-key", id: unb64u(id) })), userVerification: "required" } });
+    return { id: b64u(cred.rawId), clientDataJSON: b64u(cred.response.clientDataJSON),
+      authenticatorData: b64u(cred.response.authenticatorData), signature: b64u(cred.response.signature) };
+  }
   async function api(path, body) {
     const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Varys-Token": TOKEN },
       body: JSON.stringify(body) };
-    const r = await fetch(path, { credentials: "same-origin", ...opt });
+    let r = await fetch(path, { credentials: "same-origin", ...opt });
     let data = null;
     try { data = await r.json(); } catch (e) { data = null; }
+    if (r.status === 428 && data && data.fingerprint) {
+      let a = null;
+      try { a = await assertKey(data.fingerprint); } catch (e) { a = null; }
+      if (!a) throw new Error("No fingerprint given: nothing was approved");
+      const headers = { ...(opt.headers || {}), "X-Varys-Key": b64u(new TextEncoder().encode(JSON.stringify(a))) };
+      r = await fetch(path, { credentials: "same-origin", ...opt, headers });
+      try { data = await r.json(); } catch (e) { data = null; }
+    }
     if (!r.ok) throw new Error((data && (data.error || data.out)) || `${r.status} ${r.statusText}`);
     return data;
   }
@@ -102,6 +122,7 @@
     { key: "stats", label: "Stats", href: "#/stats", side: "chart" },
   ];
   const EXTRA = [
+    { key: "call", label: "Call Varys", href: "#/call", side: "phone" },
     { key: "home", label: "Home and pins", href: "#/home", side: "home" },
     { key: "settings", label: "Settings", href: "#/settings", side: "gear" },
   ];
@@ -319,7 +340,7 @@
   let route = { page: "docket", arg: null };
   const pages = {};  // key -> { title, render(main, arg), state?(S) }: filled by page-*.js through V.page()
   // the retired pages' addresses (old notifications, bookmarks, /m#…): #task-12, #needs, #chat, #kb, #lists…
-  const OLDHASH = { needs: "", queue: "tasks", kb: "people", docs: "people/docs", schedule: "settings/schedule", pins: "home/pins" };
+  const OLDHASH = { call: "call", needs: "", queue: "tasks", kb: "people", docs: "people/docs", schedule: "settings/schedule", pins: "home/pins" };
   function legacy() {
     const m = location.hash.match(/^#(?!\/)([a-z]+)(?:-(\d+))?$/);
     if (!m) return;
@@ -367,6 +388,7 @@
         `Last heard from at ${new Date(lastOk).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}. What you see is from then.`),
         h("button.btn", { type: "button", onclick: refresh }, "Try now")) : null,
       band(),
+      window.V.phone ? window.V.phone.setupCard() : null,
       S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null,
       h("section.sec", { "aria-label": "Your docket" },
         h("div.sechead", h("h2", "Needs you"), rows.length ? h("span.n", String(rows.length)) : null),
@@ -398,7 +420,7 @@
   }
 
   // ---- what page-*.js files use ----
-  window.V = { h, icon, ICONS, api, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
+  window.V = { h, icon, ICONS, api, b64u, unb64u, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
     state: () => S, route: () => route,
     page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
 
@@ -444,10 +466,12 @@
   // start, then drop ?open=1 so a reload doesn't ask again
   function opened() {
     const u = new URL(location.href);
-    if (!u.searchParams.has("open")) return;
-    u.searchParams.delete("open");
+    // ?offline: the service worker's "See the last state" opened the kept page; a reload asks the network again (#308)
+    const kept = u.searchParams.has("offline"), wake = u.searchParams.has("open");
+    if (!kept && !wake) return;
+    u.searchParams.delete("open"); u.searchParams.delete("offline");
     history.replaceState(null, "", u.pathname + u.search + u.hash);
-    api("/api/wake", {}).then(() => soon()).catch(() => {});
+    if (wake) api("/api/wake", {}).then(() => soon()).catch(() => {});
   }
   document.addEventListener("DOMContentLoaded", () => { opened(); go(); refresh(); stream(); });
   setInterval(() => { if (!document.hidden) refresh(); }, 30000);

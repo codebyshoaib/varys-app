@@ -56,7 +56,7 @@ runs = {
     "a python test (test_accounts.py)": [sys.executable, str(S / "test_accounts.py")],
     "a unit test (test_setup.py)": [sys.executable, str(ROOT / "tests/unit/test_setup.py")],
     "a shell test (test_rc_new_token.sh)": ["bash", str(ROOT / "skills/session-tools/scripts/tests/test_rc_new_token.sh")],
-    "a browser test (seats_ui.mjs)": ["node", str(S / "seats_ui.mjs")],
+    "a browser test (v_docket_ui.mjs)": ["node", str(S / "v_docket_ui.mjs")],
 }
 base = {"PATH": os.environ["PATH"], "HOME": str(HOME), "TMPDIR": str(T)}
 for label, cmd in runs.items():

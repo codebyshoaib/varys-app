@@ -73,12 +73,12 @@ try {
     spoken: window.__call.spoken.filter(s => s.volume !== 0), cancels: window.__call.cancels, locks: window.__call.locks, released: window.__call.released }));
   const say = (text, final = true) => page.evaluate(([t, f]) => window.__call.say(t, f), [text, final]);
   const sent = (text) => E.got().some(g => g.text === text);
-  await page.goto(E.base + '/m');
-  await page.locator('#p-home').waitFor({ timeout: 20000 });  // #215: the table is the first screen
-  await page.waitForFunction(() => window.GFM && window.GFM.state());
+  await page.goto(E.base + '/#/call');
+  await page.getByRole('button', { name: 'Start the call' }).waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => window.V && window.V.phone && window.V.state());
 
   // ── ✆ ──
-  await page.locator('#m-call').click();
+  await page.getByRole('button', { name: 'Start the call' }).click();
   await page.locator('#gf-call').waitFor({ timeout: 10000 });
   check('✆ opens the call: your turn, the mic open in English, the screen kept on', await waitFor(async () => { const c = await C(); return c.state === 'listening' && c.active && c.lang === 'en-US' && c.locks === 1; }), await C());
   check('at 390 px the call fits (measured against the screen, #215)', await page.evaluate(() => innerWidth <= screen.width + 1 && document.documentElement.scrollWidth <= screen.width + 1));
@@ -145,7 +145,7 @@ try {
   check('Unmute: the mic again', await waitFor(async () => { const c = await C(); return !c.muted && c.active; }));
   await page.locator('#gf-call').getByRole('button', { name: 'Type' }).click();
   check('Type: the chat opens, the call goes on behind a bar', await waitFor(async () => await page.locator('#gc-mini').isVisible()) && await page.evaluate(() => window.GFCall.active())
-    && await page.evaluate(() => window.GFM.page()) === 'chat');
+    && await page.evaluate(() => location.hash) === '#/chat');
   await page.locator('#gc-mini').click();
   check('… the bar brings it back', await page.locator('#gf-call').isVisible());
   await page.locator('#gf-call').getByRole('button', { name: 'End' }).click();
@@ -154,7 +154,7 @@ try {
 
   // Urdu
   await page.evaluate(() => { localStorage.setItem('gf-call-lang', JSON.stringify('ur-PK')); window.__call.spoken = []; });
-  await page.locator('.m-call:visible').first().click();
+  await page.evaluate(() => { location.hash = '#/call'; }); await page.getByRole('button', { name: 'Start the call' }).click();
   check('Urdu: the mic listens in ur-PK', await waitFor(async () => { const c = await C(); return c.active && c.lang === 'ur-PK'; }), await C());
   E.plan('[voice ur] سٹیٹس کیا ہے', { do: 'turn', reply: 'تین چیزیں ہیں۔ پہلی، سٹیجنگ آپ کا انتظار کر رہی ہے۔' });
   await say('سٹیٹس کیا ہے');
@@ -164,7 +164,7 @@ try {
   await shot(page, 'call-urdu');
   await page.locator('#gf-call').getByRole('button', { name: 'End' }).click();
   await page.evaluate(() => { window.__call.voices = [{ name: 'English', lang: 'en-US' }]; });
-  await page.locator('.m-call:visible').first().click();
+  await page.evaluate(() => { location.hash = '#/call'; }); await page.getByRole('button', { name: 'Start the call' }).click();
   check('Urdu with no Urdu voice on the phone: it says so', await waitFor(async () => /No Urdu voice/.test(await page.locator('#gf-call .gc-note').innerText().catch(() => ''))));
   await page.locator('#gf-call').getByRole('button', { name: 'End' }).click();
   check('no script errors', !errors.length, errors);

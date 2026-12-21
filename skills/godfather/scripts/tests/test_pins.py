@@ -277,8 +277,6 @@ try:
     check("… twice: 400, no such pin", st == 400 and "no pin" in j["error"], (st, j))
     st, _ = call("/api/pins", {"action": "add", "url": "https://example.org/z"}, "wrong-token")
     check("POST with the wrong token: 403", st == 403, st)
-    js = urllib.request.urlopen(f"http://localhost:{PORT}/pins.js", timeout=10)
-    check("/pins.js is served", js.status == 200 and b"GF.pinsView" in js.read())
     st = call("/api/state")[1]
     check("/api/state does not carry the pins (nor the lock screen)", "DC analyses home" not in json.dumps(st) and "pins" not in st)
     st, j = call("/api/slash")

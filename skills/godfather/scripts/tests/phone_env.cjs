@@ -50,7 +50,7 @@ print(json.dumps({"plan": p, "question": q, "need": n, "running": r, "done": d})
 con = opq.db()
 rows = {r["title"]: r["id"] for r in con.execute("SELECT id, title FROM tasks")}
 print(json.dumps({"plan": rows["Weekly usage chart"], "question": rows["Flaky checkout test"], "need": rows["Switch the CDN flag"], "running": rows["Nightly backup check"], "done": rows["Export the monthly report"]}))`));
-  execFileSync('tmux', ['new-session', '-d', '-s', 'godfather', '-x', '160', '-y', '40', `python3 ${join(S, 'tests/fake_godfather.py')} ${TX} ${CTL} ${GF}`]);
+  execFileSync('tmux', ['new-session', '-d', '-s', 'varys', '-x', '160', '-y', '40', `python3 ${join(S, 'tests/fake_godfather.py')} ${TX} ${CTL} ${GF}`]);
   const pane = execFileSync('tmux', ['list-panes', '-t', '=varys', '-F', '#{pane_pid}']).toString().trim();
   writeFileSync(join(T, 'main/sessions', `${pane}.json`), JSON.stringify({ pid: Number(pane), sessionId: 'S1', cwd: GF, status: 'idle' }));
   const plan = (text, ...jobs) => writeFileSync(join(CTL, 'jobs', createHash('sha1').update(text.replace(/\s+/g, ' ').trim()).digest('hex') + '.json'), JSON.stringify(jobs));
