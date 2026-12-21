@@ -249,7 +249,7 @@ check("the skills are linked into the account", (HOME / ".claude/skills/varys/SK
 check("the queue exists", opq.DB_PATH.exists(), True)
 check("q runs", subprocess.run(["q", "status"], capture_output=True, text=True).returncode, 0)
 check("the launcher entry runs varys open", f"Exec={VBIN}/godfather open" in DESKTOP.read_text(), True)
-check("…with its icon in hicolor", (HOME / ".local/share/icons/hicolor/256x256/apps/godfather.png").exists(), True)
+check("…with its icon in hicolor", (HOME / ".local/share/icons/hicolor/256x256/apps/varys.png").exists(), True)
 check("…and no window at login (not asked)", AUTOSTART.exists(), False)
 check("the answer is kept in the settings", "APP_ICON=on" in opq.CONFIG_FILE.read_text(), True)
 
@@ -303,7 +303,7 @@ check("uninstall: vq and varys gone", (HOME / ".local/bin/vq").is_symlink() or (
 check("uninstall: hook gone, the user's own kept", json.loads((HOME / ".claude/settings.json").read_text())["hooks"]["PermissionRequest"][0]["hooks"][0]["command"], "my-own-hook")
 check("uninstall: the skill links gone", (HOME / ".claude/skills/varys").is_symlink(), False)
 check("uninstall: the launcher entry gone", DESKTOP.exists(), False)
-check("uninstall: its icons gone", list((HOME / ".local/share/icons/hicolor").glob("*/apps/godfather.png")), [])
+check("uninstall: its icons gone", list((HOME / ".local/share/icons/hicolor").glob("*/apps/varys.png")), [])
 check("uninstall: queue, notebook and settings kept", opq.DB_PATH.exists() and (gf / "NOTEBOOK.md").exists() and opq.CONFIG_FILE.exists(), True)
 
 # ── #59: the question skipped (an answers file without WHO): plain words, and the dashboard asks ──

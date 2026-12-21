@@ -141,7 +141,7 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { title: 'Varys', body: e.data ? e.data.text() : '' }; }
   const actions = (d.actions || []).slice(0, 2).map(a => ({ action: a.action, title: a.title }));
   e.waitUntil(self.registration.showNotification(d.title || 'Varys', {
-    body: d.body || '', tag: d.tag || d.kind || 'godfather', renotify: true, icon: '/icon-192.png', badge: '/icon-192.png',
+    body: d.body || '', tag: d.tag || d.kind || 'godfather', renotify: true, icon: '/icon-192.png', badge: '/badge-96.png',
     timestamp: (d.at || 0) * 1000 || Date.now(), data: { url: d.url || '/', act: d.act || null, task: d.task || null, kind: d.kind }, actions }));
 });
 async function openApp(url) {
@@ -157,7 +157,7 @@ self.addEventListener('notificationclick', (e) => {
     e.waitUntil(fetch('/api/push/act', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: d.act }) }).then(r => r.json().catch(() => ({})).then(j => self.registration.showNotification(
       j.ok ? `Approved #${d.task}` : `Not approved: #${d.task}`, { body: j.ok ? (j.out || 'It starts as the schedule allows.') : (j.error || 'Open the app'),
-        tag: n.tag, icon: '/icon-192.png', data: { url: d.url } })))
+        tag: n.tag, icon: '/icon-192.png', badge: '/badge-96.png', data: { url: d.url } })))
       .catch(() => self.registration.showNotification(`Not approved: #${d.task}`, { body: 'Your computer couldn’t be reached. Open the app.', tag: n.tag, data: { url: d.url } })));
     return;
   }

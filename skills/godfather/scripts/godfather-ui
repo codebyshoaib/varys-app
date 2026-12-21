@@ -147,11 +147,12 @@ def external_url(url, own_port: int) -> str:
     return url
 
 
-# the tab icon: Varys's block with its lamp (godfather-icon.svg; make_icons.mjs renders the other two from it)
-ICONS = {"/favicon.svg": ("godfather-icon.svg", "image/svg+xml"), "/favicon.ico": ("godfather-icon.ico", "image/x-icon"),
-         "/apple-touch-icon.png": ("godfather-icon-180.png", "image/png"),
-         "/icon-192.png": ("godfather-icon-192.png", "image/png"), "/icon-512.png": ("godfather-icon-512.png", "image/png"),
-         "/icon-maskable-512.png": ("godfather-icon-maskable-512.png", "image/png")}
+# the icons: Varys's logo (ui/varys-icon.jpg) in every size the tab, the phone and the installed app ask for; the badge is
+# the notification's small icon (white on clear). make_icons.py renders them all from the logo.
+ICONS = {"/favicon.svg": ("varys-icon.svg", "image/svg+xml"), "/favicon.ico": ("varys-icon.ico", "image/x-icon"),
+         "/apple-touch-icon.png": ("varys-icon-180.png", "image/png"),
+         "/icon-192.png": ("varys-icon-192.png", "image/png"), "/icon-512.png": ("varys-icon-512.png", "image/png"),
+         "/icon-maskable-512.png": ("varys-icon-maskable-512.png", "image/png"), "/badge-96.png": ("varys-badge-96.png", "image/png")}
 SW_JS = HERE / "godfather-sw.js"
 # The Varys interface (varys-eyf.6), at /: one page for the desk and the phone (it lays itself out by width), the call
 # and the phone's notifications and fingerprint included (ui/phone.js, ui/call.js). Its files are ui/<name>, served at
@@ -331,8 +332,7 @@ def manifest() -> dict:
         "launch_handler": {"client_mode": ["focus-existing", "auto"]},
         "description": "Your queue of work: what needs you, sessions running, the chat and calls.",
         "background_color": "#121315", "theme_color": "#17181B",
-        "icons": [{"src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml"},
-                  {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+        "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
                   {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
                   {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
         "shortcuts": [{"name": "Call", "url": "/#/call"}, {"name": "Chat", "url": "/#/chat"}, {"name": "Tasks", "url": "/#/tasks"}],

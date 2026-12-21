@@ -37,7 +37,7 @@ import sessions  # noqa: E402
 
 plat = opq.plat
 HERE = Path(__file__).resolve().parent
-ICONS = HERE / "icons"                       # godfather-<size>.png, rendered by make_icons.mjs and committed
+ICONS = HERE / "icons"                       # varys-<size>.png, rendered by make_icons.py from the logo and committed
 HICOLOR_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512]
 MARK = "X-Varys-Managed=true"            # in each file setup writes, so only those are ever removed
 BUNDLE_ID = "local.varys.app"
@@ -539,10 +539,10 @@ Name={name}
 GenericName=Work queue
 Comment=Your queue of work: opens the dashboard and starts whatever is down
 Exec={_exec(bin_dir, "open")}
-Icon=godfather
+Icon=varys
 Terminal=false
 Categories=Utility;
-Keywords=queue;tasks;claude;dashboard;godfather;
+Keywords=queue;tasks;claude;dashboard;varys;
 StartupNotify=true
 StartupWMClass={wm_class_}
 {MARK}
@@ -564,7 +564,7 @@ Type=Application
 Name={name}
 Comment=Open {name}'s window at login (it runs in the background either way)
 Exec={_exec(bin_dir, "open")}
-Icon=godfather
+Icon=varys
 Terminal=false
 X-GNOME-Autostart-enabled=true
 {MARK}
@@ -693,7 +693,7 @@ def install_desktop(icon: bool = True, autostart: bool = False, system: str | No
     d, au, ic = p["desktop"], p["autostart"], p["icons"]
     if icon:
         lines.append(f"{_tilde(d)} (Exec: {_exec(bin_dir, 'open')}; window class {wm_class(cfg)})")
-        lines.append(f"{_tilde(ic)}/<size>/apps/godfather.png ({', '.join(str(s) for s in HICOLOR_SIZES)})")
+        lines.append(f"{_tilde(ic)}/<size>/apps/varys.png ({', '.join(str(s) for s in HICOLOR_SIZES)})")
         if not plan:
             if d.exists() and not _ours(d):
                 lines.append(f"! {_tilde(d)} exists and isn't one this wrote: left alone")
@@ -701,9 +701,9 @@ def install_desktop(icon: bool = True, autostart: bool = False, system: str | No
                 d.parent.mkdir(parents=True, exist_ok=True)
                 d.write_text(desktop_entry(bin_dir, wm_class(cfg), name))
                 for s in HICOLOR_SIZES:
-                    src = ICONS / f"godfather-{s}.png"
+                    src = ICONS / f"varys-{s}.png"
                     if src.exists():
-                        dst = ic / f"{s}x{s}/apps/godfather.png"
+                        dst = ic / f"{s}x{s}/apps/varys.png"
                         dst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copyfile(src, dst)
     elif d.exists() and _ours(d):
@@ -752,8 +752,8 @@ def _install_windows(p: dict, icon: bool, autostart: bool, plan: bool, bin_dir: 
 def _remove_linux_icon(d: Path, ic: Path):
     d.unlink(missing_ok=True)
     for s in HICOLOR_SIZES:
-        f = ic / f"{s}x{s}/apps/godfather.png"
-        src = ICONS / f"godfather-{s}.png"
+        f = ic / f"{s}x{s}/apps/varys.png"
+        src = ICONS / f"varys-{s}.png"
         try:
             if f.exists() and (not src.exists() or f.read_bytes() == src.read_bytes()):
                 f.unlink()
@@ -822,7 +822,7 @@ def _mac_icns(dest: Path) -> bool:
         iconset = Path(t) / "Varys.iconset"
         iconset.mkdir()
         for fname, size in mac_iconset_sizes():
-            src = ICONS / f"godfather-{size}.png"
+            src = ICONS / f"varys-{size}.png"
             if src.exists():
                 shutil.copyfile(src, iconset / fname)
         return subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(dest)], capture_output=True).returncode == 0

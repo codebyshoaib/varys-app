@@ -103,7 +103,7 @@ check "/text is the text view, with its strip" sh -c "curl -fs http://127.0.0.1:
 check "Varys started in the background" sess alive varys
 check "q status works" q status
 check "the launcher entry (APP_ICON=on)" sh -c "grep -q 'varys open' $HOME/.local/share/applications/varys.desktop"
-check "…with its icons" test -s "$HOME/.local/share/icons/hicolor/256x256/apps/godfather.png"
+check "…with its icons" test -s "$HOME/.local/share/icons/hicolor/256x256/apps/varys.png"
 check "the dashboard's health answers" sh -c "curl -fs http://127.0.0.1:28765/api/health | grep -q '\"ui\": \"up\"'"
 
 echo "── the knowledge base (#69): a page Varys keeps, before the task that names it"
@@ -214,7 +214,7 @@ check "commands gone" test ! -e "$HOME/.local/bin/q"
 check "hook gone" sh -c "! grep -q q-gate $HOME/.claude/settings.json"
 check "units gone" test ! -e "$HOME/.config/systemd/user/varys.timer"
 check "the launcher entry gone" test ! -e "$HOME/.local/share/applications/varys.desktop"
-check "its icons gone" test ! -e "$HOME/.local/share/icons/hicolor/256x256/apps/godfather.png"
+check "its icons gone" test ! -e "$HOME/.local/share/icons/hicolor/256x256/apps/varys.png"
 check "app copies gone" test ! -e "$HOME/.local/share/varys-app/app"
 check "queue kept" test -s "$HOME/.local/share/varys/queue.db"
 check "notebook kept" test -s "$HOME/.local/share/varys/godfather/NOTEBOOK.md"

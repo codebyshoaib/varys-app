@@ -63,7 +63,7 @@ Where things go:
   ~/.config/varys/config           settings (every default listed, commented)
   <each account>/settings.json              + the permission gate hook (a backup is kept beside it)
   systemd user units / launchd agents       the 3-minute tick and the dashboard
-  ~/.local/share/applications/varys.desktop, ~/.local/share/icons/hicolor/*/apps/godfather.png
+  ~/.local/share/applications/varys.desktop, ~/.local/share/icons/hicolor/*/apps/varys.png
                                             the desktop app's icon (macOS: ~/Applications/Varys.app); with
                                             APP_AUTOSTART=on, ~/.config/autostart/varys.desktop (macOS: a
                                             login agent). The window's own browser profile: ~/.local/share/varys-app/window

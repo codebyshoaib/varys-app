@@ -176,7 +176,7 @@ check("Edge's: msedge-…", app.wm_class({"APP_WM_CLASS": ""}, "/usr/bin/microso
 check("APP_WM_CLASS wins", app.wm_class({"APP_WM_CLASS": "godfather"}, "/usr/bin/chromium-browser"), "godfather")
 check("the default leaves it to the browser", opq.DEFAULTS["APP_WM_CLASS"], "")
 de = app.desktop_entry(str(HOME / ".local/bin"), "chrome-localhost__-Default")
-for want in ("[Desktop Entry]", "Type=Application", "Name=Varys", f"Exec={HOME}/.local/bin/godfather open", "Icon=godfather",
+for want in ("[Desktop Entry]", "Type=Application", "Name=Varys", f"Exec={HOME}/.local/bin/godfather open", "Icon=varys",
              "StartupWMClass=chrome-localhost__-Default", "Terminal=false", "Actions=terminal;shutdown;", "[Desktop Action terminal]",
              f"Exec={HOME}/.local/bin/godfather terminal", "[Desktop Action shutdown]", f"Exec={HOME}/.local/bin/godfather shutdown"):
     check(f"desktop entry has {want!r}", want in de, True)
@@ -185,7 +185,7 @@ p = app.app_paths("linux")
 lines = app.install_desktop(icon=True, autostart=False, system="linux")
 check("install: the .desktop file", p["desktop"].read_text().startswith("[Desktop Entry]"), True)
 check("…in XDG_DATA_HOME/applications", p["desktop"], HOME / "xdg-data/applications/varys.desktop")
-icons = sorted((HOME / "xdg-data/icons/hicolor").glob("*/apps/godfather.png"))
+icons = sorted((HOME / "xdg-data/icons/hicolor").glob("*/apps/varys.png"))
 check("…hicolor icons from 16 to 512", {i.parent.parent.name for i in icons} >= {"16x16", "32x32", "48x48", "128x128", "256x256", "512x512"}, True)
 check("…no autostart when off", p["autostart"].exists(), False)
 app.install_desktop(icon=True, autostart=True, system="linux")
@@ -200,7 +200,7 @@ check("--plan: says what it would write", any("varys.desktop" in ln for ln in pl
 check("--plan: writes nothing", p["autostart"].exists(), False)
 app.remove_desktop(system="linux")
 check("remove: the .desktop file gone", p["desktop"].exists(), False)
-check("remove: the icons gone", list((HOME / "xdg-data/icons/hicolor").glob("*/apps/godfather.png")), [])
+check("remove: the icons gone", list((HOME / "xdg-data/icons/hicolor").glob("*/apps/varys.png")), [])
 check("status after remove", (app.app_status("linux")["icon"], app.app_status("linux")["autostart"]), (False, False))
 (HOME / "xdg-data/applications").mkdir(parents=True, exist_ok=True)
 other = HOME / "xdg-data/applications/varys.desktop"
@@ -225,7 +225,7 @@ check("macOS paths: ~/Applications/Varys.app and a LaunchAgent",
       (mp["bundle"], mp["autostart"]), (HOME / "Applications/Varys.app", HOME / "Library/LaunchAgents/local.varys.open.plist"))
 iconset = app.mac_iconset_sizes()
 check("the .icns is built from the committed PNGs (16 … 1024)", ("icon_16x16.png", 16) in iconset and any(f.endswith("2x.png") and n == 1024 for f, n in iconset), True)
-check("every PNG it needs is committed", all((HERE / "icons" / f"godfather-{s}.png").exists() for _, s in iconset), True)
+check("every PNG it needs is committed", all((HERE / "icons" / f"varys-{s}.png").exists() for _, s in iconset), True)
 
 # ── the window: a browser of the Chromium family, its own profile ──
 cmd = app.window_cmd("/usr/bin/chromium-browser", "http://localhost:8775/?open=1", "linux")
