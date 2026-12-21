@@ -4,6 +4,7 @@ node_modules/
 /work/
 .DS_Store
 tests/onscreen/
+.env
 
 # Private: notes, plans, settings and data never go in this repository
 /CHANGELOG.md

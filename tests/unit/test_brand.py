@@ -40,7 +40,8 @@ NAMES_OK = {
     "skills/varys/scripts/lockscreen/": "kc6.8: rebrand or drop the lock screen, still to decide",
 }
 # where "Godfather" is history, not something a person is shown
-WORDS_OK = {"CHANGELOG.md", "REBRAND.md", "docs/varys-rebrand-handoff.md"}
+WORDS_OK = {"CHANGELOG.md", "REBRAND.md", "docs/varys-rebrand-handoff.md",
+            "tests/unit/test_brand.py", "skills/varys/scripts/tests/v_brand_ui.mjs"}  # the guards name what they guard against
 BINARY = {".png", ".ico", ".gif", ".jpg", ".jpeg", ".webp", ".icns", ".pdf", ".woff", ".woff2", ".ttf", ".pen"}
 
 files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")

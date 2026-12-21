@@ -405,7 +405,7 @@ KillMode=process
 TimeoutStartSec=15min
 # the Python the commands run on (#263: they are Python now), found by install.sh
 Environment="RS_PYTHON=$RS_PY"
-ExecStart=%h/.local/bin/rc-ensure
+ExecStart=%h/.local/share/varys-app/bin/rc-ensure
 EOF
       cat > "$UNITS/varys-sessions.timer" <<'EOF'
 [Unit]
