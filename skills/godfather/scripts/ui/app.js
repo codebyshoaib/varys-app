@@ -1,0 +1,325 @@
+// app.js — the new Varys interface (varys-eyf.6): the Morning docket, desk and phone, on the existing /api.
+// Reads /api/state; acts through POST /api/act (the same q commands Varys's own buttons run) and /api/seen.
+// Re-reads when the chat stream says the queue changed, and every 30 s besides. Builds DOM nodes, never HTML strings.
+"use strict";
+(function () {
+  const TOKEN = window.VARYS.token;
+  const $ = (s, el = document) => el.querySelector(s);
+
+  // ---- tiny DOM helper: h("div.cls", {attrs}, ...children) ----
+  function h(sel, attrs, ...kids) {
+    const [tag, ...cls] = sel.split(".");
+    const el = document.createElement(tag || "div");
+    if (cls.length) el.className = cls.join(" ");
+    if (attrs && (typeof attrs !== "object" || attrs instanceof Node || Array.isArray(attrs))) { kids.unshift(attrs); attrs = null; }
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else if (k === "style") el.style.cssText = v;
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const k of kids.flat(9)) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
+    return el;
+  }
+  // a few Lucide icons (ISC licence), as paths
+  const ICONS = {
+    inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+    chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    tasks: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+    more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  };
+  const icon = (name) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true"); s.innerHTML = ICONS[name]; return s; };
+
+  // ---- words ----
+  const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  const num = (n) => (n <= 10 ? WORDS[n] : String(n));
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const plural = (n, one, many) => (n === 1 ? one : many);
+  function ago(t) {
+    if (!t) return "";
+    const s = Math.max(0, Date.now() / 1000 - t);
+    if (s < 60) return "just now";
+    if (s < 3600) return `${Math.round(s / 60)} min ago`;
+    if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+    const d = new Date(t * 1000);
+    return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  }
+  const clock = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+  // what each kind of decision is called on its tag
+  const KIND = { plan: "Plan to approve", production: "Goes live", delete: "Deletes something", send: "Sends to people",
+    question: "Question", done: "Done?", data: "Writes data", credential: "Uses a credential", money: "Spends money" };
+  const RISK = { wide: "Reaches many people", contained: "Contained", low: "Low risk" };
+  const SETTLED = { approve: "Approved", "need-approve": "Approved", "done-approve": "Marked done", revise: "Sent back",
+    "send-back": "Sent back", answer: "Answered", decline: "Skipped the step on", "need-close": "Closed" };
+  // the words an action needs, and how its box asks for them
+  const ASKS = { revise: ["What should change in the plan?", "Send back"], "send-back": ["What's missing?", "Send back"],
+    answer: ["Your answer", "Send answer"] };
+
+  // ---- the API ----
+  async function api(path, body) {
+    const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Varys-Token": TOKEN },
+      body: JSON.stringify(body) };
+    const r = await fetch(path, { credentials: "same-origin", ...opt });
+    let data = null;
+    try { data = await r.json(); } catch (e) { data = null; }
+    if (!r.ok) throw new Error((data && (data.error || data.out)) || `${r.status} ${r.statusText}`);
+    return data;
+  }
+
+  // ---- state ----
+  let S = null, lastOk = 0, offline = false, busy = new Set();
+  async function refresh() {
+    try {
+      S = await api("/api/state");
+      lastOk = Date.now(); offline = false;
+    } catch (e) {
+      offline = true;
+    }
+    render();
+  }
+  let soonT = null;
+  const soon = () => { clearTimeout(soonT); soonT = setTimeout(refresh, 400); };
+
+  // ---- top bar, nav, tab bar ----
+  const PAGES = [
+    { key: "docket", label: "Docket", href: "/v", icon: "inbox" },
+    { key: "chat", label: "Chat", href: "/text", phone: "/m", icon: "chat" },
+    { key: "tasks", label: "Tasks", href: "/text", phone: "/m", icon: "tasks" },
+    { key: "lists", label: "Lists", href: "/text#lists" },
+    { key: "people", label: "People", href: "/text#kb" },
+    { key: "stats", label: "Stats", href: "/text#stats" },
+  ];
+  const OLD = "Opens the current page until the new one is built";
+  function navCount(key) {
+    if (!S) return null;
+    if (key === "docket") return { n: S.needs_view.rows.length, you: true };
+    if (key === "tasks") return { n: S.tasks.filter(t => !["done", "dropped"].includes(t.status)).length };
+    return null;
+  }
+  function renderNav() {
+    const nav = $(".mainnav"); nav.replaceChildren();
+    for (const p of PAGES) {
+      const c = navCount(p.key);
+      nav.append(h("a.navitem", { href: p.href, "aria-current": p.key === "docket" ? "page" : null, title: p.key === "docket" ? null : OLD },
+        p.label, c && c.n ? h("span.navcount" + (c.you ? ".you" : ""), String(c.n)) : null));
+    }
+    nav.append(h("a.navitem", { href: "/text#settings", title: OLD }, "Settings"));
+    const tb = $(".tabbar"); tb.replaceChildren();
+    for (const p of [...PAGES.filter(p => p.icon), { key: "more", label: "More", href: "/m", icon: "more" }]) {
+      const c = navCount(p.key);
+      tb.append(h("a.tab", { href: p.phone || p.href, "aria-current": p.key === "docket" ? "page" : null },
+        icon(p.icon), p.label, c && c.n ? h("span.navcount" + (c.you ? ".you" : ""), String(c.n)) : null));
+    }
+  }
+  const HEALTH = { online: ["Online", "run"], starting: ["Starting", ""], paused: ["Paused", ""], shutdown: ["Shut down", "bad"],
+    down: ["Not running", "bad"], failed: ["Didn't start", "bad"] };
+  function renderStatus() {
+    const st = $(".status"); st.replaceChildren();
+    if (offline) { st.append(h("span.health", h("span.dot.bad"), "Offline")); return; }
+    const hs = S.health || {}; const [label, k] = HEALTH[hs.state] || [cap(hs.state || "unknown"), ""];
+    st.append(h("span.health", h("span.dot" + (k ? "." + k : "")), label));
+    const a = (S.accounts || []).find(x => x.name === hs.account) || (S.accounts || [])[0];
+    if (a && a.usage && a.usage.ok) st.append(h("span.acct", `Account ${a.name} at ${Math.round(a.usage.five_hour)}% of 5 h`));
+  }
+
+  // ---- the page ----
+  function morning() {
+    const needs = S.needs_view.rows.length;
+    const fin = (S.away.items || []).length;
+    const running = S.tasks.filter(t => t.status === "running").length;
+    const stuck = S.tasks.filter(t => ["failed", "stuck", "blocked"].includes(t.status)).length;
+    const first = needs ? `${cap(num(needs))} ${plural(needs, "thing waits", "things wait")} for you.` : "Nothing waits for you.";
+    const parts = [];
+    if (fin) parts.push(`${num(fin)} finished while you were away`);
+    if (running) parts.push(`${num(running)} ${plural(running, "is", "are")} running`);
+    if (stuck) parts.push(`${num(stuck)} ${plural(stuck, "is", "are")} stuck`);
+    return { line: parts.length ? `${first} ${cap(parts.join(", "))}.` : first, needs, fin, running,
+      queued: S.tasks.filter(t => ["inbox", "queued", "ready", "approved"].includes(t.status)).length };
+  }
+
+  function band() {
+    const m = morning();
+    const d = new Date();
+    const oh = S.off_hours && S.off_hours.on ? `Night work ${S.off_hours.label}, ${S.off_hours.state}` : "";
+    return h("section.band", { "aria-label": "This morning" },
+      h("div.date", d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }) + (oh ? `. ${oh}` : "")),
+      h("h1", m.line),
+      h("div.counts",
+        h("span.count.you", h("b", String(m.needs)), "need you"),
+        h("span.count", h("b", String(m.running)), "running"),
+        h("span.count", h("b", String(m.fin)), "finished"),
+        h("span.count", h("b", String(m.queued)), "queued")));
+  }
+
+  // one docket row: a decision to settle in place
+  function docketRow(r) {
+    const tid = r.task, isNeed = tid == null;
+    const id = isNeed ? r.need : tid;
+    const key = r.key;
+    const kindLabel = r.status === "plan_ready" ? KIND.plan : KIND[r.kind] || "Step to approve";
+    const title = r.ask || r.title;
+    const why = r.card && r.card.why ? r.card.why : (r.ask && r.title && r.ask !== r.title ? r.title : null);
+    const meta = [];
+    if (!isNeed) meta.push(h("span.mono", `#${tid}`));
+    if (r.ws && r.ws.name) meta.push(h("span", `in ${r.ws.name}`));
+    if (r.updated_at) meta.push(h("span", ago(r.updated_at)));
+    if (r.risk && RISK[r.risk]) meta.push(h("span" + (r.risk === "wide" ? ".risk-wide" : ""), RISK[r.risk]));
+    for (const x of r.meta || []) meta.push(h("span", x));
+
+    const more = h("div.more");
+    const err = h("p.err", { role: "alert" });
+    const row = h("article.row", { "data-key": key, "aria-label": `${kindLabel}: ${title}` });
+
+    const act = async (action, text) => {
+      if (busy.has(key)) return;
+      busy.add(key); err.textContent = "";
+      row.querySelectorAll("button").forEach(b => (b.disabled = true));
+      const a = isNeed ? (action === "approve" ? "need-approve" : action === "decline" ? "need-close" : action) : action;
+      try {
+        await api("/api/act", { action: a, id: String(id), text: text || "" });
+        row.style.maxHeight = row.scrollHeight + "px";
+        requestAnimationFrame(() => row.classList.add("settling"));
+        toast(`${SETTLED[a] || "Done"}${isNeed ? "" : ` #${tid}`}.`);
+        setTimeout(() => { busy.delete(key); refresh(); }, 220);
+      } catch (e) {
+        busy.delete(key);
+        row.querySelectorAll("button").forEach(b => (b.disabled = false));
+        err.textContent = e.message;
+      }
+    };
+    const askWords = (action) => {
+      const [label, go] = ASKS[action];
+      const ta = h("textarea", { id: `w-${key}`, rows: 3 });
+      const box = h("div.words", h("label", { for: `w-${key}` }, label), ta,
+        h("div.actions", h("button.btn.primary", { type: "button", onclick: () => ta.value.trim() ? act(action, ta.value.trim()) : ta.focus() }, go),
+          h("button.btn.text", { type: "button", onclick: () => box.remove() }, "Cancel")));
+      more.querySelectorAll(".words").forEach(x => x.remove());
+      more.append(box); ta.focus();
+    };
+    const details = async (btn) => {
+      const open = more.querySelector(".detail");
+      if (open) { open.remove(); btn.setAttribute("aria-expanded", "false"); return; }
+      btn.setAttribute("aria-expanded", "true");
+      let text = r.text || "";
+      let cls = "div.detail";
+      if (r.status === "plan_ready" && !isNeed) {
+        try { const t = await api(`/api/task/${tid}`); text = t.plan || t.plan_summary || text; cls = "div.detail.plan"; } catch (e) { /* keep the row's text */ }
+      }
+      const ev = r.card && r.card.evidence ? h("div.evidence", r.card.evidence.map(x => h("a", { href: x.url, target: "_blank", rel: "noopener" }, x.label))) : null;
+      more.prepend(h(cls, text || "No details were written for this."), ev || "");
+    };
+
+    // the buttons: one primary, then the others
+    const btns = [];
+    const pa = r.primary && r.primary.action;
+    const options = r.card && Array.isArray(r.card.options) ? r.card.options : [];
+    if (pa === "answer" && options.length) {
+      options.forEach((o, i) => btns.push(h("button.btn" + (i === 0 ? ".primary" : ""), { type: "button", onclick: () => act("answer", o) }, o)));
+      btns.push(h("button.btn.text", { type: "button", onclick: () => askWords("answer") }, "Something else"));
+    } else if (ASKS[pa]) {
+      btns.push(h("button.btn.primary", { type: "button", onclick: () => askWords(pa) }, (r.primary.label || "Answer").replace(/…$/, "")));
+    } else if (pa) {
+      // a step that reaches many people asks once more before it goes (the API approves at once: docs/api.md, Gaps)
+      const pb = h("button.btn.primary", { type: "button" }, r.primary.label || "Approve");
+      pb.addEventListener("click", () => {
+        if (r.risk !== "wide" || pb.dataset.sure) return act(pa);
+        pb.dataset.sure = "1"; pb.textContent = `Yes, ${(r.primary.label || "approve").toLowerCase()}`;
+        err.textContent = "This reaches many people. Press again to approve it.";
+        setTimeout(() => { delete pb.dataset.sure; pb.textContent = r.primary.label || "Approve"; if (!busy.has(key)) err.textContent = ""; }, 6000);
+      });
+      btns.push(pb);
+    }
+    if (r.status === "plan_ready") btns.push(h("button.btn", { type: "button", onclick: () => askWords("revise") }, "Send back"));
+    else if (r.status === "done_check") btns.push(h("button.btn", { type: "button", onclick: () => askWords("send-back") }, "Send back"));
+    else if (pa === "approve") btns.push(h("button.btn", { type: "button", onclick: () => act("decline") }, "Skip this step"));
+    const dbtn = h("button.btn.text", { type: "button", "aria-expanded": "false", onclick: () => details(dbtn) },
+      r.status === "plan_ready" ? "Read plan" : "Details");
+    btns.push(dbtn);
+
+    if (btns.length > 4) row.classList.add("stack");
+    row.append(
+      h("div.lead", h("div.rowmeta", h("span.tag", kindLabel), meta), h("h3", title), why ? h("p.why", why) : null),
+      h("div.actions", btns),
+      more, err);
+    return row;
+  }
+
+  function finished() {
+    const items = S.away.items || [];
+    if (!items.length) return null;
+    const seen = async (btn) => {
+      btn.disabled = true;
+      try { await api("/api/seen", { ids: items.map(i => i.id) }); toast("Marked seen."); refresh(); }
+      catch (e) { btn.disabled = false; toast(e.message); }
+    };
+    const b = h("button.btn.text", { type: "button" }, "Mark all seen"); b.addEventListener("click", () => seen(b));
+    return [
+      h("div.sechead", h("h2", "Finished while you were away"), h("span.sub", S.away.since ? `since ${clock(S.away.since)}` : ""), b),
+      h("div.list", items.map(i => h("div.li",
+        h("span.id", `#${i.id}`), h("span.t", i.title), h("span.when", i.finished_at ? clock(i.finished_at) : ""),
+        i.outcome ? h("span.o", i.outcome) : null)))];
+  }
+
+  function side() {
+    const running = S.tasks.filter(t => t.status === "running");
+    const acc = (S.accounts || []).map(a => {
+      const u = a.usage || {};
+      const pct = u.ok ? Math.round(u.five_hour) : null;
+      const right = u.ok ? `${pct}% of 5 h, ${Math.round(u.seven_day)}% of the week` : (a.credential && a.credential.word) || "usage unknown";
+      return h("div.meter", h("div.top", h("b", `Account ${a.name}`), h("span", right)),
+        h("div.bar", h("i" + (pct >= (a.launch_cap || 85) ? ".high" : ""), { style: `width:${pct || 0}%` })));
+    });
+    return h("aside.col", { "aria-label": "Now" },
+      h("section.panel", h("h2", "Running now"),
+        running.length ? running.map(t => h("div.runrow", h("span.t", `#${t.id} ${t.title}`),
+          h("span.p", t.progress || t.account_line || "Started"))) : h("p.empty-line", { style: "margin:0" }, "Nothing is running.")),
+      h("section.panel", h("h2", "Accounts"), acc.length ? acc : h("p.empty-line", { style: "margin:0" }, "No accounts set up.")));
+  }
+
+  function render() {
+    renderNav(); renderStatus();
+    const main = $("#main");
+    if (!S) {
+      main.replaceChildren(h("p.loading", offline ? "Can't reach Varys on this computer. Trying again…" : "Reading the docket…"));
+      return;
+    }
+    const rows = S.needs_view.rows;
+    // keep a row that's folding away, and an open words box, while the rest redraws
+    const keepOpen = new Map();
+    main.querySelectorAll(".row").forEach(r => { if (r.querySelector(".words textarea, .detail")) keepOpen.set(r.dataset.key, r); });
+    const left = h("div.col",
+      offline ? h("div.banner", { role: "status" }, h("span.dot.bad"), h("span.grow", h("b", "This page can't reach Varys. "),
+        `Last heard from at ${new Date(lastOk).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. What you see is from then.`),
+        h("button.btn", { type: "button", onclick: refresh }, "Try now")) : null,
+      S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null,
+      band(),
+      h("div.sechead", h("h2", "Your docket"), h("span.sub", rows.length ? "Settle each one here. Varys carries on as you do." : "")),
+      rows.length ? h("div.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r)))
+        : h("div.cleared", h("h3", "Nothing waits for you"), "Varys will put the next plan or decision here."),
+      finished());
+    main.replaceChildren(left, side());
+  }
+
+  // ---- toast ----
+  let toastT = null;
+  function toast(msg) {
+    document.querySelectorAll(".toast").forEach(t => t.remove());
+    const t = h("div.toast", { role: "status" }, msg);
+    document.body.append(t);
+    clearTimeout(toastT); toastT = setTimeout(() => t.remove(), 4000);
+  }
+
+  // ---- live ----
+  function stream() {
+    if (!window.EventSource) return;
+    const es = new EventSource("/api/chat/stream");
+    es.addEventListener("queue", soon);
+    es.onerror = () => { es.close(); setTimeout(stream, 10000); };
+  }
+  refresh();
+  stream();
+  setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+})();

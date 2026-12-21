@@ -11,6 +11,9 @@ it as VIEW says: auto (3D, or a flat 2D scene when this PC draws 3D slowly; the 
                           browser gets a cookie of its own on its first visit
   godfather-ui --state    print the JSON the page reads, once, and exit
 
+  /v · /v/<file>          the new Varys interface (varys-eyf.6; ui/): one page for desk and phone, on this same /api. Its
+                          files are ui/<name> (tokens.css, app.css, app.js, fonts/…), by a checked name. The old pages
+                          stay where they are until the new one covers daily use
   /api/misses[?since=3d]  what went wrong (q misses --json)   /api/perf[/<id>]  how tasks went (q perf --json)
   /api/stats[?since=24h&until=…]  the Stats view: utilisation, task lanes and totals on one time axis (opq_perf.stats)
   /play.js                        Stats' Play: the range played back on a stage (godfather-play.js, #42)
@@ -194,6 +197,21 @@ SW_JS = HERE / "godfather-sw.js"
 M_PAGE = HERE / "godfather-m.html"  # the phone app (#197)
 M_JS = HERE / "godfather-m.js"
 CALL_JS = HERE / "godfather-call.js"  # its call mode, loaded on the first call
+# The new Varys interface (varys-eyf.6), at /v while the old one stays at / until it covers daily use. One page for desk
+# and phone (it lays itself out by width); its files are ui/<name>, served only by this checked pattern.
+UI_DIR = HERE / "ui"
+UI_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2",
+            ".jpg": "image/jpeg", ".png": "image/png", ".svg": "image/svg+xml"}
+_UI_NAME = re.compile(r"^(fonts/)?[a-z0-9][a-z0-9_-]*\.(css|js|woff2|jpg|png|svg)$")
+
+
+def ui_file(page_path: str) -> Path | None:
+    """The ui/ file a /v/<name> path asks for, or None: a plain name (or fonts/<name>) with a known type, that exists."""
+    name = page_path[len("/v/"):]
+    if not _UI_NAME.match(name):
+        return None
+    p = UI_DIR / name
+    return p if p.is_file() else None
 
 
 def m_manifest() -> dict:
@@ -1382,6 +1400,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(302, b"", headers={"Location": "/m"})
             if page_path in DESK_ONLY_GET or page_path.startswith("/lock/"):
                 return self._json(403, {"error": "on the computer only"})
+        if page_path in ("/v", "/v/"):  # the new interface (varys-eyf.6): desk and phone, one page
+            html = (UI_DIR / "index.html").read_text().replace("@@TOKEN@@", self._token()).replace("@@BUILD@@", m_build())
+            return self._send(200, html.encode(), "text/html; charset=utf-8")
+        if page_path.startswith("/v/"):
+            f = ui_file(page_path)
+            if not f:
+                return self._json(404, {"error": "not found"})
+            return self._send(200, f.read_bytes(), UI_TYPES[f.suffix])
         if page_path == "/api/build":  # #410: the build served now; an open page that was drawn by another one reloads itself
             return self._json(200, {"build": m_build()})
         if page_path == "/api/devices":  # #197: the link and the phones that opened it
