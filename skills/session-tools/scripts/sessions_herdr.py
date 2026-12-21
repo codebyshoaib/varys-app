@@ -85,7 +85,11 @@ def _ensure_server() -> bool:
         return False
     end = time.time() + 10
     while time.time() < end:
-        if _json("workspace", "list") is not None:
+        ws = _json("workspace", "list")
+        if ws is not None:
+            # a new server opens a default workspace (labelled with its folder, e.g. "~"): not a session, close it
+            for w in ws.get("workspaces") or []:
+                _herdr("workspace", "close", w["workspace_id"])
             return True
         time.sleep(0.2)
     return False

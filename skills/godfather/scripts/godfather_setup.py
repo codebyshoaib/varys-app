@@ -1576,11 +1576,11 @@ def main(argv: list[str]) -> int:
 Done{' (adopted: rollback with ' + str(backup / 'rollback.sh') + ')' if adopt else ''}. How to use it:
   • Open Varys from your app launcher (the Varys icon), or `varys open`: it starts whatever is down and
     opens the dashboard in its own window. Talk to it in the chat there; closing the window stops nothing.
-  • Or type `varys` in a terminal (Ctrl-b d leaves it running), or open "godfather" in the Claude app's session
+  • Or type `varys` in a terminal ({sessions.detach_hint()} leaves it running), or open "{opq.GODFATHER}" in the Claude app's session
     list. Say what you want done in plain words; it will walk you through the rest.
   • The dashboard: http://localhost:{port}""" + (f"""
   • On your phone: {link['line'][4:]} (Tailscale on, signed in as {link['user']}; no code)""" if link.get("state") == "up" else "") + f"""
-  • Health: setup.sh --status, q status.   Undo: {CURRENT / 'setup.sh'} --uninstall""")
+  • Health: setup.sh --status, vq status.   Undo: {CURRENT / 'setup.sh'} --uninstall""")
     return 0
 
 

@@ -53,6 +53,7 @@ try:
     ok = sessions.start("q7-cat", ["cat"], cwd=str(T), size=(100, 20))
     check("start: a list of words", ok and wait(lambda: sessions.alive("q7-cat")), sessions.LAST_ERROR)
     check("…names() and panes() have it", "q7-cat" in sessions.names() and "q7-cat" in sessions.panes())
+    check("…and nothing else: the new server's default workspace was closed", sessions.names() == ["q7-cat"], sessions.names())
     check("…its pid is a live process", (sessions.pid("q7-cat") or "").isdigit() and os.path.exists(f"/proc/{sessions.pid('q7-cat')}"))
     check("…created is about now", abs((sessions.created("q7-cat") or 0) - time.time()) < 30, sessions.created("q7-cat"))
     check("…its folder", os.path.realpath(sessions.cwd("q7-cat") or "") == os.path.realpath(str(T)), sessions.cwd("q7-cat"))
