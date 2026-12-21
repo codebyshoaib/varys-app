@@ -326,8 +326,9 @@
     return h("section.sec", { id: "running", "aria-label": "Running now" },
       h("div.sechead", h("h2", "Running now"), h("span.n", String(rs.length))),
       h("div.list", rs.map(t => h("div.line",
-        h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), h("span.t", h("span.tt", t.title)),
-        h("span.when", t.progress || "")))));
+        h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`),
+        h("span.t", h("span.tt", t.title), t.progress ? h("span.o", { title: t.progress }, t.progress) : null),
+        h("span.when", t.started_at ? ago(t.started_at) : "")))));
   }
 
   function cleared() {
