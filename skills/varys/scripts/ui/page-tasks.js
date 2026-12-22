@@ -494,8 +494,10 @@
     if (!(stages || []).length) return null;
     return h("div.task-stages", stages.map(s => h("span.task-stage" + ((where || []).includes(s) ? ".on" : ""), (where || []).includes(s) ? icon("tcheck") : h("span.task-stage0"), s)));
   }
-  // the decision waiting, in full (its buttons are in the header)
-  function decisionBlock(S, t, r) {
+  // a question answered by one of its options: the options are words, often long, so they never share the title's row (#23)
+  const hasOptions = (r) => !!(r && r.primary && r.primary.action === "answer" && r.card && Array.isArray(r.card.options) && r.card.options.length);
+  // the decision waiting, in full (its buttons are in the header; a question's options come in `below`, under the question)
+  function decisionBlock(S, t, r, below) {
     const kids = [];
     const why = r.card && r.card.why ? r.card.why : null;
     kids.push(h("div.task-dechd", h("span.tag", kindLabel(r)), h("span.task-quiet", r.updated_at ? `waiting since ${hm(r.updated_at)}` : "")));
@@ -526,6 +528,7 @@
         for (const n of needs) kids.push(needCard(t, n.card || { id: n.id, kind: n.category, category: n.category, text: n.action, ask: firstLine(n.action) }));
       }
     }
+    if (below) kids.push(...below);
     return h("section.task-dec", { "aria-label": "Waiting on you" }, kids);
   }
   function stuckBlock(S, t) {
@@ -547,7 +550,7 @@
   function renderOverview(p, S) {
     const t = p.t, r = rowFor(S, t.id);
     const main = [];
-    if (r) main.push(decisionBlock(S, t, r));
+    if (r) main.push(decisionBlock(S, t, r, p.cardActs));
     const stuck = stuckBlock(S, t);
     if (stuck) main.push(stuck);
     if (isLive(t) && t.progress) main.push(h("section.task-now", h("span.dot.run"), h("span", h("b", t.status === "planning" ? "Planning: " : "Now: "), t.progress),
@@ -732,9 +735,12 @@
     const tab = p.tab || (hasReport(t) && ["done", "done_check", "dropped"].includes(t.status) ? "report" : "overview");
     p.shownTab = tab;
     p.logBox = null; p.follow = null;
-    const els = { acts: h("div.actions.task-acts"), more: h("div.task-words"), err: h("p.err", { role: "alert" }) };
     const r = rowFor(S, t.id);
+    const opts = hasOptions(r);
+    const els = { acts: h("div.actions.task-acts" + (opts ? ".task-opts" : "")), more: h("div.task-words"), err: h("p.err", { role: "alert" }) };
     els.acts.append(...actions(S, t, els));
+    // a question's options: on Overview under the question in its card, elsewhere on a row of their own under the title
+    p.cardActs = opts && tab === "overview" ? [els.acts, els.err, els.more] : null;
     const order = hasReport(t) && ["done", "done_check", "dropped"].includes(t.status) ? ["report", "overview", "log", "files"] : ["overview", "log", "report", "files"];
     const nSess = ((p.chat && p.chat.lines) || []).filter(l => l.role === "session").length;
     const count = { log: nSess || null, files: p.files.length || null };
@@ -747,8 +753,8 @@
         h("div.task-headt", h("h1.task-title", t.title),
           h("p.task-sub", chip(S, t), sub ? h("span", sub) : null, t.workspace && t.workspace.name ? h("span.task-quiet", `in ${t.workspace.name}`) : null,
             r && r.risk === "wide" ? h("span.risk-wide", V.RISK.wide) : null)),
-        els.acts.childNodes.length ? els.acts : null),
-      els.err, els.more);
+        !opts && els.acts.childNodes.length ? els.acts : null),
+      p.cardActs ? null : [opts ? els.acts : null, els.err, els.more]);
     let body;
     if (tab === "log") body = renderLog(p);
     else if (tab === "report") body = renderReport(p);
