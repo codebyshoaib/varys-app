@@ -311,6 +311,8 @@
   const RUN_ST = ["running", "planning"], STUCK_ST = ["failed", "stuck", "blocked"], NEXT_ST = ["inbox", "ready", "queued", "approved"];
   const LANES = [["needs", "Needs you"], ["run", "Running"], ["next", "Up next"], ["done", "Closed today", "Closed"]];  // [key, name, phone tab]
   const NEXT_MAX = 8, DONE_MAX = 10;
+  // the lanes list the newest first, by the time on the card (#30)
+  const newest = (f) => (a, b) => (f(b) || 0) - (f(a) || 0);
   const phone = () => window.matchMedia("(max-width: 720px)").matches;
   let laneSel = "needs";
   try { laneSel = localStorage.getItem("varys.lane") || "needs"; } catch (e) { /* no storage: start on Needs you */ }
@@ -359,11 +361,18 @@
     return h("div.lanehead", h("span.lanedot"), h("h2", title), h("span.n", { "data-zero": n ? null : "1" }, String(n)), extra ? h("span.grow") : null, extra || null);
   }
 
+  // the time a Running card shows, and sorts by (#30): when it started; a stuck one, when it stopped
+  const runTime = (t) => (STUCK_ST.includes(t.status) ? t.updated_at : t.started_at || t.updated_at);
+  function runWhen(t, stuck) {
+    const at = runTime(t), word = stuck ? cap(t.status) : t.status === "planning" ? "planning" : "";
+    return word && at ? `${word} · ${ago(at)}` : word || (at ? ago(at) : "");
+  }
+
   function runCard(t) {
     const stuck = STUCK_ST.includes(t.status);
     return h("article.card.runcard" + (stuck ? ".stuck" : ""), { "data-id": String(t.id) },
       h("div.cmeta", stuck ? h("span.dot.bad") : h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), prioChip(t), wsName(t),
-        h("span.grow"), h("span.when", stuck ? cap(t.status) : t.status === "planning" ? "planning" : t.started_at ? ago(t.started_at) : "")),
+        h("span.grow"), h("span.when", runWhen(t, stuck))),
       h("a.ctitle", { href: `#/task/${t.id}` }, t.title),
       (stuck ? t.park_reason : t.progress) ? h("p.cstep", stuck ? t.park_reason : t.progress) : null);
   }
@@ -400,21 +409,25 @@
     return c;
   }
 
+  // Closed today, newest first (#30): the unseen ones (a dot) and the seen ones (a check) in one list
   function closedLines(away, closed) {
-    const lines = [];
-    for (const i of away) lines.push(h("div.line", h("span.mark.done"), h("span.id", `#${i.id}`),
-      h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title), i.outcome ? h("span.o", i.outcome) : null),
-      h("span.when", i.finished_at ? clock(i.finished_at) : "")));
-    for (const t of closed.slice(0, Math.max(0, DONE_MAX - away.length))) lines.push(h("div.line", h("span.mark.closed", icon("check")),
-      h("span.id", `#${t.id}`), h("span.t", h("a.tt", { href: `#/task/${t.id}` }, t.title)),
-      h("span.when", t.finished_at ? clock(t.finished_at) : "")));
-    return lines;
+    const awayIds = new Set(away.map(i => i.id));
+    const items = [...away, ...closed.slice(0, Math.max(0, DONE_MAX - away.length))].sort(newest(i => i.finished_at));
+    return items.map(i => awayIds.has(i.id)
+      ? h("div.line", h("span.mark.done"), h("span.id", `#${i.id}`),
+        h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title), i.outcome ? h("span.o", i.outcome) : null),
+        h("span.when", i.finished_at ? clock(i.finished_at) : ""))
+      : h("div.line", h("span.mark.closed", icon("check")),
+        h("span.id", `#${i.id}`), h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title)),
+        h("span.when", i.finished_at ? clock(i.finished_at) : "")));
   }
 
   function board(rows, keepOpen) {
     const tasks = S.tasks || [];
     const needIds = new Set(rows.map(r => r.task).filter(x => x != null));
-    const running = [...tasks.filter(t => STUCK_ST.includes(t.status)), ...tasks.filter(t => RUN_ST.includes(t.status))];
+    const needs = rows.slice().sort(newest(r => r.updated_at));  // the server's order (priority first) stays for q needs and Slack
+    const running = tasks.filter(t => STUCK_ST.includes(t.status) || RUN_ST.includes(t.status)).sort(newest(runTime));
+    // Up next keeps the run line on purpose: the dispatcher's order, which Move up and a drop set; its numbers are places
     const next = tasks.filter(t => NEXT_ST.includes(t.status) && !needIds.has(t.id))
       .sort((a, b) => (!!a.held - !!b.held) || ((a.pick ?? 1e9) - (b.pick ?? 1e9)) || (a.id - b.id));
     const away = S.away.items || [];
@@ -437,7 +450,7 @@
     const quiet = (txt) => h("p.lanequiet", txt);
     const counts = { needs: rows.length, run: running.length, next: next.length, done: nClosed };
     const body = {
-      needs: rows.length ? h("div.list.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r))) : cleared(),
+      needs: rows.length ? h("div.list.docket", needs.map(r => keepOpen.get(r.key) || docketRow(r))) : cleared(),
       run: running.length ? h("div.cards", running.map(runCard)) : quiet("Nothing is running."),
       next: next.length ? h("div.cards", next.slice(0, NEXT_MAX).map(nextCard), more(next.length - NEXT_MAX, "in line")) : quiet("Nothing waits to start."),
       done: nClosed ? h("div.list.closed", closedLines(away, closed), more(nClosed - DONE_MAX, "closed today")) : quiet("Nothing closed yet today."),
