@@ -1398,7 +1398,7 @@ def cmd_accounts(a, con):
 
 def cmd_account(a, con):
     """Claude accounts (#43): q account add [name] [--dir ~/.claudeN] · code <code> · finish <name> · status · cancel ·
-    rename <old> <new> · rm <name>. #163: add <name> --token [--owner "<label>"] (a one-year token, one browser trip) ·
+    rename <old> <new> · rm <name> · mirror <name> [--dry-run] (#31: main's skills, plugins, hooks, MCP servers). #163: add <name> --token [--owner "<label>"] (a one-year token, one browser trip) ·
     add <name> --token-file <file> · renew <name> (a new token, or a new sign-in) · owner <name> "<label>" · hand <name>
     --to "<owner>" [--nights] [--reserve N] · take <name> · watch
     [--dry-run] [--at <date>] (the credential watch now, or as it would be on a date)."""
@@ -1443,6 +1443,18 @@ def cmd_account(a, con):
                     print(f"Careful: {len(st['others'])} Claude session(s) of yours are open on {st['name']} (pids {', '.join(map(str, st['others']))}): "
                           "they hold the old login and can write it back. Close them before you sign in, and open them again after.")
             print(_login_link_text(st, token=st["kind"] == "token"))
+            return
+        if act == "mirror":  # #31: main's skills, plugins, hooks and MCP servers into another seat
+            if len(args) != 1:
+                raise SystemExit("q account mirror <name> [--dry-run]")
+            import opq_mirror
+            main_dir = opq.account_dir(opq.accounts()[0]["name"])
+            folder = opq.account_dir(args[0])
+            if os.path.realpath(folder) == os.path.realpath(main_dir):
+                raise SystemExit(f"q account mirror: {args[0]} is the main seat")
+            mj = os.path.expanduser("~/.claude.json") if os.path.realpath(main_dir) == os.path.realpath(os.path.expanduser("~/.claude")) \
+                else os.path.join(main_dir, ".claude.json")
+            print("\n".join(opq_mirror.mirror(Path(main_dir), Path(folder), Path(mj), a.dry_run)))
             return
         if act == "hand":  # #163 stage B: to its owner; nights only (the queue fills it in off-hours) or not at all
             if len(args) != 1:
