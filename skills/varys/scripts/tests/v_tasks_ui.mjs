@@ -120,6 +120,24 @@ try {
   check('a plan line says so on its tag', l5.tag === 'Plan to approve' && l5.title === 'Dashboard sidebar declutter', l5);
   check('a running line has a green state', await p.$eval('.tasks-ln[data-id="10"] .tasks-state', e => e.textContent === 'Running' && !!e.querySelector('.dot.run')));
   check('the nav marks Tasks', (await p.textContent('.navitem[aria-current="page"] .lbl')) === 'Tasks');
+  // Canvases: right after Lists, opens the Varys Canvas app in its own tab (the operator, 22 Dec, #23)
+  const navOf = (pg) => pg.$$eval('.mainnav .navitem', as => as.map(a => ({ l: a.querySelector('.lbl').textContent, href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel') })));
+  let nav = await navOf(p);
+  const li = nav.findIndex(n => n.l === 'Lists');
+  check('the nav has Canvases right after Lists', li >= 0 && nav[li + 1] && nav[li + 1].l === 'Canvases', nav.map(n => n.l));
+  const cv = nav.find(n => n.l === 'Canvases') || {};
+  check('on this computer, Canvases opens http://127.0.0.1:8776/ in its own tab', cv.href === 'http://127.0.0.1:8776/' && cv.target === '_blank' && /noopener/.test(cv.rel || ''), cv);
+  {
+    // varys.tailnet.test stands in for the tailnet name (tailscale serve: / and /canvas); its requests are answered by this dashboard
+    const tp = await ctx.newPage();
+    await tp.route(/^http:\/\/varys\.tailnet\.test:\d+\//, async r => /\/stream\b/.test(r.request().url()) ? r.abort()
+      : r.fulfill({ response: await r.fetch({ url: r.request().url().replace('varys.tailnet.test', 'localhost') }) }));
+    await tp.goto(`http://varys.tailnet.test:${PORT}/v#/tasks`, { waitUntil: 'load' });
+    await tp.waitForSelector('.mainnav .navitem');
+    const tcv = (await navOf(tp)).find(n => n.l === 'Canvases') || {};
+    check('on the tailnet, Canvases opens /canvas/ in its own tab', tcv.href === '/canvas/' && tcv.target === '_blank', tcv);
+    await tp.close();
+  }
   check('the summary counts open tasks', /^\d+ open/.test(await p.textContent('.tasks-sum')), await p.textContent('.tasks-sum'));
   await shot(p, 'desk-tasks-dark');
   await p.fill('.tasks-q', 'urdu');
@@ -320,6 +338,12 @@ try {
   }
   hc = await headCheck(m);
   check('#12 on the phone: the title keeps its width; the options wrap under the question', hc.titleW >= hc.headW * 0.9 && hc.btns === 3 && hc.inCard === 3 && hc.inside && hc.below && hc.gap < 40, hc);
+  await m.goto(`http://localhost:${PORT}/v?theme=dark#/more`, { waitUntil: 'load' });
+  await m.waitForSelector('.morelink');
+  const more = await m.$$eval('.morelink', as => as.map(a => ({ t: a.textContent, href: a.getAttribute('href'), target: a.getAttribute('target') })));
+  const mi = more.findIndex(x => /^Lists/.test(x.t));
+  check('the phone\'s More has Canvases after Lists, in its own tab', mi >= 0 && more[mi + 1] && /^Canvases/.test(more[mi + 1].t) && more[mi + 1].target === '_blank' && more[mi + 1].href === 'http://127.0.0.1:8776/', more);
+  await shot(m, 'phone-more-dark');
   check('dark tokens apply on the phone', await m.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(23, 24, 27)', await m.evaluate(() => getComputedStyle(document.body).backgroundColor));
   check('the phone has the tab bar', await m.isVisible('.tabbar'));
   check('no page errors on the phone', merr.length === 0, merr);
