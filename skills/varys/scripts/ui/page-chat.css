@@ -136,6 +136,30 @@
 .chat-input::placeholder { color: var(--ink-faint); }
 .chat-clip { height: 26px; padding: 0 6px; }
 .chat-send { height: 26px; }
+/* the limits (#25): two rings left of Send, 5-hour then week; quiet grey, --warn from 70%, --bad from the stop line */
+.chat-use { height: 26px; padding: 0 5px; display: inline-flex; align-items: center; gap: 4px; border: 0; border-radius: var(--radius-sm);
+  background: none; cursor: pointer; flex: none; -webkit-tap-highlight-color: transparent; }
+.chat-use[hidden] { display: none; }
+.chat-use:hover, .chat-use[aria-expanded="true"] { background: var(--wash); }
+.chat-use:focus-visible { outline: 1px solid var(--ink-faint); outline-offset: 1px; }
+.chat-ring { width: 16px; height: 16px; transform: rotate(-90deg); flex: none; }
+.chat-ring circle { fill: none; stroke-width: 2; }
+.chat-ring .track { stroke: var(--hair-strong); }
+.chat-ring .arc { stroke: var(--ink-muted); }
+.chat-ring[data-level="warn"] .arc { stroke: var(--warn); }
+.chat-ring[data-level="stop"] .arc { stroke: var(--bad); }
+.chat-use-card { position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 4; width: 260px; max-width: 100%; box-sizing: border-box;
+  padding: 8px 10px; background: var(--surface); border: 1px solid var(--hair-strong); border-radius: var(--radius-card);
+  display: flex; flex-direction: column; gap: 2px; font: var(--type-meta); color: var(--ink-muted); }
+.chat-use-card[hidden] { display: none; }
+.chat-use-card b { color: var(--ink); font-weight: 600; margin-bottom: 2px; }
+.chat-use-row { display: grid; grid-template-columns: 56px 40px minmax(0, 1fr); gap: 8px; }
+.chat-use-row .v { color: var(--ink); font-weight: 600; }
+.chat-use-row .v.warn { color: var(--warn); }
+.chat-use-row .v.stop { color: var(--bad); }
+.chat-use-row .r, .chat-use-line { color: var(--ink-faint); }
+.chat-use-line { margin-top: 2px; }
+.chat-use-line.stop { color: var(--bad); }
 .chat-send svg.i { display: none; }
 .chat-hint { margin: 0; font: var(--type-meta); color: var(--ink-faint); }
 .chat-att { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -189,5 +213,7 @@
   .chat-send svg.i { display: block; width: 17px; height: 17px; }
   .chat-input { font-size: 16px; line-height: 22px; }  /* 16 px: the phone doesn't zoom into the box */
   .chat-clip { height: 34px; }
+  .chat-use { height: 34px; }
+  .chat-ring { width: 18px; height: 18px; }
   .chat-menu-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

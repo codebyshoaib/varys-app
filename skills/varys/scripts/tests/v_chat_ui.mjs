@@ -14,6 +14,8 @@ import { realpathSync as _rp } from 'node:fs'; import { userInfo as _ui } from '
 //   the reply as it is written (the stream's "live"): a bubble that grows, "writing…", then the reply
 //   a dialog Varys waits on (stubbed /api/chat stuck): its options as buttons, a press POSTs {sig, n} to /api/chat/answer
 //   the scroll: follows at the bottom; scrolled up it stays put and a pill says there is more
+//   the limits (#25, concept 3): two rings left of Send for Varys's account, 5-hour then week; grey, amber from 70%, red
+//     from its stop line; hover (or a tap) opens the numbers and when they reset; no reading, no rings
 //   the phone (390, dark): no sideways overflow, the box above the tab bar; page-chat.css has no hex colour
 //
 //   node tests/v_chat_ui.mjs            PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core   (in tests/sandbox.sh)
@@ -40,6 +42,12 @@ const env = { ...process.env, OPQ_DB: join(T, 'q.db'), OPQ_STATE: join(T, 'state
   XDG_RUNTIME_DIR: join(T, 'run') };
 delete env.OPQ_ROLE; delete env.OPQ_TASK; delete env.OPQ_SESSION;
 execFileSync('python3', [join(S, 'tests', 'cards_sample.py')], { env, encoding: 'utf8' });
+// #25: the account's usage reading (what q accounts shows), kept fresh so nothing probes the real endpoint
+mkdirSync(join(T, 'state'), { recursive: true });
+const usage = (f, w, extra = {}) => { const N = Date.now() / 1000, iso = (h) => new Date((N + h * 3600) * 1000).toISOString();
+  writeFileSync(join(T, 'state', 'usage-main.json'), JSON.stringify({ ok: true, at: N, ttl: 99999, five_hour: f, seven_day: w,
+    five_hour_resets: iso(3.5), seven_day_resets: iso(83.5), ...extra })); };
+usage(14, 25);
 const fails = [];
 const check = (name, ok, got) => { if (!ok) { fails.push(`${name}${got !== undefined ? ` (got ${JSON.stringify(got).slice(0, 400)})` : ''}`); console.log('FAIL', name); } else console.log('ok  ', name); };
 const q = (code) => execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(S)}); import opq; con = opq.db()\n${code}`], { env, encoding: 'utf8' }).trim();
@@ -48,6 +56,8 @@ const cc = (code) => execFileSync('python3', ['-c', `import sys, time; sys.path.
 
 // the colours come from the tokens
 const css = readFileSync(join(S, 'ui', 'page-chat.css'), 'utf8');
+const tokens = readFileSync(join(S, 'ui', 'tokens.css'), 'utf8');
+check('tokens.css has --warn in light and both darks', (tokens.match(/--warn:\s*#[0-9A-Fa-f]{6}/g) || []).length === 3, tokens.match(/--warn:[^;]*/g));
 check('page-chat.css has no hex colour', !/#[0-9a-fA-F]{3,8}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), css.match(/#[0-9a-fA-F]{3,8}\b/g));
 
 // what was said before: yesterday, then this morning (a plan for #5, a reply naming #9), and enough to scroll
@@ -103,6 +113,43 @@ try {
   await p.waitForTimeout(1500);
   check('… and stays there: no "new message" pill', !(await p.isVisible('.chat-pill')) && await p.evaluate(() => { const l = document.querySelector('.chat-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 6; }));
   check('the state says idle', /^Idle, listening$/.test(await p.innerText('.chat-status')), await p.innerText('.chat-status'));
+
+  // #25: the limits, as two rings left of Send
+  const use = p.locator('.chat-box .chat-use');
+  check('limits: the rings show', await until(() => use.isVisible()), await p.locator('.chat-box').innerHTML());
+  check('… left of Send', await p.evaluate(() => { const u = document.querySelector('.chat-use'); return !!u && u.nextElementSibling === document.querySelector('.chat-send'); }));
+  check('… two rings, 5-hour then week, both quiet under 70%', JSON.stringify(await p.locator('.chat-use .chat-ring').evaluateAll(rs => rs.map(r => [r.dataset.win, r.dataset.level])))
+    === JSON.stringify([['five', 'ok'], ['week', 'ok']]), await p.locator('.chat-use .chat-ring').evaluateAll(rs => rs.map(r => [r.dataset.win, r.dataset.level])));
+  check('… the arc is that long', await p.evaluate(() => [...document.querySelectorAll('.chat-ring .arc')].map(a => a.getAttribute('stroke-dasharray').split(' ')[0]).join()) === '14,25',
+    await p.evaluate(() => [...document.querySelectorAll('.chat-ring .arc')].map(a => a.getAttribute('stroke-dasharray'))));
+  check('… its name says the numbers', /5-hour window 14%.*week 25%/.test(await use.getAttribute('aria-label')), await use.getAttribute('aria-label'));
+  check('the numbers are hidden until asked', !(await p.isVisible('.chat-use-card')));
+  await use.hover();
+  check('hover opens the numbers', await until(() => p.isVisible('.chat-use-card')));
+  const card25 = await p.innerText('.chat-use-card').catch(() => '');
+  check('… the account, both windows, when they reset, the stop line', /Account main/.test(card25) && /5-hour\s+14%\s+resets \d\d:\d\d/.test(card25)
+    && /Week\s+25%\s+resets [A-Z][a-z]{2} \d\d:\d\d/.test(card25) && /new tasks stop on main at 85%/.test(card25), card25);
+  await shot(p, 'desk-dark-limits');
+  await p.mouse.move(10, 10);
+  check('… and closes when the pointer leaves', await until(async () => !(await p.isVisible('.chat-use-card'))));
+  usage(90, 72);
+  await p.evaluate(() => window.V.refresh());
+  check('at 90% and 72%: red past the stop line, amber from 70%', await until(async () => JSON.stringify(await p.locator('.chat-use .chat-ring').evaluateAll(rs => rs.map(r => r.dataset.level))) === '["stop","warn"]'),
+    await p.locator('.chat-use .chat-ring').evaluateAll(rs => rs.map(r => r.dataset.level)));
+  check('… the colours are the tokens', await p.evaluate(() => { const c = (s) => getComputedStyle(document.querySelector(s)).stroke, v = (n) => { const d = document.createElement('i'); d.style.color = `var(${n})`; document.body.append(d); const r = getComputedStyle(d).color; d.remove(); return r; };
+    return c('.chat-ring[data-level="stop"] .arc') === v('--bad') && c('.chat-ring[data-level="warn"] .arc') === v('--warn'); }));
+  await use.click();
+  check('a click opens the numbers too (the phone\'s tap)', await until(() => p.isVisible('.chat-use-card')));
+  check('… past the line it says new tasks wait', /past 85%: no new tasks on main/.test(await p.innerText('.chat-use-card').catch(() => '')), await p.innerText('.chat-use-card').catch(() => ''));
+  await shot(p, 'desk-dark-limits-90');
+  await p.keyboard.press('Escape');
+  check('… Escape closes it', await until(async () => !(await p.isVisible('.chat-use-card'))));
+  usage(0, 0, { ok: false, five_hour: null, seven_day: null, error: 'not read yet' });
+  await p.evaluate(() => window.V.refresh());
+  check('no reading: no rings', await until(async () => !(await use.isVisible())));
+  usage(14, 25);
+  await p.evaluate(() => window.V.refresh());
+  check('… and back when it is read', await until(() => use.isVisible()));
   await shot(p, 'desk-dark');
 
   // Shift+Enter is a new line, Enter sends
@@ -212,6 +259,14 @@ try {
   check('phone: the box sits just above the tab bar', fit.box <= fit.tab && fit.tab - fit.box < 40, fit);
   check('phone: the side is hidden', !(await m.isVisible('.chat-side')));
   check('phone: it opens at the bottom', await m.evaluate(() => { const l = document.querySelector('.chat-log'); return l.scrollHeight - l.scrollTop - l.clientHeight < 6; }));
+  check('phone: the rings show by Send', await m.isVisible('.chat-box .chat-use'));
+  await m.tap('.chat-use');
+  check('phone: a tap opens the numbers', await until(() => m.isVisible('.chat-use-card')));
+  check('phone: … within the screen', await m.evaluate(() => { const r = document.querySelector('.chat-use-card').getBoundingClientRect(); return r.left >= 0 && r.right <= 390 && r.top >= 0; }),
+    await m.evaluate(() => JSON.stringify(document.querySelector('.chat-use-card').getBoundingClientRect())));
+  await shot(m, 'phone-dark-limits');
+  await m.tap('.chat-log');
+  check('phone: a tap elsewhere closes it', await until(async () => !(await m.isVisible('.chat-use-card'))));
   await shot(m, 'phone-dark');
   check('no page errors (phone)', merr.length === 0, merr);
 } finally {

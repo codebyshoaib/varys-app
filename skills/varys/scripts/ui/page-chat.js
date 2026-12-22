@@ -624,6 +624,56 @@
   if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && shown()) load(); });
 
+  // ---- the limits (#25): Varys's account's 5-hour window and week, as two rings left of Send ----
+  // Quiet grey under 70%, --warn from 70%, --bad from the window's stop line (its launch cap: past it the queue starts
+  // nothing new on that account). Hover, or a click or tap, opens the numbers and when they reset; Escape or a tap
+  // elsewhere closes them. No reading (signed out, not read yet): no rings.
+  const WARN_AT = 70;
+  let useHover = false, usePinned = false;
+  const level = (p, cap) => (p >= cap ? "stop" : p >= WARN_AT ? "warn" : "ok");
+  const resetText = (iso) => { const t = Date.parse(iso || ""); if (!isFinite(t)) return "";
+    return t - Date.now() < 20 * 3600e3 ? hm(iso) : `${new Date(t).toLocaleDateString("en-GB", { weekday: "short" })} ${hm(iso)}`; };
+  function ring(win, p, lvl) {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("viewBox", "0 0 16 16"); s.setAttribute("class", "chat-ring"); s.setAttribute("aria-hidden", "true");
+    s.dataset.win = win; s.dataset.level = lvl;
+    s.innerHTML = `<circle class="track" cx="8" cy="8" r="6"/><circle class="arc" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="${p} 100"/>`;
+    return s;
+  }
+  function paintUseCard() {
+    if (!el || !el.use) return;
+    const open = !el.use.hidden && (useHover || usePinned);
+    el.useCard.hidden = !open;
+    el.use.setAttribute("aria-expanded", String(open));
+  }
+  function drawUsage(S) {
+    if (!el || !el.use) return;
+    const accts = (S && S.accounts) || [];
+    const a = accts.find(x => x.godfather) || accts[0];
+    const u = (a && a.usage) || {};
+    if (!a || !u.ok || u.five_hour == null || u.seven_day == null) { el.use.hidden = true; paintUseCard(); return; }
+    const caps = a.caps || {};
+    const c5 = Math.round((caps.five_hour || {}).launch ?? a.launch_cap ?? 85);
+    const c7 = Math.round((caps.seven_day || {}).launch ?? c5);
+    const f = Math.max(0, Math.min(100, Math.round(u.five_hour))), w = Math.max(0, Math.min(100, Math.round(u.seven_day)));
+    const l5 = level(f, c5), l7 = level(w, c7);
+    el.use.hidden = false;
+    el.use.setAttribute("aria-label", `Claude limits on ${a.name}: 5-hour window ${f}%, week ${w}%`);
+    el.use.replaceChildren(ring("five", f, l5), ring("week", w, l7));
+    const row = (name, p, lvl, iso) => { const r = resetText(iso);
+      return h("div.chat-use-row", h("span", name), h("span.v" + (lvl === "ok" ? "" : "." + lvl), `${p}%`), h("span.r", r ? `resets ${r}` : "")); };
+    const past = l5 === "stop" ? c5 : l7 === "stop" ? c7 : null;
+    const line = past != null ? h("div.chat-use-line.stop", `past ${past}%: no new tasks on ${a.name}`)
+      : h("div.chat-use-line", `new tasks stop on ${a.name} at ${c5 === c7 ? c5 + "%" : `${c5}% (week ${c7}%)`}`);
+    el.useCard.replaceChildren(h("b", `Account ${a.name}`), row("5-hour", f, l5, u.five_hour_resets), row("Week", w, l7, u.seven_day_resets), line);
+    paintUseCard();
+  }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && el && el.useCard && !el.useCard.hidden) { useHover = usePinned = false; paintUseCard(); } });
+  document.addEventListener("pointerdown", (e) => {
+    if (!el || !el.use || !usePinned || el.use.contains(e.target) || el.useCard.contains(e.target)) return;
+    useHover = usePinned = false; paintUseCard();
+  });
+
   V.page("chat", {
     title: "Chat",
     render(main) {
@@ -637,11 +687,15 @@
       const menu = h("div.chat-menu", { role: "listbox", hidden: true, "aria-label": "Commands" });
       const attRow = h("div.chat-att", { hidden: true });
       const sendBtn = h("button.btn.primary.chat-send", { type: "submit", "aria-label": "Send" }, h("span.chat-send-l", "Send"), icon("up"));
+      const useCard = h("div.chat-use-card", { id: "chat-use-card", hidden: true });
+      const use = h("button.chat-use", { type: "button", hidden: true, "aria-expanded": "false", "aria-controls": "chat-use-card",
+        onclick: () => { usePinned = !usePinned; if (!usePinned) useHover = false; paintUseCard(); },
+        onmouseenter: () => { useHover = true; paintUseCard(); }, onmouseleave: () => { useHover = false; paintUseCard(); } });
       const form = h("form.chat-form", { onsubmit: (e) => { e.preventDefault(); send(); } },
-        menu, attRow,
+        menu, attRow, useCard,
         h("div.chat-box",
           h("button.btn.text.chat-clip", { type: "button", "aria-label": "Attach a picture", title: "Attach a picture (or paste one, or drop it here)", onclick: () => file.click() }, icon("clip")),
-          input, sendBtn, file));
+          input, use, sendBtn, file));
       const aside = h("aside.chat-side", { "aria-label": "About this chat" });
       const root = h("div.chat",
         h("div.chat-main",
@@ -651,7 +705,9 @@
             h("p.chat-hint", "Enter sends, Shift+Enter adds a line, / opens commands. Varys reads pictures you paste or drop."))),
         aside);
       main.append(root);
-      el = { root, log, pill, now, stuck, status, input, menu, attRow, aside, att: [], liveNode: null };
+      el = { root, log, pill, now, stuck, status, input, menu, attRow, aside, use, useCard, att: [], liveNode: null };
+      useHover = usePinned = false;
+      drawUsage(V.state());
       pinned = true; lastKey = "";
 
       log.addEventListener("scroll", () => {
@@ -696,6 +752,6 @@
       if (draft) { sessionStorage.removeItem("varys-chat-draft"); input.value = draft; grow(); input.focus(); }
       else if (!matchMedia("(hover: none)").matches) input.focus();
     },
-    state() { if (!shown()) return; lastKey = ""; load(); },
+    state(S) { if (!shown()) return; drawUsage(S); lastKey = ""; load(); },
   });
 })();

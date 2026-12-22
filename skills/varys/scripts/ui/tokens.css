@@ -33,6 +33,7 @@
   --run: #2F7D4F;
   --done: #8A9A93;
   --bad: #C2412D;
+  --warn: #9A6400;            /* a limit getting close (70% up to the stop line); --bad from the line on. Not --signal */
   /* state chips: the state's colour at 18% */
   --run-soft: #2F7D4F2E;
   --done-soft: #8A9A932E;
@@ -95,7 +96,7 @@
   --field: #133A2D; --field-ink: #F0F5F2; --field-ink2: #9DBBAE;
   --primary: #D7D9DC; --on-primary: #17181B; --link: #8FD3B4;
   --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
-  --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F;
+  --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F; --warn: #E0A84A;
   --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
   --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078;
 }
@@ -106,7 +107,7 @@
     --field: #133A2D; --field-ink: #F0F5F2; --field-ink2: #9DBBAE;
     --primary: #D7D9DC; --on-primary: #17181B; --link: #8FD3B4;
     --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
-    --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F;
+    --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F; --warn: #E0A84A;
     --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
     --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078;
   }
