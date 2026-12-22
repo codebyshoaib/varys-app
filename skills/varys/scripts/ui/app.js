@@ -210,7 +210,8 @@
     const id = isNeed ? r.need : tid;
     const key = r.key;
     const kindLabel = r.status === "plan_ready" ? KIND.plan : KIND[r.kind] || "Step to approve";
-    const title = r.ask || r.title;
+    // the kind is on the tag: a Done? row's title doesn't say it again (#22)
+    const title = String(r.ask || r.title || "").replace(/^Done\?\s*/, "");
     const why = r.card && r.card.why ? r.card.why : (r.ask && r.title && r.ask !== r.title ? r.title : null);
     // one line: the extras ride in the row's tooltip; only a wide reach is shown, in red
     const extra = [isNeed ? null : `#${tid}`, r.ws && r.ws.name ? `in ${r.ws.name}` : null,
@@ -272,7 +273,7 @@
       // a step that reaches many people asks once more before it goes (the API approves at once: docs/api.md, Gaps)
       // the first press is kept by key, so a refresh between the two presses doesn't forget it
       const label = r.primary.label || "Approve";
-      const pb = h("button.btn.primary", { type: "button" }, label);
+      const pb = h("button.btn.primary", { type: "button", "data-swipe": "go" }, label);
       const arm = (until) => {
         pb.textContent = `Yes, ${label.toLowerCase()}`;
         err.textContent = "This reaches many people. Press again to approve it.";
@@ -286,9 +287,10 @@
       });
       btns.push(pb);
     }
-    if (r.status === "plan_ready") btns.push(h("button.btn", { type: "button", onclick: () => askWords("revise") }, "Send back"));
-    else if (r.status === "done_check") btns.push(h("button.btn", { type: "button", onclick: () => askWords("send-back") }, "Send back"));
-    else if (pa === "approve") btns.push(h("button.btn", { type: "button", onclick: () => act("decline") }, "Skip this step"));
+    // data-swipe: what a swipe on the phone presses (right: the main action, left: Send back or Skip)
+    if (r.status === "plan_ready") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("revise") }, "Send back"));
+    else if (r.status === "done_check") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("send-back") }, "Send back"));
+    else if (pa === "approve") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => act("decline") }, "Skip this step"));
     const dbtn = h("button.btn.text", { type: "button", "aria-expanded": "false", onclick: () => details(dbtn) },
       r.status === "plan_ready" ? "Read plan" : "Details");
     btns.push(dbtn);
@@ -297,38 +299,159 @@
     row.append(
       h("span.tag", kindLabel),
       h("div.lead", h("h3", title), why && why !== title ? h("span.why", why) : null),
-      h("span.aux", r.risk === "wide" ? h("span.risk-wide", RISK.wide) : null, h("span.when", r.updated_at ? ago(r.updated_at) : "")),
+      h("span.aux", r.risk === "wide" ? h("span.risk-wide", RISK.wide) : null, isNeed ? null : h("span.id", `#${tid}`),
+        h("span.when", r.updated_at ? ago(r.updated_at) : "")),
       h("div.actions", btns),
       more, err);
+    swipeable(row);
     return row;
   }
 
-  function finished() {
-    const items = S.away.items || [];
-    if (!items.length) return null;
-    const b = h("button.btn.text", { type: "button" }, "Mark all seen");
-    b.addEventListener("click", async () => {
-      b.disabled = true;
-      try { await api("/api/seen", { ids: items.map(i => i.id) }); toast("Marked seen."); refresh(); }
-      catch (e) { b.disabled = false; toast(e.message); }
+  // ---- the board (#22, option C "Lanes", the operator's pick 22 Dec): Needs you · Running · Up next · Closed today ----
+  const RUN_ST = ["running", "planning"], STUCK_ST = ["failed", "stuck", "blocked"], NEXT_ST = ["inbox", "ready", "queued", "approved"];
+  const LANES = [["needs", "Needs you"], ["run", "Running"], ["next", "Up next"], ["done", "Closed today", "Closed"]];  // [key, name, phone tab]
+  const NEXT_MAX = 8, DONE_MAX = 10;
+  const phone = () => window.matchMedia("(max-width: 720px)").matches;
+  let laneSel = "needs";
+  try { laneSel = localStorage.getItem("varys.lane") || "needs"; } catch (e) { /* no storage: start on Needs you */ }
+  if (!LANES.some(([k]) => k === laneSel)) laneSel = "needs";
+
+  // a swipe on a phone's decision card: right presses its main action, left its Send back or Skip (#22). Past a third
+  // of the card's width it counts; a short or mostly vertical move scrolls. A step that reaches many people still asks
+  // twice, because the swipe only presses the button.
+  function swipeable(row) {
+    let x0 = null, y0 = 0, dx = 0, pid = null, locked = false;
+    const reset = () => { x0 = null; row.style.transform = ""; delete row.dataset.swiping; };
+    row.addEventListener("pointerdown", e => {
+      if (!phone() || e.button > 0 || e.target.closest("button, a, textarea, input, label")) return;
+      x0 = e.clientX; y0 = e.clientY; dx = 0; locked = false; pid = e.pointerId;
     });
-    return h("section.sec", { "aria-label": "Finished while you were away" },
-      h("div.sechead", h("h2", "Finished while you were away"), h("span.n", String(items.length)), h("span.sub"), b),
-      h("div.list", items.map(i => h("div.line",
-        h("span.mark.done"), h("span.id", `#${i.id}`),
-        h("span.t", h("span.tt", i.title), i.outcome ? h("span.o", i.outcome) : null),
-        h("span.when", i.finished_at ? clock(i.finished_at) : "")))));
+    row.addEventListener("pointermove", e => {
+      if (x0 == null || e.pointerId !== pid) return;
+      dx = e.clientX - x0;
+      const dy = e.clientY - y0;
+      if (!locked) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { reset(); return; }
+        if (Math.abs(dx) < 12) return;
+        locked = true;
+        try { row.setPointerCapture(pid); } catch (err) { /* fine without */ }
+      }
+      const way = dx > 0 ? "go" : "back";
+      if (!row.querySelector(`[data-swipe="${way}"]`)) dx = 0;
+      row.style.transform = `translateX(${dx}px)`;
+      row.dataset.swiping = dx ? way : "";
+    });
+    row.addEventListener("pointerup", () => {
+      if (x0 == null) return;
+      const d = dx, w = row.offsetWidth, was = locked;
+      reset();
+      if (!was || Math.abs(d) < w / 3) return;
+      const b = row.querySelector(`[data-swipe="${d > 0 ? "go" : "back"}"]`);
+      if (b && !b.disabled) b.click();
+    });
+    row.addEventListener("pointercancel", reset);
   }
 
-  function running() {
-    const rs = S.tasks.filter(t => t.status === "running");
-    if (!rs.length) return null;
-    return h("section.sec", { id: "running", "aria-label": "Running now" },
-      h("div.sechead", h("h2", "Running now"), h("span.n", String(rs.length))),
-      h("div.list", rs.map(t => h("div.line",
-        h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`),
-        h("span.t", h("span.tt", t.title), t.progress ? h("span.o", { title: t.progress }, t.progress) : null),
-        h("span.when", t.started_at ? ago(t.started_at) : "")))));
+  const prioChip = (t) => (t && t.prio != null ? h("span.prio" + (Number(t.prio) <= 1 ? ".hi" : ""), `P${t.prio}`) : null);
+  const wsName = (t) => (t && t.workspace && t.workspace.name ? h("span.ws", t.workspace.name) : null);
+
+  function laneHead(key, title, n, extra) {
+    return h("div.lanehead", h("span.lanedot"), h("h2", title), h("span.n", { "data-zero": n ? null : "1" }, String(n)), extra ? h("span.grow") : null, extra || null);
+  }
+
+  function runCard(t) {
+    const stuck = STUCK_ST.includes(t.status);
+    return h("article.card.runcard" + (stuck ? ".stuck" : ""), { "data-id": String(t.id) },
+      h("div.cmeta", stuck ? h("span.dot.bad") : h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), prioChip(t), wsName(t),
+        h("span.grow"), h("span.when", stuck ? cap(t.status) : t.status === "planning" ? "planning" : t.started_at ? ago(t.started_at) : "")),
+      h("a.ctitle", { href: `#/task/${t.id}` }, t.title),
+      (stuck ? t.park_reason : t.progress) ? h("p.cstep", stuck ? t.park_reason : t.progress) : null);
+  }
+
+  // Up next: the dispatcher's line (t.pick); Move up and a drop set the operator's order with q line
+  async function moveTo(t, place) {
+    try { await api("/api/act", { action: "line", id: String(t.id), text: String(place) }); toast(`#${t.id} is now ${place === 1 ? "first" : "number " + place} in line.`); refresh(); }
+    catch (e) { toast(e.message); }
+  }
+  async function runNow(t, btn) {
+    btn.disabled = true;
+    try { await api("/api/act", { action: "now", id: String(t.id), text: "" }); toast(`#${t.id} starts now.`); refresh(); }
+    catch (e) { btn.disabled = false; toast(e.message); }
+  }
+  let dragged = null;
+  function nextCard(t, i) {
+    // the short reason on the card; the whole rule (off-hours, order, priority) in its tooltip
+    const after = (t.after || []).map(x => `#${x.id}`).join(" and ");
+    const why = t.held ? "On hold" : after ? `Starts after ${after} stops` : t.sched_wait ? "Waits for off-hours, or Run now" : "Starts when there's room";
+    const c = h("article.card.nextcard", { "data-id": String(t.id), draggable: t.held ? null : "true" },
+      h("div.cmeta", h("span.place", String(i + 1)), h("span.id", `#${t.id}`), prioChip(t), wsName(t)),
+      h("a.ctitle", { href: `#/task/${t.id}` }, t.title),
+      h("p.cstep", { title: t.sched_why || null }, why),
+      t.held ? null : h("div.actions",
+        i > 0 ? h("button.btn.text", { type: "button", onclick: () => moveTo(t, i) }, "Move up") : null,
+        h("button.btn.text", { type: "button", onclick: (e) => runNow(t, e.currentTarget) }, "Run now")));
+    if (!t.held) {
+      c.addEventListener("dragstart", e => { dragged = t; c.classList.add("dragging"); try { e.dataTransfer.setData("text/plain", String(t.id)); e.dataTransfer.effectAllowed = "move"; } catch (err) { /* fine */ } });
+      c.addEventListener("dragend", () => { dragged = null; c.classList.remove("dragging"); });
+    }
+    c.addEventListener("dragover", e => { if (dragged && dragged.id !== t.id) { e.preventDefault(); c.classList.add("over"); } });
+    c.addEventListener("dragleave", () => c.classList.remove("over"));
+    c.addEventListener("drop", e => { e.preventDefault(); c.classList.remove("over"); if (dragged && dragged.id !== t.id) moveTo(dragged, i + 1); });
+    return c;
+  }
+
+  function closedLines(away, closed) {
+    const lines = [];
+    for (const i of away) lines.push(h("div.line", h("span.mark.done"), h("span.id", `#${i.id}`),
+      h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title), i.outcome ? h("span.o", i.outcome) : null),
+      h("span.when", i.finished_at ? clock(i.finished_at) : "")));
+    for (const t of closed.slice(0, Math.max(0, DONE_MAX - away.length))) lines.push(h("div.line", h("span.mark.closed", icon("check")),
+      h("span.id", `#${t.id}`), h("span.t", h("a.tt", { href: `#/task/${t.id}` }, t.title)),
+      h("span.when", t.finished_at ? clock(t.finished_at) : "")));
+    return lines;
+  }
+
+  function board(rows, keepOpen) {
+    const tasks = S.tasks || [];
+    const needIds = new Set(rows.map(r => r.task).filter(x => x != null));
+    const running = [...tasks.filter(t => STUCK_ST.includes(t.status)), ...tasks.filter(t => RUN_ST.includes(t.status))];
+    const next = tasks.filter(t => NEXT_ST.includes(t.status) && !needIds.has(t.id))
+      .sort((a, b) => (!!a.held - !!b.held) || ((a.pick ?? 1e9) - (b.pick ?? 1e9)) || (a.id - b.id));
+    const away = S.away.items || [];
+    const awayIds = new Set(away.map(i => i.id));
+    const day0 = new Date(); day0.setHours(0, 0, 0, 0);
+    const closed = tasks.filter(t => t.status === "done" && !awayIds.has(t.id) && (t.finished_at || 0) >= day0.getTime() / 1000)
+      .sort((a, b) => (b.finished_at || 0) - (a.finished_at || 0));
+    const nClosed = away.length + closed.length;
+
+    let seen = null;
+    if (away.length) {
+      seen = h("button.btn.text", { type: "button", title: "The ones that finished while you were away" }, "Mark all seen");
+      seen.addEventListener("click", async () => {
+        seen.disabled = true;
+        try { await api("/api/seen", { ids: away.map(i => i.id) }); toast("Marked seen."); refresh(); }
+        catch (e) { seen.disabled = false; toast(e.message); }
+      });
+    }
+    const more = (n, label) => (n > 0 ? h("a.lanemore", { href: "#/tasks" }, `and ${n} more ${label}`) : null);
+    const quiet = (txt) => h("p.lanequiet", txt);
+    const counts = { needs: rows.length, run: running.length, next: next.length, done: nClosed };
+    const body = {
+      needs: rows.length ? h("div.list.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r))) : cleared(),
+      run: running.length ? h("div.cards", running.map(runCard)) : quiet("Nothing is running."),
+      next: next.length ? h("div.cards", next.slice(0, NEXT_MAX).map(nextCard), more(next.length - NEXT_MAX, "in line")) : quiet("Nothing waits to start."),
+      done: nClosed ? h("div.list.closed", closedLines(away, closed), more(nClosed - DONE_MAX, "closed today")) : quiet("Nothing closed yet today."),
+    };
+    const b = h("div.board", { "data-show": laneSel });
+    const tabs = h("div.lanetabs", { role: "tablist", "aria-label": "Lanes" }, LANES.map(([k, label, short]) =>
+      h("button.lanetab.lt-" + k, { type: "button", role: "tab", "aria-selected": String(k === laneSel), onclick: (e) => {
+        laneSel = k; b.dataset.show = k;
+        try { localStorage.setItem("varys.lane", k); } catch (err) { /* fine */ }
+        tabs.querySelectorAll("[role=tab]").forEach(x => x.setAttribute("aria-selected", String(x === e.currentTarget)));
+      } }, h("span.lanedot"), short || label, h("span.n", String(counts[k])))));
+    b.append(...LANES.map(([k, label]) => h(`section.lane.lane-${k}`, { "aria-label": label },
+      laneHead(k, label, counts[k], k === "done" ? seen : null), body[k])));
+    return [tabs, b];
   }
 
   function cleared() {
@@ -372,6 +495,7 @@
     renderNav(); renderStatus();
     if (route.page !== "docket") { const pg = pages[route.page]; if (pg && pg.state && S) pg.state(S); return; }
     const main = $("#main");
+    main.classList.add("docketpage");  // the board takes the panel's width
     if (!S) {
       main.replaceChildren(h("p.loading", offline ? "Can't reach Varys on this computer. Trying again…" : "Reading the docket…"));
       return;
@@ -391,11 +515,7 @@
       band(),
       window.V.phone ? window.V.phone.setupCard() : null,
       S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null,
-      h("section.sec", { "aria-label": "Your docket" },
-        h("div.sechead", h("h2", "Needs you"), rows.length ? h("span.n", String(rows.length)) : null),
-        rows.length ? h("div.list.docket", rows.map(r => keepOpen.get(r.key) || docketRow(r))) : cleared()),
-      finished(),
-      running()].filter(Boolean));
+      ...board(rows, keepOpen)].filter(Boolean));
   }
 
   // ---- toast ----

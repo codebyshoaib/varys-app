@@ -144,6 +144,75 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
 .cleared h3 { margin: 0; font: var(--type-item); }
 .cleared p { margin: 0; color: var(--ink-muted); font: var(--type-ui); font-weight: 400; }
 
+/* ---- the board (#22, option C "Lanes"): four lanes side by side; a phone shows one, picked with tabs ---- */
+.page.docketpage { max-width: none; }
+.lanetabs { display: none; }
+.board { display: grid; grid-template-columns: minmax(0, 1.45fr) repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.lane { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 8px; border: 1px solid var(--hair);
+  border-radius: var(--radius-panel); background: var(--wash); }
+.lanehead { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 4px; }
+.lanehead h2 { margin: 0; font: 600 12px/16px var(--font-ui); color: var(--ink); white-space: nowrap; }
+.lanehead .n { font: var(--type-meta); color: var(--ink-faint); }
+.lanehead .grow { flex: 1; }
+.lanedot { width: 7px; height: 7px; border-radius: 50%; background: var(--done); flex: none; }
+.lane-needs .lanedot, .lt-needs .lanedot { background: var(--signal); }
+.lane-run .lanedot, .lt-run .lanedot { background: var(--run); }
+.lane-next .lanedot, .lt-next .lanedot { background: var(--ink-muted); }
+.lane-needs .lanehead .n { font: var(--type-count); padding: 0 5px; border-radius: var(--radius-tag); background: var(--signal); color: var(--on-signal); }
+.lane-needs .lanehead .n[data-zero] { background: none; color: var(--ink-faint); padding: 0; }
+.lanequiet { margin: 0; padding: 4px 4px 6px; font: var(--type-meta); color: var(--ink-faint); }
+.lanemore { display: block; padding: 4px; font: var(--type-meta); color: var(--ink-faint); }
+
+/* cards: a decision row, a running task, a task in line */
+.lane .list { margin: 0; border: 0; display: flex; flex-direction: column; gap: 6px; }
+.lane .row, .card { border: 1px solid var(--hair-strong); border-radius: var(--radius-card); background: var(--surface); }
+.lane .row { grid-template-columns: minmax(0, 1fr) auto; padding: 9px 10px; touch-action: pan-y; }
+.lane .row .tag { grid-column: 1; grid-row: 1; }
+.lane .row .aux { grid-column: 2; grid-row: 1; justify-content: flex-end; }
+.lane .row .lead { grid-column: 1 / -1; grid-row: 2; flex-direction: column; gap: 2px; white-space: normal; }
+.lane .row h3 { white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 18px; }
+.lane .row .why { flex: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.lane .row .actions, .lane .row.stack .actions { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; margin-top: 4px; }
+.lane .row .more, .lane .row .err { grid-column: 1 / -1; }
+.lane .row:hover { background: var(--surface); border-color: var(--ink-faint); }
+.lane .row[data-swiping="go"] { background: var(--run-soft); border-color: var(--run); }
+.lane .row[data-swiping="back"] { background: var(--bad-soft); border-color: var(--bad); }
+.row .aux .id, .card .id { color: var(--ink-faint); }
+.cards { display: flex; flex-direction: column; gap: 6px; }
+.card { display: flex; flex-direction: column; gap: 5px; padding: 9px 10px; min-width: 0; }
+.cmeta { display: flex; align-items: center; gap: 7px; font: var(--type-meta); color: var(--ink-faint); min-width: 0; }
+.cmeta .grow { flex: 1; }
+.cmeta .ws { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-muted); }
+.cmeta .when { white-space: nowrap; }
+.cmeta .mark.run { display: flex; color: var(--run); }
+.cmeta svg.i { width: 12px; height: 12px; }
+.cmeta .place { min-width: 16px; text-align: center; font-weight: 600; color: var(--ink-muted); }
+.prio { font: 600 10.5px/14px var(--font-ui); padding: 0 4px; border: 1px solid var(--hair-strong); border-radius: var(--radius-tag); color: var(--ink-faint); }
+.prio.hi { border-color: var(--ink-muted); color: var(--ink); }
+.ctitle { font: var(--type-item); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.ctitle:hover { text-decoration: underline; }
+.cstep { margin: 0; font: var(--type-meta); color: var(--ink-muted); overflow-wrap: anywhere; }
+.runcard.stuck { border-color: var(--bad); }
+.nextcard[draggable="true"] { cursor: grab; }
+.nextcard.dragging { opacity: 0.5; }
+.nextcard.over { border-color: var(--ink); box-shadow: inset 0 2px 0 var(--ink); }
+.card .actions { justify-content: flex-start; }
+.card .btn { font: 400 11.5px/16px var(--font-ui); padding: 0 6px; }
+.lane .closed .line { grid-template-columns: 10px auto minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 6px 4px; border-bottom: 1px solid var(--hair); }
+.lane .closed .mark { padding-top: 5px; }
+.lane .closed .mark.closed { padding-top: 2px; }
+.lane .closed .line:last-of-type { border-bottom: 0; }
+.lane .closed .tt { white-space: normal; color: var(--ink-muted); text-decoration: none; overflow-wrap: anywhere; }
+.lane .closed .mark.done + .id + .t .tt { color: var(--ink); }
+.lane .closed .o { white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.line .mark.closed { color: var(--done); }
+
+@media (max-width: 1180px) {
+  .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .board { grid-template-rows: auto auto 1fr; }
+  .board .lane-needs { grid-row: span 3; }  /* Needs you on the left; the other three stacked beside it */
+}
+
 /* toast */
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: var(--surface);
   padding: 8px 14px; border-radius: var(--radius-sm); font: var(--type-ui); z-index: 20; max-width: calc(100vw - 32px); }
@@ -180,6 +249,22 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
   .tab[aria-current="page"] { color: var(--ink); font-weight: 600; }
   .tab .navcount { position: absolute; top: 1px; left: calc(50% + 5px); font-size: 10px; line-height: 14px; min-width: 15px; padding: 0 4px; border-radius: 7px; }
   .toast { bottom: 78px; }
+  /* the board: one lane at a time, picked with the tabs */
+  .lanetabs { display: flex; gap: 0; margin: 0 -14px; padding: 0 6px; border-bottom: 1px solid var(--hair); overflow-x: auto; }
+  .lanetab { display: flex; align-items: center; gap: 5px; padding: 10px 6px 9px; border: 0; border-bottom: 2px solid transparent;
+    background: none; color: var(--ink-muted); font: var(--type-ui); white-space: nowrap; cursor: pointer; }
+  .lanetab[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+  .lanetab .n { font: var(--type-meta); color: var(--ink-faint); }
+  .board { display: block; }
+  .board .lane { display: none; padding: 0; border: 0; background: none; }
+  .board[data-show="needs"] .lane-needs, .board[data-show="run"] .lane-run, .board[data-show="next"] .lane-next,
+  .board[data-show="done"] .lane-done { display: flex; }
+  .board .lanehead { display: none; }
+  .board[data-show="done"] .lane-done .lanehead { display: flex; }
+  .board[data-show="done"] .lane-done .lanehead h2, .board[data-show="done"] .lane-done .lanehead .n,
+  .board[data-show="done"] .lane-done .lanehead .lanedot { display: none; }
+  .lane .row { padding: 12px 12px; }
+  .lane .row .btn { height: 32px; padding: 0 12px; }
 }
 
 /* the phone's More list */
