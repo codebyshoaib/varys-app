@@ -414,12 +414,13 @@
   function timelineBlock(t, r) {
     const es = (t.timeline && t.timeline.entries) || [];
     if (!es.length) return null;
+    // newest first: the latest step sits at the top, where the eye lands (#17); "Waiting on you" is still the latest entry
     return side("Timeline", h("ol.task-tl", es.map((e, i) => {
       const waiting = r && i === es.length - 1 && /^Waiting on you/.test(e.title || "");
-      return h("li", { title: e.at ? new Date(e.at * 1000).toLocaleString("en-GB") : null },
+      return h("li", { title: e.at ? new Date(e.at * 1000).toLocaleString("en-GB") : null, "data-at": e.at || null },
         h("span.task-tlt", when(e.at)), h("span.task-tld" + (waiting ? ".you" : e.who === "you" ? "" : ".work")),
         h("span.task-tlx", h("span", e.title), e.why ? h("span.task-tlw", e.why) : null));
-    })));
+    }).reverse()));
   }
   function linksBlock(t) {
     const links = [];
@@ -562,7 +563,7 @@
     }
     if (!main.length) main.push(h("p.task-quiet", t.status === "inbox" ? "Nothing planned yet. Varys plans it when there's room, or press Just do it." : "Nothing more to show yet."));
     main.push(sayBox(t, isLive(t) ? `Tell the ${t.status === "planning" ? "planner" : "worker"} something; Varys passes it on at its next step.` : `Tell Varys about this task, like "also check the other region"`));
-    return [h("div.task-main", main), h("aside.task-aside", timelineBlock(t, r), linksBlock(t), sessionsBlock(p), detailsBlock(t))];
+    return [h("div.task-main", main), h("aside.task-aside", sessionsBlock(p), detailsBlock(t), linksBlock(t), timelineBlock(t, r))];
   }
 
   // ---- Session log ----

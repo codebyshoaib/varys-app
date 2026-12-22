@@ -231,6 +231,16 @@ try {
   await p.click('.task-tab:has-text("Overview")');
   await p.waitForSelector('.task-now');
   check('Overview says what it is doing now', /checking holidays/.test(await p.textContent('.task-now')));
+  // the side: Sessions and Details first, then Links, the timeline last, newest step at the top (#17, the operator, 22 Dec)
+  const aside = await p.evaluate(async () => ({
+    heads: [...document.querySelectorAll('.task-aside .task-sh')].map(h => h.textContent),
+    shown: [...document.querySelectorAll('.task-aside .task-tl li .task-tlx > span:first-child')].map(s => s.textContent),
+    api: ((await (await fetch('/api/task/10')).json()).timeline.entries).map(e => e.title),
+  }));
+  check('the side reads Sessions, Details, Links, then Timeline', JSON.stringify(aside.heads.filter(x => x !== 'Links')) === '["Sessions","Details","Timeline"]'
+    && (!aside.heads.includes('Links') || aside.heads.indexOf('Links') === 2), aside.heads);
+  check('the timeline shows the newest step first', aside.shown.length >= 2 && JSON.stringify(aside.shown) === JSON.stringify(aside.api.slice().reverse()), aside);
+  await shot(p, 'desk-task-overview-dark');
   check('a missing task says so', await (async () => { await p.goto(`http://localhost:${PORT}/v#/task/999`); return until(async () => /no task #999/i.test(await p.textContent('#main'))); })());
 
   // light theme screenshots
