@@ -218,10 +218,7 @@ This is one person's daily tool, published as it is. Expect rough edges.
   can break them.
 - Some internal names and folders still say `godfather`, from before the project was renamed.
 
-**Where it came from.** Varys began as a fork of an earlier orchestrator. The work from before this project's
-own first commit is here as a single commit.
-
-**Licence.** None chosen yet. Until there is one, you can read the code, but you don't have permission to reuse it. The
+**Licence.** Until there is one, you can read the code, but you don't have permission to reuse it. The
 bundled fonts have [their own licence](skills/varys/scripts/ui/fonts/OFL.txt). Varys Canvas is MIT.
 
 ## Development
