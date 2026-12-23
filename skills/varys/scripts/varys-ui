@@ -67,8 +67,11 @@ and on the phone.
   gzip                            text answers over 1.4 KB go compressed to a browser that asks (#215: the phone on mobile data)
   /api/chat/stream                Varys's chat as it is written (server-sent events: a row per text block, its state, and
                                   "queue" when a task or a decision changed: #215, the phone reads /api/m/state then)
-  POST /api/chat/answer           {sig, n | key}: press an option (or Enter / Esc) of the dialog Varys is stopped on (#453; the sig is the
-                                  one /api/chat gave in stuck.waiting: a different dialog on screen now is refused with 409)
+  POST /api/chat/answer           {sig, call?, n | key | all: [ids]}: press an option (or Enter / Esc) of the dialog Varys is stopped on, or
+                                  Yes to the listed calls of its batch (#453, #43; the sig is the one /api/chat gave in stuck.waiting:
+                                  a different dialog on screen now is refused with 409)
+  POST /api/prompt/answer         the same for any session of ours: {session, …} (#43: a worker's or planner's, from /api/state's prompts)
+  POST /api/prompt/seen           {session, sig}: a page on the screen shows this prompt (the phone needn't buzz)
   POST /api/chat/background       move the step Varys is running to the background (Ctrl+B; only while its screen offers it; 409 otherwise)
   POST /api/chat/interrupt        stop what Varys is doing (the call's "stop"); the conversation stays (opq_chat)
   /api/mic                        #36: who hears the chat's mic for this page: {engine: claude (this computer's dictation) | whisper, here, whisper}
@@ -333,7 +336,25 @@ def queue_sig(con) -> str:
     """#215: changes when a task or an open decision changes (the stream's "queue" event)."""
     a = con.execute("SELECT COALESCE(MAX(updated_at), 0), COUNT(*) FROM tasks").fetchone()
     b = con.execute("SELECT COALESCE(MAX(id), 0), COUNT(*) FROM needs WHERE status='open'").fetchone()
-    return f"{a[0]}:{a[1]}:{b[0]}:{b[1]}"
+    import opq_stuck
+    return f"{a[0]}:{a[1]}:{b[0]}:{b[1]}:{opq_stuck.prompts_sig()}"  # #43: a session came onto a prompt, or left it
+
+
+def prompt_rows(con) -> list[dict]:
+    """#43: the sessions on a prompt now as Needs you rows, first in the list: Varys's (key pvarys) and each task's."""
+    import opq_stuck
+    try:
+        up = opq_stuck.prompts(con)
+    except Exception:  # noqa: BLE001 — the board loads without them
+        return []
+    out = []
+    for p in up:
+        name = (opq.config().get("DISPLAY_NAME") or "Varys") if p["role"] == "godfather" else "The back office" if p["role"] == "backoffice" else p["title"] or p["session"]
+        out.append({"key": f"p{p['session']}", "task": p["task"], "need": None, "title": name, "status": "prompt", "kind": "prompt",
+                    "ask": p["text"], "risk": None, "meta": [], "primary": None, "steps": 0, "card": None, "cards": [], "preview": [],
+                    "touches": None, "yes_does": None, "undo": None, "prio": 0, "updated_at": opq.now() - p["since"], "text": p["prompt"],
+                    "prompt": {**p, "going": opq_stuck.batch(p["session"])}})
+    return out
 
 
 def manifest() -> dict:
@@ -748,6 +769,9 @@ def state() -> dict:
         d["pick"] = pick.get(d["id"])
     loose = [dict(n) for n in con.execute("SELECT id, session, category, action, created_at FROM needs WHERE status='open' AND task_id IS NULL")]
     nv = opq.needs_view(con)  # Needs you as decisions, one row per task (#43)
+    pr = prompt_rows(con)  # #43: a session waits on a prompt this minute: before everything else
+    asked = {r["task"] for r in pr if r["task"]}
+    nv["rows"] = pr + [r for r in nv["rows"] if r["task"] not in asked]
     nv["links"] = opq.link_map(con, [u for r in nv["rows"] for u in r["preview"]])
     events = [{**dict(e), "text": opq.event_text(e)}
               for e in con.execute("SELECT id, task_id, at, kind, actor, text FROM events WHERE kind<>'monitor-bo' ORDER BY id DESC LIMIT 60")]  # #389: back-office monitors stay out of the feed
@@ -909,6 +933,8 @@ def body_json(handler) -> dict:
 GZIP_TYPES = {"text/html", "text/javascript", "application/json", "text/css", "image/svg+xml", "application/manifest+json", "text/plain"}
 REMOTE_PAGES = {"/", "/index.html", "/m", "/m/", "/3d", "/2d", "/text"}  # #197: a phone's browser with no cookie of ours gets one on these
 DESK_ONLY_GET: set = set()
+# what only the operator does in the app: it counts as being here (#43, opq.app_used); a page's own polling doesn't
+USED_POST = {"/api/chat", "/api/act", "/api/slash", "/api/chat/answer", "/api/prompt/answer", "/api/chat/interrupt", "/api/seen"}
 DESK_ONLY_POST = {"/api/account", "/api/app", "/api/devices", "/api/ws", "/api/open-external"}
 # #263: adding a computer shows a join code (it must not travel) and revoking one is the desk's; a phone may pause one
 NODES_DESK_ONLY = ("add", "revoke", "cancel")  # #197: never from a phone (a phone may forget itself)
@@ -1142,16 +1168,55 @@ class Handler(BaseHTTPRequestHandler):
         r = do(id_)
         return self._json(r.pop("code", 200), r)
 
+    def _answer(self, con, session: str, body: dict) -> tuple[bool, str]:
+        """#43: the operator's own tap (or typed yes / no) on a prompt: {sig, call?, n | key | all: [ids]}. Recorded on the task
+        with what was answered."""
+        import opq_stuck
+        if not opq_stuck.watched(session):
+            return False, "not a session of Varys's"
+        n, ids = body.get("n"), body.get("all")
+        n = int(n) if isinstance(n, int) or str(n).isdigit() else None
+        ids = [str(x) for x in ids][:60] if isinstance(ids, list) else None
+        sig, key, call = str(body.get("sig") or ""), str(body.get("key") or "") or None, str(body.get("call") or "") or None
+        if session == opq.GODFATHER:
+            ok, why = opq_chat.adapter().answer(sig, n, key, call=call, ids=ids)
+        else:
+            ok, why = opq_stuck.answer_all(session, sig, ids) if ids else opq_stuck.answer(session, sig, n, key, call)
+        if ok:
+            t = con.execute("SELECT id FROM tasks WHERE session=? AND status IN ('running','planning')", (session,)).fetchone()
+            opq.event(con, t["id"] if t else None, "answered-prompt", why, "operator (phone)" if self.device else "operator")
+            if session == opq.GODFATHER:
+                flush_soon()  # a message that waited for this answer goes now
+        return ok, why
+
+    def _typed_answer(self, con, session: str, text: str, body: dict):
+        """#43: yes or no typed while a prompt is up answers it, when it can only mean that: the page showed this very prompt
+        (prompt: its sig) and it has one Yes and one No. (code, json), or None when it is a message like any other."""
+        import opq_stuck
+        w = (opq_stuck.look(session) or {}).get("waiting")
+        word = opq_stuck.typed(text) if w and not body.get("reply") else None
+        if not word:
+            return None
+        n = opq_stuck.choice(w, word)
+        if not n or str(body.get("prompt") or "") != w["sig"]:
+            return 409, {"ok": False, "pick": True, "error": "It is waiting on something only the terminal can answer." if w["kind"] == "unknown"
+                         else "Pick one above: a prompt is waiting, and it isn't clear which answer you mean."}
+        ok, why = self._answer(con, session, {"sig": w["sig"], "call": w["call"], "n": n})
+        if not ok:
+            return 409, {"ok": False, "pick": True, "error": f"Not answered: {why}."}
+        more = w["more"] if word == "yes" else 0
+        return 200, {"ok": True, "answered": word, "out": why + (f" {more} more like it {'waits' if more == 1 else 'wait'}." if more else "")}
+
     def _phone_post(self):
         """#197: notifications, the fingerprint and the call's "stop"."""
         body, con, dev = body_json(self), opq.db(), self.device
-        if self.path == "/api/chat/answer":  # #453: a button of the dialog Varys is stopped on: {sig, n} or {sig, key}
-            n = body.get("n")
-            ok, why = opq_chat.adapter().answer(str(body.get("sig") or ""), int(n) if isinstance(n, int) or str(n).isdigit() else None,
-                                                str(body.get("key") or "") or None)
-            if ok:
-                opq.event(con, None, "answered-prompt", why, "operator (phone)" if dev else "operator")
+        if self.path in ("/api/chat/answer", "/api/prompt/answer"):  # #453, #43: a button of the prompt a session is stopped on
+            session = opq.GODFATHER if self.path == "/api/chat/answer" else str(body.get("session") or opq.GODFATHER)
+            ok, why = self._answer(con, session, body)
             return self._json(200 if ok else 409, {"ok": ok, **({"out": why} if ok else {"error": why})})
+        if self.path == "/api/prompt/seen":
+            opq_push.seen(str(body.get("session") or opq.GODFATHER)[:80], str(body.get("sig") or "")[:20])
+            return self._json(200, {"ok": True})
         if self.path == "/api/chat/background":  # #453: "Move to background" beside the live step line
             ok, why = opq_chat.adapter().background()
             if ok:
@@ -1721,7 +1786,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": "forbidden"})
         if self.path == "/api/devices":  # #197: {action: unpair, id}, {action: test}
             return self._devices(self._body)
-        if self.path.startswith(("/api/push/", "/api/webauthn/")) or self.path in ("/api/chat/interrupt", "/api/chat/answer", "/api/chat/background"):  # #197, #453
+        if self.path in USED_POST or self.path.startswith("/api/task/"):  # #43: they are here, whichever window they use
+            opq.app_used(opq.db(), "phone" if self.kind == "remote" else "app")
+        if self.path.startswith(("/api/push/", "/api/webauthn/", "/api/prompt/")) or self.path in ("/api/chat/interrupt", "/api/chat/answer", "/api/chat/background"):  # #197, #453
             return self._phone_post()
         if self.path.startswith("/api/call/"):  # #307: the call's ears and voice through this computer
             return self._call_post()
@@ -1740,8 +1807,11 @@ class Handler(BaseHTTPRequestHandler):
             reply = body.get("reply")  # #297: what it answers, {role, at, text}: its header goes on the line before the words
             if reply is not None and not isinstance(reply, dict):
                 return self._json(400, {"error": "a reply is the message it answers: {role, at, text}"})
-            text = opq_chat.with_reply(text, reply)
             con = opq.db()
+            r = self._typed_answer(con, opq.GODFATHER, text, body)
+            if r:
+                return self._json(*r)
+            text = opq_chat.with_reply(text, reply)
             if self.kind == "remote":  # #197: Varys's replies reach the phone for a while after this
                 opq.kv_set(con, "phone_chat_at", opq.now())
             sd = opq_app.shutdown_state(con)
@@ -1758,6 +1828,12 @@ class Handler(BaseHTTPRequestHandler):
                     m = opq_app.outbox_add(con, text)
                     return self._json(202, {"ok": True, "queued": True, "id": m["id"],
                                             "why": "something is half-typed in Varys's prompt at the desk; it goes once that's sent or cleared"})
+                import opq_stuck
+                if opq_stuck.waiting(opq.GODFATHER):  # #43: said, never silently queued: typing it in would answer the prompt
+                    m = opq_app.outbox_add(con, text)
+                    flush_soon()
+                    return self._json(202, {"ok": True, "queued": True, "id": m["id"], "prompt": True,
+                                            "why": "Varys is waiting on your answer above. This goes to it right after."})
             # Down, starting or shut down: it waits (#51), and a stopped Varys is started (not a shut-down one)
             m = opq_app.outbox_add(con, text)
             why = "shut down: it goes out once you start Varys"
@@ -1779,6 +1855,10 @@ class Handler(BaseHTTPRequestHandler):
             reply = body.get("reply")  # #297: a line of its chat it answers; a shorter quote (one line on Varys's list)
             if reply is not None and not isinstance(reply, dict):
                 return self._json(400, {"error": "a reply is the message it answers: {role, at, text}"})
+            t = opq.db().execute("SELECT session FROM tasks WHERE id=? AND status IN ('running','planning')", (int(m.group(1)),)).fetchone()
+            r = self._typed_answer(opq.db(), t["session"], text, body) if t and t["session"] else None  # #43: its own prompt
+            if r:
+                return self._json(*r)
             text = opq_chat.with_reply(text, reply, opq_chat.REPLY_TASK_MAX)
             if not opq.db().execute("SELECT 1 FROM tasks WHERE id=?", (int(m.group(1)),)).fetchone():
                 return self._json(404, {"error": "no such task"})

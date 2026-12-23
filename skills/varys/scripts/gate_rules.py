@@ -767,6 +767,38 @@ SEND_SCRIPT = re.compile(r"(^|/)(send|broadcast|announce|notify)([-_.][\w.-]*)?\
 DONE_CATEGORY = "done-approval"  # #374: not a step anyone approves for a session: the gate says so and q-gate never lets an approval through
 
 
+PROMPT_CATEGORY = "prompt-answer"  # #43: a Yes or No on a session's prompt is the operator's own tap; never approved for a session either
+_OURS = re.compile(r"^=?(?:varys(?:-back|-publish\w*)?|[pq]\d+-[\w-]+)(?::.*)?$")
+_APP_POST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):(?P<port>\d+)/api/(?:act|slash|chat|chat/answer|prompt/answer|task/\d+/say)(?![\w/])")
+_ANSWER_CODE = re.compile(r"\bimport\b[^\n]*\b(?:opq_stuck|opq_chat|sessions|sessions_herdr|sessions_bg)\b")
+_ANSWER_CALL = re.compile(r"\.(?:answer|answer_all|_press|keys)\(|\bsessions\w*\.type\(")
+
+
+def prompt_rule(cmd: str, body: str) -> Verdict:
+    """#43: no session presses keys in another (or its own) session's terminal, or posts to the running dashboard as the
+    operator: that is how a prompt meant for them would be answered. A throwaway dashboard on another port, and anything inside
+    tests/sandbox.sh, is a test's own."""
+    if "sandbox.sh" in body:
+        return ALLOW
+    port = str(_settings().get("UI_PORT") or "8775")
+    for seg in segments(body):
+        w = unwrap(words(seg))
+        if not w:
+            continue
+        exe = os.path.basename(w[0])
+        if exe == "tmux" and any(x in ("send-keys", "send", "paste-buffer", "pasteb") for x in w[1:]) \
+                and any(_OURS.match(w[i + 1]) for i, x in enumerate(w[:-1]) if x == "-t"):
+            return op(PROMPT_CATEGORY, "typing into one of Varys's sessions could answer a prompt meant for the operator")
+        if exe == "herdr" and any(x in ("send-keys", "send-text", "run") for x in w[1:]):
+            return op(PROMPT_CATEGORY, "typing into one of Varys's sessions could answer a prompt meant for the operator")
+        m = _APP_POST.search(seg)
+        if m and m["port"] == port and exe in ("curl", "wget", "http", "https", "xh") and is_post(seg):
+            return op(PROMPT_CATEGORY, "a post to the dashboard speaks as the operator")
+    if re.search(r"\bpython3?\b", body) and _ANSWER_CODE.search(cmd) and _ANSWER_CALL.search(cmd):
+        return op(PROMPT_CATEGORY, "code that presses keys in Varys's sessions could answer a prompt meant for the operator")
+    return ALLOW
+
+
 def q_args(w: list[str]) -> list[str] | None:
     """The arguments of a q command (`q …`, or `python3 …/q …`), else None."""
     if not w:
@@ -1039,6 +1071,9 @@ def bash_rule(cmd: str, cwd: str, depth: int = 0) -> Verdict:
         return op("money", "a payment-provider API call that changes something")
     if "gate-breakglass" in flat:
         return op("machine", "the gate's break-glass file is the operator's to set")
+    v = prompt_rule(cmd, body)
+    if v.decision == "operator":
+        return v
     docs = heredocs(cmd)
     d = cwd
     verdicts = []

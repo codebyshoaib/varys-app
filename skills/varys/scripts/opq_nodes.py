@@ -375,6 +375,8 @@ def hello(con, row, payload: dict, cfg: dict | None = None, assign: bool = True)
 def _watch(con, cfg: dict, x, s: dict, name: str, reply: dict):
     """What the tick does for a session here, for one on a node: past its size's hours, park it and stop it; idle past
     IDLE_NUDGE_MIN without reporting, one nudge (typed with the next hello); no reaction in IDLE_GIVEUP_MIN, park it."""
+    if s.get("status") == "waiting":
+        return  # #43: on a prompt only the operator can answer (on that computer): not idle, not over its time
     t = opq.now()
     limit = {k: float(v) for k, v in opq.kv_list(cfg.get("MAX_HOURS") or "S=1.5,M=4,L=12").items()}.get(x["size"] or "M", 4)
     hours = (t - (x["started_at"] or t)) / 3600

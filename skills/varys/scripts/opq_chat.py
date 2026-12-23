@@ -13,7 +13,7 @@ An adapter is:
   live()           #312: the reply being written now, {mid, text (masked, so far), final, at, pieces}, or None
   stuck()          #453: {"waiting": {prompt, options, …}} when Varys is stopped on a dialog only the operator can pass,
                    {"working": {doing, secs}} when it has been busy a long while, else None
-  answer(sig, n, key)  press an option (or Enter / Esc) of that dialog: (ok, what was pressed or why not)
+  answer(sig, n, key, call, ids)  press an option (or Enter / Esc) of that dialog, or Yes to the listed calls (ids): (ok, what / why not)
   background()     #453: move the step that is running to the background (Ctrl+B, as the screen's hint says): (ok, what / why not)
 
 One implementation today, claude-code-tmux: Claude Code in the background session `varys`, read from its conversation file
@@ -139,9 +139,10 @@ class ClaudeCodeTmux:
         import opq_stuck
         return opq_stuck.look(opq.GODFATHER, status=status)
 
-    def answer(self, sig: str, n: int | None = None, key: str | None = None) -> tuple[bool, str]:
+    def answer(self, sig: str, n: int | None = None, key: str | None = None, call: str | None = None,
+               ids: list | None = None) -> tuple[bool, str]:
         import opq_stuck
-        return opq_stuck.answer(opq.GODFATHER, sig, n, key)
+        return opq_stuck.answer_all(opq.GODFATHER, sig, ids) if ids else opq_stuck.answer(opq.GODFATHER, sig, n, key, call)
 
     def background(self) -> tuple[bool, str]:
         import opq_stuck

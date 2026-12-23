@@ -12,7 +12,8 @@ import { realpathSync as _rp } from 'node:fs'; import { userInfo as _ui } from '
 //   a card's Approve plan approves the task (q)
 //   busy: the step it is in with Stop; Stop sends Escape to the session (an interrupt)
 //   the reply as it is written (the stream's "live"): a bubble that grows, "writing…", then the reply
-//   a dialog Varys waits on (stubbed /api/chat stuck): its options as buttons, a press POSTs {sig, n} to /api/chat/answer
+//   a dialog Varys waits on (stubbed /api/chat stuck): Yes and No as buttons (never "don't ask again"), a press POSTs {sig, n}
+//     to /api/prompt/answer (the card itself: v_prompt_ui.mjs)
 //   the scroll: follows at the bottom; scrolled up it stays put and a pill says there is more
 //   the limits (#25, concept 3): two rings left of Send for Varys's account, 5-hour then week; grey, amber from 70%, red
 //     from its stop line; hover (or a tap) opens the numbers and when they reset; no reading, no rings
@@ -214,17 +215,18 @@ try {
   // a dialog Varys waits on (the screen can't be faked here: /api/chat's stuck is stubbed, the answer too)
   const answers = [];
   const W = { waiting: { sig: 'sig-1', kind: 'dialog', question: 'Do you want to proceed?', prompt: 'Bash command\n\n rm -rf build\n\nDo you want to proceed?',
-    options: [{ n: 1, label: 'Yes', selected: true }, { n: 2, label: "Yes, and don't ask again", selected: false }, { n: 3, label: 'No (esc)', selected: false }],
+    options: [{ n: 1, label: 'Yes', selected: true, role: 'yes' }, { n: 2, label: "Yes, and don't ask again", selected: false, forever: true }, { n: 3, label: 'No (esc)', selected: false, role: 'no' }],
+    text: 'Do you want to proceed?', call: null, batch: [], more: 0,
     selected: 1, hint: 'Esc to cancel', keys: ['Enter', 'Escape'], since: 42 } };
   await p.route(/\/api\/chat(\?.*)?$/, async (r) => { if (r.request().method() !== 'GET') return r.continue(); const j = await (await r.fetch()).json(); j.stuck = W; j.state = 'busy'; return r.fulfill({ json: j }); });
-  await p.route(/\/api\/chat\/answer$/, (r) => { answers.push(JSON.parse(r.request().postData() || '{}')); return r.fulfill({ json: { ok: true, out: 'option 2' } }); });
+  await p.route(/\/api\/prompt\/answer$/, (r) => { answers.push(JSON.parse(r.request().postData() || '{}')); return r.fulfill({ json: { ok: true, out: 'option 3' } }); });
   check('a dialog: Varys waits on you, the question, its options', await until(async () => await p.isVisible('.chat-ask') && /Do you want to proceed/.test(await p.innerText('.chat-ask'))
-    && (await p.locator('.chat-ask button[data-opt]').count()) === 3), await p.innerText('.chat-ask').catch(() => ''));
+    && (await p.locator('.chat-ask button[data-opt]').count()) === 2), await p.innerText('.chat-ask').catch(() => ''));
   check('… the state says waiting on you', /Waiting on you/.test(await p.innerText('.chat-status')));
   await shot(p, 'desk-dark-ask');
-  await p.click('.chat-ask button[data-opt="2"]');
-  check('an option POSTs {sig, n} to /api/chat/answer', await until(() => answers.length === 1) && answers[0].sig === 'sig-1' && answers[0].n === 2, answers);
-  await p.unroute(/\/api\/chat\/answer$/); await p.unroute(/\/api\/chat(\?.*)?$/);
+  await p.click('.chat-ask button[data-opt="3"]');
+  check('an option POSTs {sig, n} to /api/prompt/answer', await until(() => answers.length === 1) && answers[0].sig === 'sig-1' && answers[0].n === 3, answers);
+  await p.unroute(/\/api\/prompt\/answer$/); await p.unroute(/\/api\/chat(\?.*)?$/);
   check('the dialog goes when the screen does', await until(async () => !(await p.isVisible('.chat-ask'))));
 
   // a card's link opens the task page

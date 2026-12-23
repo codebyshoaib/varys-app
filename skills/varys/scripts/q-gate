@@ -118,6 +118,16 @@ def need_template(task, category):
     return opq.need_template(task, category)
 
 
+def operator_here() -> str:
+    """Why the operator counts as being here, '' when they are away (or it can't be told: then say away, as before)."""
+    try:
+        import opq
+        yes, why = opq.here()
+        return why if yes else ""
+    except Exception:  # noqa: BLE001 — only the words of a refusal hang on it
+        return ""
+
+
 def describe(tool, inp):
     if tool in ("Bash", "Monitor"):
         return (inp.get("command") or "")[:400]
@@ -164,9 +174,14 @@ def main():
     if tool == "AskUserQuestion":
         rec.update(decision="deny", category="question")
         log(rec)
-        msg = ("The operator is away and nobody will answer questions in this session. Decide it yourself with "
-               "your best judgement and write the assumption into your report. If it truly can't be decided "
-               "without them, " + (f"run: q park {task} \"<why you ask, 30 words>\" --ask \"<the question, 10 words>\" "
+        around = operator_here() if os.environ.get("OPQ_ROLE") == "godfather" else None
+        if around:  # #43: Varys's session always counts as unattended; the operator may be right there in its chat
+            msg = (f"The operator is here ({around}), and this tool's box doesn't reach them well. Ask it in the chat, in plain words, as your "
+                   "reply: the question, your recommendation first, and stop there.")
+        else:
+            msg = ("The operator is away and nobody will answer questions in this session. Decide it yourself with "
+                   "your best judgement and write the assumption into your report. If it truly can't be decided "
+                   "without them, " + (f"run: q park {task} \"<why you ask, 30 words>\" --ask \"<the question, 10 words>\" "
                                    "--option \"<your recommendation>\" --option \"<the other answer>\" [--details-file <the full context>] and stop."
                                    if task else "say so plainly in your last message, with your recommendation, and stop there."))
         if role == "pretool":
@@ -191,6 +206,14 @@ def main():
         msg = (f"Blocked: only the operator says a task is done or sends it back from Done? ({v.reason}). Never run it, and "
                "never with OPQ_ROLE changed. A task you finish with q done waits for them on the board; to put one to "
                "them: q front \"Done? #N: <the outcome, one line>\" --task N")
+        rec.update(decision="deny", category=v.category, reason=v.reason, verdict=v.decision)
+        log(rec)
+        if role == "pretool":
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": msg}})
+        out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}})
+    if v.decision == "operator" and v.category == gate_rules.PROMPT_CATEGORY:  # #43: nor this one
+        msg = (f"Blocked: {v.reason}. A prompt in a session is answered by the operator's own tap or words in the app, where it shows by "
+               "itself within seconds. Never answer one, yours or another session's; leave it and carry on with what doesn't need it.")
         rec.update(decision="deny", category=v.category, reason=v.reason, verdict=v.decision)
         log(rec)
         if role == "pretool":
@@ -225,7 +248,14 @@ def main():
                "Then carry on with the rest of the task and finish with q done. The operator approves with "
                f"`q approve {task}` and you'll be resumed to do it.")
     else:
-        msg = (f"The operator is away, and only they decide this ({v.category}: {v.reason}). Don't retry it or reach the "
+        # #43: Varys's own session is always "unattended", so this said "away" to an operator typing in its chat. Whether they
+        # are here changes only the words: the step is blocked and listed for them either way
+        around = operator_here()
+        msg = (f"Only the operator decides this ({v.category}: {v.reason}), and they are here ({around}). It is now listed under Needs you "
+               "in the app with an Approve button. Tell them in one line what it is and that the button is there; don't retry it or reach "
+               "the same effect another way until they have approved it, by that button or in their own words (`q approve --need <n>`)."
+               if around else
+               f"The operator is away, and only they decide this ({v.category}: {v.reason}). Don't retry it or reach the "
                "same effect another way. Finish whatever else you can, and end your last message with exactly what's "
                "waiting for them and the command to run. It's been listed for them in `q needs`; once they approve it "
                "(`q approve --need <n>`) this session may do it for 3 hours.")

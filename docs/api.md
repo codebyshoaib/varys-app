@@ -376,8 +376,8 @@ Varys's conversation, the last 150 rows, and what goes with it.
 - `links`: `{url: title}` for the links in the lines.
 - `office`: what the back office did meanwhile (a folded row between turns).
 - `queued`: messages Claude Code holds for Varys and hasn't read yet.
-- `stuck`: `null`, `{"waiting": {prompt, question, options: [{n, label, selected}], selected, hint, keys, kind, sig, since}}`
-  (a dialog only the operator can pass) or `{"working": {doing, secs, tool_s, turn_s}}` (busy a long while).
+- `stuck`: `null`, `{"waiting": <prompt>}` (a dialog only the operator can pass, see
+  [prompts](#post-apipromptanswer)) or `{"working": {doing, secs, tool_s, turn_s}}` (busy a long while).
 - `activity`: `{label, name, secs, n}`: the step running now, while busy.
 - `outbox[]`: messages waiting to go (Varys down or starting).
 - `dash[]`: answers of slash commands, kept as chat rows (see `/api/slash`).
@@ -399,6 +399,12 @@ Responses *(from the code)*:
 {"ok": true, "queued": true, "id": 3, "why": "Varys is starting"}
 ```
 
+While Varys is on a prompt (#43) send `"prompt": "<stuck.waiting.sig>"` too, the prompt the page shows. Then a text that is only
+yes or no answers it: `200 {"ok": true, "answered": "yes", "out": "Yes: …"}`. When that isn't clear (a question, another prompt by
+now, no `prompt` sent): `409 {"ok": false, "pick": true, "error": "Pick one above: …"}`, nothing is queued. Any other text:
+`202 {"ok": true, "queued": true, "prompt": true, "why": "Varys is waiting on your answer above. This goes to it right after."}`.
+`POST /api/task/<id>/say` does the same for the task's own session.
+
 `200`: handed to Varys. Look for a `you` row with that text from `at` on (use `?since=` on `/api/chat`).
 `202`: kept in the outbox. `why` is `"Varys is starting"`, `"shut down: it goes out once you start Varys"`, or the
 half-typed prompt case. A stopped Varys is started by this call (not a shut-down one).
@@ -414,12 +420,25 @@ Cancels a message waiting in the outbox. Request: `{"id": 3}`.
 
 #### `POST /api/chat/answer`
 
-Presses an option, or Enter or Esc, on the dialog Varys is stopped on. Request: `{"sig": "<stuck.waiting.sig>", "n": 2}`
-or `{"sig": "…", "key": "enter" | "escape"}`.
+`POST /api/prompt/answer` for Varys's own session.
 
-`200 {"ok": true, "out": "option 2: Yes, and don't ask again"}`.
+#### `POST /api/prompt/answer`
+
+Answers the prompt a session is stopped on (#43). Request: `{"session": "q7-tidy", "sig": "<its sig>", "call": "<its call>", "n": 2}`,
+or `"key": "enter" | "escape"` in place of `n`, or `"all": ["<batch id>", …]`: Yes to those calls, each on its own prompt.
+
+A prompt (`needs_view.rows[]` of kind `prompt` has it as `prompt`, with `session`, `role`, `task`): `{kind: "dialog" | "keys" | "unknown", text
+(what it wants, in plain words), code (a command, word for word), question, prompt (the whole text, masked), options: [{n, label, desc, role:
+"yes" | "no" | null, box: null | true | false, forever, selected}], keys, sig, call, batch: [{id, text}], more, going: null | {left, of}, since}`.
+An option with `forever` ("don't ask again") is refused. `unknown`: only its last lines are known, and only the terminal can answer.
+
+`200 {"ok": true, "out": "Yes: Delete the page “Plan” from claude.ai. Can't be undone."}`.
 `409 {"ok": false, "error": "the prompt has changed: look at it again"}` (or `"Varys isn't running"`,
 `"Varys is no longer waiting on a prompt"`, `"the prompt has no option 4"`, `"this prompt doesn't take Esc"`).
+
+#### `POST /api/prompt/seen`
+
+A page says a prompt is in front of someone, so the phone isn't rung for it for a minute. Request: `{"session": "…", "sig": "…"}`. `200 {"ok": true}`.
 
 #### `POST /api/chat/background`
 

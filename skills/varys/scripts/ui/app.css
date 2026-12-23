@@ -235,6 +235,8 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
 .ctitle:hover { text-decoration: underline; }
 .cstep { margin: 0; font: var(--type-meta); color: var(--ink-muted); overflow-wrap: anywhere; }
 .runcard.stuck { border-color: var(--bad); }
+.runask { color: var(--ink); }
+.runask::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--signal); vertical-align: middle; }  /* its session is on a prompt (#43) */
 .nextcard.dragging { cursor: grabbing; }
 .nextcard.dragging { opacity: 0.5; }
 .nextcard.over { border-color: var(--ink); box-shadow: inset 0 2px 0 var(--ink); }

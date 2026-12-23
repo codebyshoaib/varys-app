@@ -269,6 +269,8 @@ def tend_sessions(con, cfg, usage_by_acct):
                     opq.event(con, t["id"], "requeued", f"{who} session ended without reporting", "dispatcher")
                 log(f"#{t['id']} {who} {name} gone without reporting; requeued to resume")
             continue
+        if on_prompt(con, t, s):
+            continue  # #43: it waits for the operator's Yes or No, shown in the app: not idle, not over its time, not dead
         if s and s.get("status") == "starting" and opq.now() - (t["started_at"] or 0) > 240:
             log(f"#{t['id']} {name} never came up; restarting it")
             if not DRY:
@@ -333,6 +335,30 @@ def tend_sessions(con, cfg, usage_by_acct):
                            f"Its steps: q show {t['id']} (session {name} on account {acct}; don't open a copy with /resume). Then q answer {t['id']} \"…\" to resume it, or q drop {t['id']}.")
                 opq.event(con, t["id"], "parked", why, "dispatcher")
     close_leftovers(con, up)
+
+
+def on_prompt(con, t, s) -> bool:
+    """#43: the session stands on a prompt only the operator can answer (23 Dec: a worker on a delete prompt was nudged, then
+    parked after 35 minutes, and the prompt was gone). The app shows it, so it is left alone, and the time it stands there
+    doesn't count against its size's hours."""
+    key = f"prompt_wait:{t['id']}"
+    was = float(opq.kv_get(con, key, 0) or 0)
+    up = False
+    if (s or {}).get("status") != "busy":
+        import opq_stuck
+        opq_stuck.forget(t["session"])
+        up = opq_stuck.waiting(t["session"])
+    if DRY:
+        return up
+    if up:
+        if not was:
+            log(f"#{t['id']} {t['session']} is on a prompt only the operator can answer; left alone")
+        elif t["started_at"]:
+            opq.update(con, t["id"], started_at=t["started_at"] + max(0.0, opq.now() - was))
+        opq.kv_set(con, key, opq.now())
+    elif was:
+        opq.kv_set(con, key, 0)
+    return up
 
 
 def close_leftovers(con, up):
@@ -490,7 +516,14 @@ def enforce_limits(con, cfg, usage_by_acct):
             continue
         for t in live_tasks(con):
             if t["session_account"] == a["name"]:
+                if waits_on_prompt(t):
+                    continue  # #43: it uses nothing while it waits, and the pause would answer the prompt with Esc
                 pause(con, t, pol["why"])
+
+
+def waits_on_prompt(t) -> bool:
+    import opq_stuck
+    return opq_stuck.waiting(t["session"])
 
 
 def enforce_machine(con, cfg, res, rules=None):
@@ -507,6 +540,7 @@ def enforce_machine(con, cfg, res, rules=None):
     if not live:
         return
     order = opq.pause_order(live)
+    order = [t for t in order if not waits_on_prompt(t)] or order  # #43: one waiting on the operator's Yes or No goes last
     low = [t for t in order if not opq.kept_back(t)]
     kept = [t for t in order if opq.kept_back(t)]
     if rule["key"] == "stall_pause":
@@ -631,7 +665,8 @@ def _ensure_godfather(con, cfg, force: bool) -> dict | None:
     s = opq.claude_in(GF)
     if s and s.get("status") == "starting":
         created = sessions.created(GF)
-        if created and opq.now() - created > 180:
+        import opq_stuck
+        if created and opq.now() - created > 180 and not opq_stuck.waiting(GF):  # #43: a prompt at startup shows in the app
             log(f"Varys: stuck at startup for 3+ min; its screen:\n{pane_tail(GF)}")
             if not DRY:
                 sessions.close(GF)

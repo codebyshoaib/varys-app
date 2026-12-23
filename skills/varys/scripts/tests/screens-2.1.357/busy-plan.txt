@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /srv/proj
+
+
+❯ RUN:plan@/srv/proj
+  ⎿  Error: The user was not shown your plan: this tool shows them the plan file, not a plan in its input, and there is no file at
+     /tmp/claude-1000/s/510520874763/scratchpad/cc/run-plan3-plan/home/.claude/plans/run-plan-tmp-claude-1000-s-510520874763-graceful-dream.md. Write the whole plan to that file, then call this tool again. If you can't write
+     files, give the plan in your reply, then call this tool with no input.
+
+● Updated plan
+  ⎿  /plan to preview
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+· Bootstrapping… (11s · ↓ 880 tokens)
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── q42-save ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle) · esc to interrupt

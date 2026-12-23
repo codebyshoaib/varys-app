@@ -174,9 +174,9 @@ DEFAULTS = {
     # (a locked screen counts as away straight away).
     "AWAY_AFTER_MIN": "60",
     # #453: Varys's own session stuck. Minutes busy before the chat says "working: …" and how long a dialog it can't pass
-    # itself stands (seconds) before the phone is told when you're away.
+    # itself stands (seconds) before the phone is told, when no open page shows it (#43: any session's, at once).
     "STUCK_WORK_MIN": "3",
-    "STUCK_PUSH_AFTER": "30",
+    "STUCK_PUSH_AFTER": "4",
     "MAX_LAUNCH_PER_TICK": "2",
     # Off-hours: approved work starts by itself only inside this window (local time, HH:MM-HH:MM; it
     # may cross midnight; equal ends mean all day): the operator's priorities first, then the rest by
@@ -2734,8 +2734,36 @@ def last_prompt_at() -> float:
     return t
 
 
+APP_KEY = "operator_app_at"   # when the operator last did something in the app: a message, an answer, a button
+
+
+def app_used(con, via: str = "app"):
+    """#43: a message or a tap in the app (this computer's or the phone's) is the operator being there, as much as a prompt
+    typed in a terminal; also when the message only waits in the outbox. Written at most every 20 s."""
+    if now() - app_at(con)[0] > 20:
+        kv_set(con, APP_KEY, f"{now():.0f} {via}")
+
+
+def app_at(con=None) -> tuple[float, str]:
+    at, _, via = str(kv_get(con or db(), APP_KEY) or "0").partition(" ")
+    try:
+        return float(at), via or "app"
+    except ValueError:
+        return 0.0, "app"
+
+
+def here(con=None, mins: float = 15) -> tuple[bool, str]:
+    """Can the operator answer now, at the desk or on the phone? (yes, why). Only for how something is worded and where it is
+    shown: it never decides whether a step is allowed."""
+    at, via = app_at(con)
+    if now() - at < mins * 60:
+        return True, "used the phone app just now" if via == "phone" else "used the app just now"
+    state, why = presence()
+    return state == "present", why
+
+
 def presence() -> tuple[str, str]:
-    """('away'|'present', why). `q away` / `q back` override until they expire."""
+    """('away'|'present', why), at this computer. `q away` / `q back` override until they expire."""
     try:
         o = json.loads((STATE_DIR / "presence.json").read_text())
         if o.get("until", 0) > now():
@@ -2748,7 +2776,11 @@ def presence() -> tuple[str, str]:
     hid = plat.idle_seconds()  # macOS: no lock signal, but keyboard and mouse idle time
     if hid is not None and hid / 60 > float(config()["AWAY_AFTER_MIN"]):
         return "away", f"no keyboard or mouse for {int(hid / 60)} min"
-    last = last_prompt_at()
+    try:
+        used = app_at()[0]
+    except sqlite3.Error:
+        used = 0.0
+    last = max(last_prompt_at(), used)
     if not last:
         return "away", "no prompt typed yet"  # a fresh install: no history on any account
     idle_min = (now() - last) / 60
@@ -2960,12 +2992,17 @@ def type_into(session: str, text: str, check_box: bool | None = None) -> bool:
     with portable.locked(STATE_DIR / "type.lock"):
         if (session == GODFATHER if check_box is None else check_box) and prompt_box(session):
             return False
-        if session == GODFATHER:  # #453: on a dialog the first characters typed would answer it: it waits for the operator
-            import opq_stuck
-            if opq_stuck.waiting(session):
-                return False
+        # #453, #43: on a prompt the Enter that sends a message would answer it: it waits for the operator. Any session: a
+        # nudge typed into a worker's delete prompt (23 Dec) was one Enter from choosing for them
+        import opq_stuck
+        if opq_stuck.waiting(session):
+            return False
+        opq_stuck.send_held(session)
         sessions.type(session, text, paste=True)
         time.sleep(0.8)
+        if opq_stuck.waiting(session):  # one came up meanwhile: this Enter would press its marked option. The words sit in the
+            opq_stuck.hold(session)     # prompt box; they are sent once the operator has answered
+            return True
         sessions.keys(session, "C-m")
         time.sleep(0.3)
     return True
@@ -4257,6 +4294,9 @@ def task_timeline(con, tid) -> dict:
             n = int(m.group(1)) if m else 0
             add(e, "you", f"You approved {n} steps" if n > 1 else "You approved the step" if n == 1 else "You approved the steps",
                 "" if m else _cut_words(mask(text), 12))
+        elif k == "answered-prompt":  # #43: "Yes: Delete the page …"
+            word, _, what = text.partition(": ")
+            add(e, "you", f"You said {_cut_words(mask(word), 4)}", _cut_words(mask(what), 14))
         elif k == "declined":
             add(e, "you", "You declined", _cut_words(mask(text), 12))
         elif k == "dropped":
@@ -5153,6 +5193,8 @@ def godfather_chat_payload(limit: int = 150, since: str | None = None) -> dict:
         try:
             import opq_stuck
             out["stuck"] = opq_stuck.look(GODFATHER, status=gf.get("status") or "starting")
+            if out["stuck"] and out["stuck"].get("waiting"):
+                out["stuck"]["waiting"]["going"] = opq_stuck.batch(GODFATHER)  # an allow-all on its way: {left, of}
         except Exception:  # noqa: BLE001 — never lose the chat over a screen that can't be read
             out["stuck"] = None
     out["activity"] = godfather_activity(p, gf.get("status") if gf else None)  # #453: the step running now, for the line under the chat

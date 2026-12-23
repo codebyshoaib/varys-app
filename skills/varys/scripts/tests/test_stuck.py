@@ -9,7 +9,7 @@
   look           {waiting} with how long it has stood; {working} only past STUCK_WORK_MIN; nothing when idle
   a real pane    a session on a dialog: the chat's payload says so (stuck.waiting), POST /api/chat/answer presses the option (a
                  sig of another dialog is refused, 409), the stream sends "stuck", a typed message is NOT typed into it
-  the phone      one notification per prompt, after STUCK_PUSH_AFTER seconds, only when away; again for the next prompt
+  the phone      one notification per prompt, at once, unless a page on a screen shows it; not again for the rest of a batch
 Run: tests/sandbox.sh python3 tests/test_stuck.py (tests/run-unit.sh runs it in a sandbox)."""
 from __future__ import annotations
 import os as _o, pwd as _pw, sys as _s  # #430 home guard: tests write fake logins under HOME, so never a real one
@@ -176,18 +176,11 @@ check("look: a dialog and a long tool: the dialog says it", "waiting" in S.look(
 
 # ── a session on a real dialog ──
 OUT = T / "pressed"
-SCRIPT = T / "fake_dialog.py"
-SCRIPT.write_text(f"""
-import sys, termios, tty
-print({PERMISSION!r})
-fd = sys.stdin.fileno(); old = termios.tcgetattr(fd); tty.setraw(fd)
-ch = sys.stdin.read(1)
-termios.tcsetattr(fd, termios.TCSADRAIN, old)
-open({str(OUT)!r}, 'w').write(ch)
-print('\\nBYE')
-import time; time.sleep(60)
-""")
-subprocess.run(["tmux", "new-session", "-d", "-s", "varys", "-x", "120", "-y", "40", f"{sys.executable} {SCRIPT}"], check=True)
+SPEC = T / "prompt.json"
+SPEC.write_text(json.dumps({"name": "varys", "prompts": [{"numbered": True, "question": "Do you want to proceed?",
+    "head": " Tool use\n\n   mcp__claude-artifacts__read_all_comments(slug: \"abc\") (MCP)\n   Read every comment on an artifact",
+    "options": ["Yes", "Yes, and don't ask again for claude-artifacts - read_all_comments (MCP) commands", "No"]}]}))
+subprocess.run(["tmux", "new-session", "-d", "-s", "varys", "-x", "120", "-y", "40", f"{sys.executable} {HERE}/fake_prompt.py {SPEC} {OUT}"], check=True)
 time.sleep(1.2)
 pane = subprocess.run(["tmux", "list-panes", "-t", "=varys", "-F", "#{pane_pid}"], capture_output=True, text=True).stdout.strip()
 (T / "main/sessions" / f"{pane}.json").write_text(json.dumps({"pid": int(pane), "sessionId": "S1", "cwd": str(GF), "status": "busy"}))
@@ -262,14 +255,16 @@ try:
         code, j = post("/api/chat/answer", {"sig": sig, "key": "Enter"})
         check("Enter is refused where options are to choose from", code == 409, (code, j))
         code, j = post("/api/chat/answer", {"sig": sig, "n": 2})
-        check("answering option 2 works", code == 200 and j["ok"] and "don't ask again" in j["out"], (code, j))
+        check("#43: “don't ask again” is refused, nothing pressed", code == 409 and "for good" in j["error"] and not OUT.exists(), (code, j))
+        code, j = post("/api/chat/answer", {"sig": sig, "n": 1})
+        check("answering option 1 works", code == 200 and j["ok"] and "Yes" in j["out"], (code, j))
         time.sleep(0.5)
-        check("… the session got the key 2", OUT.exists() and OUT.read_text() == "2", OUT.exists() and OUT.read_text())
+        check("… the session got it", OUT.exists() and OUT.read_text() == "0 Yes\n", OUT.exists() and OUT.read_text())
         con = opq.db()
         check("… it is on the record", con.execute("SELECT 1 FROM events WHERE kind='answered-prompt'").fetchone() is not None)
         S.forget()
         check("… and the dialog is gone from the chat", opq.godfather_chat_payload(20).get("stuck") is None)
-        code, j = post("/api/chat/answer", {"sig": sig, "n": 2})
+        code, j = post("/api/chat/answer", {"sig": sig, "n": 1})
         check("answering when nothing waits: 409, says so", code == 409 and "no longer" in j["error"], (code, j))
     finally:
         ui.terminate()
@@ -280,8 +275,6 @@ finally:
 # ── the phone's notification ──
 sent = []
 opq_push.notify = lambda con, kind, title, body="", url="/m", tag=None, task=None, actions=None, act=None, urgency="normal": sent.append((kind, title, body, url)) or 1
-away = {"v": True}
-opq_push.want_replies = lambda con: away["v"]
 
 
 class Fake:
@@ -299,23 +292,27 @@ def dlg(sig, since):
 con = opq.db()
 opq_push.ensure(con)
 fk = Fake()
+fk.v = dlg("a", 1)
+check("push: a dialog that came up a second ago: not yet", opq_push.stuck_note(con, fk) == 0 and not sent, sent)
 fk.v = dlg("a", 5)
-check("push: a dialog that has stood 5 s: not yet", opq_push.stuck_note(con, fk) == 0 and not sent, sent)
-fk.v = dlg("a", 31)
-check("push: after 30 s, away: one notification that opens the chat", opq_push.stuck_note(con, fk) == 1 and len(sent) == 1
+check("push: at once after that: one notification that opens the chat", opq_push.stuck_note(con, fk) == 1 and len(sent) == 1
       and sent[0][0] == "stuck" and "waiting on you" in sent[0][1] and "Do you want to proceed?" in sent[0][2] and sent[0][3] == "/#/chat", sent)
 check("push: the same prompt later: not again", opq_push.stuck_note(con, fk) == 0 and len(sent) == 1)
 fk.v = None
 opq_push.stuck_note(con, fk)
 fk.v = dlg("b", 40)
 check("push: a new prompt: told again", opq_push.stuck_note(con, fk) == 1 and len(sent) == 2, sent)
+opq_push.seen("varys", "c")
+fk.v = dlg("c", 20)
+check("push: a page on their screen shows it (#43): no notification", opq_push.stuck_note(con, fk) == 0 and len(sent) == 2, sent)
 fk.v = dlg("c", 99)
-away["v"] = False
-check("push: at the desk (not away): no notification", opq_push.stuck_note(con, fk) == 0 and len(sent) == 2, sent)
-away["v"] = True
-check("push: … and once away it is told", opq_push.stuck_note(con, fk) == 1 and len(sent) == 3, sent)
+check("push: … and nobody answered for a minute: told after all", opq_push.stuck_note(con, fk) == 1 and len(sent) == 3, sent)
+fk.v = {"waiting": {**dlg("d", 9)["waiting"], "call": "t1", "batch": [{"id": "t1", "text": "Delete A"}, {"id": "t2", "text": "Delete B"}], "more": 1}}
+check("push: one of several says how many more", opq_push.stuck_note(con, fk) == 1 and "1 more like this" in sent[-1][2], sent[-1])
+fk.v = {"waiting": {**dlg("e", 9)["waiting"], "call": "t2", "batch": [{"id": "t2", "text": "Delete B"}], "more": 0}}
+check("push: … and the next of the same batch doesn't buzz again", opq_push.stuck_note(con, fk) == 0 and len(sent) == 4, sent)
 fk.v = {"working": {"doing": "x", "secs": 900}}
-check("push: only a long step: no notification", opq_push.stuck_note(con, fk) == 0 and len(sent) == 3)
+check("push: only a long step: no notification", opq_push.stuck_note(con, fk) == 0 and len(sent) == 4)
 
 print("FAILED" if fails else "all ok", fails or "")
 sys.exit(1 if fails else 0)

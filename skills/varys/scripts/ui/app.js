@@ -63,7 +63,8 @@
 
   // what each kind of decision is called on its tag
   const KIND = { plan: "Plan to approve", production: "Goes live", delete: "Deletes something", send: "Sends to people",
-    question: "Question", done: "Done?", data: "Writes data", credential: "Uses a credential", money: "Spends money" };
+    question: "Question", done: "Done?", data: "Writes data", credential: "Uses a credential", money: "Spends money",
+    prompt: "Waits for your answer" };  // #43: a session on a prompt of Claude Code's
   const RISK = { wide: "Reaches many people", contained: "Contained", low: "Low risk" };
   const SETTLED = { approve: "Approved", "need-approve": "Approved", "done-approve": "Marked done", revise: "Sent back",
     "send-back": "Sent back", answer: "Answered", decline: "Skipped the step on", "need-close": "Closed" };
@@ -97,7 +98,7 @@
       r = await fetch(path, { credentials: "same-origin", ...opt, headers });
       try { data = await r.json(); } catch (e) { data = null; }
     }
-    if (!r.ok) throw new Error((data && (data.error || data.out)) || `${r.status} ${r.statusText}`);
+    if (!r.ok) { const e = new Error((data && (data.error || data.out)) || `${r.status} ${r.statusText}`); e.data = data; throw e; }
     return data;
   }
 
@@ -218,6 +219,7 @@
 
   // one docket row: a decision to settle in place
   function docketRow(r) {
+    if (r.kind === "prompt") return window.V.promptRow(r);
     const tid = r.task, isNeed = tid == null;
     const id = isNeed ? r.need : tid;
     const key = r.key;
@@ -388,9 +390,12 @@
     return word && at ? `${word} · ${ago(at)}` : word || (at ? ago(at) : "");
   }
 
+  // the prompt a task's session is on now (#43)
+  const promptOf = (id) => (S ? S.needs_view.rows.find(r => r.kind === "prompt" && r.task === id) : null) || null;
   function runCard(t) {
     const stuck = STUCK_ST.includes(t.status), dead = stuck ? null : deadAccount(t);
-    const line = stuck ? t.park_reason : dead ? `Waits for a login: account ${dead.name} is signed out` : t.progress;
+    const ask = promptOf(t.id);
+    const line = ask ? h("span.runask", `Waits for your answer: ${ask.ask}`) : stuck ? t.park_reason : dead ? `Waits for a login: account ${dead.name} is signed out` : t.progress;
     return h("article.card.runcard" + (stuck || dead ? ".stuck" : ""), { "data-id": String(t.id), "data-task": String(t.id) },
       h("div.cmeta", stuck || dead ? h("span.dot.bad") : h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), prioChip(t), wsName(t),
         h("span.grow"), h("span.when", runWhen(t, stuck))),
@@ -500,7 +505,7 @@
   function board(rows, keepOpen) {
     const tasks = S.tasks || [];
     const needIds = new Set(rows.map(r => r.task).filter(x => x != null));
-    const needs = rows.slice().sort(newest(r => r.updated_at));  // the server's order (priority first) stays for q needs and Slack
+    const needs = rows.slice().sort((a, b) => (b.kind === "prompt") - (a.kind === "prompt") || newest(r => r.updated_at)(a, b));  // a session stopped on a prompt comes first (#43); the server's order (priority first) stays for q needs and Slack
     const running = tasks.filter(t => STUCK_ST.includes(t.status) || RUN_ST.includes(t.status)).sort(newest(runTime));
     const nStuck = running.filter(isStuck).length;
     // Up next keeps the run line on purpose: the dispatcher's order, which Move up and a drop set; its numbers are places
@@ -791,7 +796,7 @@
 
   // ---- what page-*.js files use ----
   window.V = { h, icon, ICONS, api, b64u, unb64u, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
-    state: () => S, route: () => route, deadAccount, waitingOn,
+    state: () => S, route: () => route, deadAccount, waitingOn, promptOf,
     page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
 
   window.addEventListener("hashchange", go);

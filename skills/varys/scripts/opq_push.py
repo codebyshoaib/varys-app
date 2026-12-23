@@ -10,7 +10,8 @@ What sends one (the dashboard's watcher, every few seconds, from the queue's own
   a question (parked)              opens the app on it
   a step to approve (need)         opens the app: production, data, send and credential steps ask for the fingerprint there
   a task finished (done-check)     "Done? #N: <outcome>": it waits for the operator's OK (#374); with that off, "Done: …"
-  Varys stopped on a dialog    a permission / approval prompt or a question it can't pass itself, after 30 s, away or on the phone (#453)
+  a session stopped on a prompt    Varys's or a task's, a permission or a question it can't pass itself: at once, unless an open
+                                   page shows it (#453, #43)
   Varys's reply                while the app is closed, and only when the operator is away or chatted from the phone
                                    in the last 30 minutes (never a buzz for each reply typed at the desk)
   q tell                           the phone first; Slack when no phone takes it
@@ -299,6 +300,11 @@ class Watcher(threading.Thread):
     def run(self):
         while not self.stop.wait(self.every):
             try:
+                try:  # #43: who is on a prompt, for every page and the push; first, so it runs with no phone paired too
+                    import opq_stuck
+                    opq_stuck.prompts()
+                except Exception as e:  # noqa: BLE001
+                    print(f"prompts: {type(e).__name__}: {e}", flush=True)
                 tick()
             except Exception as e:  # noqa: BLE001  never stop the watcher
                 print(f"push: {type(e).__name__}: {e}", flush=True)
@@ -346,32 +352,64 @@ def tick(con=None, adapter=None) -> int:
     return sent + stuck_note(con, ad)
 
 
+SEEN: dict = {}        # #43: {(session, sig): when a page that is on the screen last showed this prompt}
+SEEN_FOR = 60          # seconds a prompt on an open page goes unanswered before the phone hears of it after all
+
+
+def seen(session: str, sig: str):
+    """A visible page has drawn this prompt: no buzz for it, for a while."""
+    SEEN[(session, sig)] = time.time()
+    while len(SEEN) > 64:
+        SEEN.pop(next(iter(SEEN)))
+
+
 def stuck_note(con, ad) -> int:
-    """#453: Varys is stopped on a dialog only the operator can pass (a permission or approval prompt, a question): the
-    phone is told once per prompt, when it has stood STUCK_PUSH_AFTER seconds (most are answered at the desk at once) and the
-    operator is away or on the phone (the same rule as a reply). It opens the chat, where the options are buttons."""
+    """#453, #43: a session is stopped on a prompt only the operator can pass: the phone is told once per prompt, when it has
+    stood STUCK_PUSH_AFTER seconds and no page on a screen shows it (or one does and nobody answered for a minute). The rest
+    of a batch it was told about doesn't buzz again. It opens the chat, or the task, where the options are buttons."""
+    import opq_stuck
     look = getattr(ad, "stuck", None)
+    rows = []
     try:
         w = (look() or {}).get("waiting") if look else None
+        if w:
+            rows.append({**w, "session": opq.GODFATHER, "task": None})
     except Exception:  # noqa: BLE001
-        w = None
-    seen = opq.kv_get(con, "push_stuck_sig") or ""
-    if not w:
-        if seen:
-            opq.kv_set(con, "push_stuck_sig", "")
-        return 0
+        pass
     try:
-        after = float(opq.config().get("STUCK_PUSH_AFTER") or 30)
+        rows += [r for r in opq_stuck.prompts(con) if r["session"] != opq.GODFATHER]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        told = json.loads(opq.kv_get(con, "push_stuck_told") or "{}")
+    except ValueError:
+        told = {}
+    try:
+        after = float(opq.config().get("STUCK_PUSH_AFTER") or opq_stuck.PUSH_AFTER)
     except (TypeError, ValueError):
-        after = 30.0
-    if seen == w["sig"] or w.get("since", 0) < after or not want_replies(con):
-        return 0
+        after = float(opq_stuck.PUSH_AFTER)
     name = opq.config().get("DISPLAY_NAME") or "Varys"
-    opts = " · ".join(f"{o['n']} {o['label']}" for o in w["options"][:3])
-    n = notify(con, "stuck", f"{name} is waiting on you", _cut(w["question"] + (f"\n{opts}" if opts else ""), 300), "/#/chat", "gf-stuck", None,
-               [{"action": "open", "title": "Answer"}], urgency="high")
-    opq.kv_set(con, "push_stuck_sig", w["sig"])
-    return int(n > 0)
+    keep, sent = {}, 0
+    for w in rows:
+        ses, was = w["session"], told.get(w["session"]) or {}
+        since = w.get("since", 0)
+        if was.get("sig") == w["sig"] or (w.get("call") and w["call"] in (was.get("ids") or [])):
+            keep[ses] = was
+            continue
+        on_screen = (ses, w["sig"]) in SEEN and since < SEEN_FOR
+        if since < after or on_screen or opq_stuck.batch(ses):
+            continue
+        who = f"#{w['task']}" if w.get("task") else name if ses == opq.GODFATHER else "The back office"
+        body = w.get("text") or w["question"]
+        if w.get("more"):
+            body += f"\n{w['more']} more like this"
+        n = notify(con, "stuck", f"{who} is waiting on you", _cut(body, 300), f"/#/task/{w['task']}" if w.get("task") else "/#/chat" if ses == opq.GODFATHER else "/",
+                   "gf-stuck" if ses == opq.GODFATHER else f"stuck-{ses}"[:32], w.get("task"), [{"action": "open", "title": "Answer"}], urgency="high")
+        keep[ses] = {"sig": w["sig"], "ids": [b["id"] for b in w.get("batch") or []]}
+        sent += int(n > 0)
+    if keep != told:
+        opq.kv_set(con, "push_stuck_told", json.dumps(keep))
+    return sent
 
 
 def test(con, device_id: int | None = None) -> int:

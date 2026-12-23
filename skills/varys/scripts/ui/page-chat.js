@@ -278,7 +278,7 @@
     }
     for (const m of (C && C.outbox) || []) {
       const why = C.shutdown ? "Varys is shut down; it goes out once you start it."
-        : C.stuck && C.stuck.waiting ? "Varys is waiting on you at a prompt (below); it goes after."
+        : C.stuck && C.stuck.waiting ? "Varys is waiting on your answer below. This goes to it right after."
         : C.draft ? "Something is half-typed in Varys's prompt at the desk; it goes once that's sent or cleared."
         : "Varys is starting.";
       kids.push(h("div.chat-msg.you.chat-pending", { "data-k": "o:" + m.id, "data-outbox": String(m.id) }, h("div.chat-bubble", yourWords(m.text),
@@ -344,33 +344,17 @@
     }
     paintStuck();
   }
-  function paintStuck() {
-    const w = C && C.stuck && C.stuck.waiting;
-    const key = w ? w.sig : "";
-    if (el.stuck.dataset.sig === key) { const age = el.stuck.querySelector(".chat-ask-age"); if (age && w) age.textContent = w.since >= 20 ? "for " + span(w.since) : ""; return; }
-    el.stuck.dataset.sig = key;
+  function paintStuck() {  // #43: the prompt Varys is on, over the box (prompt.js)
+    const w = C && C.stuck && C.stuck.waiting, key = V.promptKey(w);
+    if (el.stuck.dataset.key === key) { const age = el.stuck.querySelector(".pcard-age"); if (age && w) age.textContent = w.since >= 20 ? "for " + span(w.since) : ""; return; }
+    el.stuck.dataset.key = key;
     el.stuck.hidden = !w;
-    if (!w) { el.stuck.replaceChildren(); return; }
-    const btns = [];
-    const press = async (arg) => {
-      btns.forEach(b => (b.disabled = true));
-      try { const j = await V.api("/api/chat/answer", { sig: w.sig, ...arg }); V.toast("Sent: " + (j.out || "answered")); }
-      catch (e) { V.toast(e.message); }
-      el.stuck.dataset.sig = "-";  // drawn again from what the screen says now
-      load();
-    };
-    const add = (label, arg, n, sel) => { const b = h("button.btn" + (sel ? ".primary" : ""), { type: "button", "data-opt": n == null ? arg.key : String(n), onclick: () => press(arg) },
-      n != null ? h("span.chat-opt-n", String(n)) : null, label); btns.push(b); };
-    for (const o of w.options || []) add(o.label, { n: o.n }, o.n, o.selected);
-    const keys = w.keys || [];
-    if (!(w.options || []).length) for (const k of keys) add(k === "Enter" ? "Enter (continue)" : "Esc (cancel)", { key: k === "Enter" ? "enter" : "escape" }, null, false);
-    else if (keys.includes("Escape") && !w.options.some(o => /\(esc\)/i.test(o.label))) add("Esc (cancel)", { key: "escape" }, null, false);
-    el.stuck.replaceChildren(
-      h("div.chat-ask-hd", h("span.tag", "Varys is waiting on you"), h("span.chat-ask-age", w.since >= 20 ? "for " + span(w.since) : "")),
-      h("div.chat-ask-q", w.question || "A prompt at its terminal"),
-      w.prompt && w.question && w.prompt.trim() !== w.question.trim() ? h("details.chat-ask-more", h("summary", "The whole prompt"), h("pre", w.prompt)) : null,
-      h("div.actions.chat-left", btns),
-      w.hint ? h("div.chat-ask-hint", w.hint) : null);
+    el.stuck.replaceChildren(...(w ? [V.promptCard(w, { after: load })] : []));
+  }
+  // "yes" when it isn't clear to what: the card says so, the words stay in the box
+  function pickAbove(why) {
+    const e = el && !el.stuck.hidden && el.stuck.querySelector(".err");
+    if (e) e.textContent = why; else V.toast(why);
   }
 
   // ---- the right side (desk): tasks this chat named, and Varys now ----
@@ -501,12 +485,16 @@
   }
   async function deliver(p, again) {
     try {
-      const j = await V.api("/api/chat", { text: p.text });
+      const w = C && C.stuck && C.stuck.waiting;
+      const j = await V.api("/api/chat", { text: p.text, ...(w ? { prompt: w.sig } : {}) });
+      if (j.answered) { pending = pending.filter(q => q !== p); V.toast(j.out); lastKey = ""; render(); load(); setTimeout(load, 1200); return; }
+      if (j.prompt && !(w && C.stuck.waiting)) V.toast(j.why);  // the prompt isn't on this page yet
       if (j.queued) pending = pending.filter(q => q !== p);  // it waits in the outbox, drawn from C.outbox
       else { if (j.text) p.key = squash(j.text); if (p.sentAt == null) p.sentAt = j.at ? Date.parse(j.at) : Date.now(); }
     } catch (e) {
       if (again) p.state = "unconf";
       else { pending = pending.filter(q => q !== p); if (el && !el.input.value) { el.input.value = p.text; grow(); } }
+      if (e.data && e.data.pick) { lastKey = ""; render(); await load(); pickAbove(e.message); return; }
       V.toast(e.message || "Not sent");
     }
     lastKey = ""; render(); load(); setTimeout(load, 1200);
@@ -685,7 +673,7 @@
       const log = h("div.chat-log", { role: "log", "aria-label": "The conversation with Varys", tabindex: "0" });
       const pill = h("button.btn.chat-pill", { type: "button", hidden: true, onclick: () => { pinned = true; toEnd(); } });
       const now = h("div.chat-now", { role: "status" });
-      const stuck = h("div.chat-ask", { role: "alert", hidden: true, "data-sig": "" });
+      const stuck = h("div.chat-ask", { role: "alert", hidden: true, "data-key": "" });
       const menu = h("div.chat-menu", { role: "listbox", hidden: true, "aria-label": "Commands" });
       const attRow = h("div.chat-att", { hidden: true });
       const sendBtn = h("button.btn.primary.chat-send", { type: "submit", "aria-label": "Send" }, h("span.chat-send-l", "Send"), icon("up"));

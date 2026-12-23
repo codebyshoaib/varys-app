@@ -102,10 +102,10 @@
   const QUEUED = ["inbox", "ready", "queued", "approved"];
   const FINISHED = ["done", "dropped"];
   const STUCK = ["failed", "stuck", "blocked"];
-  function rowFor(S, id) { return S && S.needs_view ? S.needs_view.rows.find(r => r.task === id) : null; }
+  function rowFor(S, id) { return S && S.needs_view ? S.needs_view.rows.find(r => r.task === id && r.kind !== "prompt") : null; }
   const deadAccount = (S, t) => (S ? V.deadAccount(t) : null);
   function groupOf(S, t) {
-    if (rowFor(S, t.id)) return "needs";
+    if (rowFor(S, t.id) || V.promptOf(t.id)) return "needs";
     if (STUCK.includes(t.status)) return "stuck";
     if ((RUNNING.includes(t.status) || t.status === "ready") && deadAccount(S, t)) return "stuck";
     if (RUNNING.includes(t.status)) return "running";
@@ -122,6 +122,7 @@
     if (g === "stuck") { const a = deadAccount(S, t); return ["bad", a ? "Waits for a login" : V.cap(t.status)]; }
     if (g === "running") return ["run", t.status === "planning" ? "Planning" : "Running"];
     if (g === "finished") return ["", t.status === "dropped" ? "Dropped" : "Finished"];
+    if (V.promptOf(t.id)) return ["you", V.KIND.prompt];
     if (g === "needs") return ["you", (rowFor(S, t.id) && kindLabel(rowFor(S, t.id))) || "Waits for you"];
     if (t.status === "parked") { const who = V.waitingOn(t); return ["", who ? `Waits for ${who}` : "Parked"]; }
     if (t.held) return ["", "On hold"];
@@ -136,6 +137,7 @@
   // the words beside the state: what it is doing, asking or waiting for
   function detailOf(S, t) {
     const r = rowFor(S, t.id);
+    if (V.promptOf(t.id)) return V.promptOf(t.id).ask;
     if (r) return askOf(r) || (r.card && r.card.why) || "";
     const g = groupOf(S, t);
     if (g === "stuck") { const a = deadAccount(S, t); return a ? `account ${a.name} is signed out` : t.park_reason || ""; }
@@ -328,8 +330,9 @@
       if (!text) { ta.focus(); return; }
       send.disabled = true; err.textContent = "";
       try {
-        const r = await api(`/api/task/${t.id}/say`, { text });
-        ta.value = ""; V.toast((r && r.out) ? V.cap(r.out.split(":")[0]) + "." : "Sent to Varys.");
+        const pr = V.promptOf(t.id);  // #43: "yes" to the prompt on this page answers it
+        const r = await api(`/api/task/${t.id}/say`, { text, ...(pr ? { prompt: pr.prompt.sig } : {}) });
+        ta.value = ""; V.toast(r && (r.answered || r.prompt) ? r.out || r.why : (r && r.out) ? V.cap(r.out.split(":")[0]) + "." : "Sent to Varys.");
         reload(P);
       } catch (x) { err.textContent = x.message; }
       finally { send.disabled = false; }
@@ -696,8 +699,18 @@
     else if (tab === "report") body = renderReport(p);
     else if (tab === "files") body = renderFiles(p, p.file);
     else body = renderOverview(p, S);
-    main.replaceChildren(h("div.task-page", { "data-tab": tab, "data-status": t.status }, head, tabs, h("div.task-grid" + (tab === "files" ? ".wide" : ""), body)));
+    p.ask = h("section.task-prompt", { "aria-label": "Waiting on you", hidden: true });
+    p.askKey = null; paintAsk(p);
+    main.replaceChildren(h("div.task-page", { "data-tab": tab, "data-status": t.status }, head, p.ask, tabs, h("div.task-grid" + (tab === "files" ? ".wide" : ""), body)));
     if (tab === "log" && isLive(t) && p.pinned) requestAnimationFrame(scrollEnd);
+  }
+  // #43: the prompt this task's session is on, over every tab; drawn by itself, so it also shows while someone types below
+  function paintAsk(p) {
+    if (!p.ask) return;
+    const r = V.promptOf(p.id), key = V.promptKey(r && r.prompt);
+    if (key === p.askKey) return;
+    p.askKey = key; p.ask.hidden = !r;
+    p.ask.replaceChildren(...(r ? [V.promptCard(r.prompt, { session: r.prompt.session, name: "This task" })] : []));
   }
   // keep a box someone is typing in: redraw later
   const typing = (p) => [...p.main.querySelectorAll("textarea")].some(ta => ta.value.trim()) || p.main.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
@@ -783,6 +796,7 @@
     state(S) {
       const p = P;
       if (!p || !p.t || !onThisPage(p)) return;
+      paintAsk(p);
       const st = (S.tasks || []).find(x => x.id === p.id);
       const sig = st ? sigOf(S, st) : p.sig;
       if (sig !== p.sig) reload(p);

@@ -169,6 +169,12 @@ there for "how much got done". To reach
 you at the desk they type `varys` (it opens your tmux session). Never suggest `claude` → `/resume` for you or
 for a task's session: that opens a copy that doesn't update, and a copy left open stops the queue resuming it.
 
+**Prompts of Claude Code's own** (#43). When you, a worker or a planner stop on one (deleting a claude.ai page asks each time), the operator
+gets a card with Yes and No in the app and on the phone. Never send them to a terminal for it, never press or type an answer yourself, in
+your session or another's: the gate stops it and only their tap or their "yes" counts. Before a batch that will ask, say in one line
+what is coming ("I'll ask for each of the 12 pages; there's a Yes to all under the list"). After a No you get a `[queue]` line: don't
+try it again or another way.
+
 ### Setting up a monitor
 
 A monitor watches one number (a tile: errors in the last hour, a site being up, yesterday's active users) or one inbox

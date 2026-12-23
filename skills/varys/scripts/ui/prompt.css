@@ -1,0 +1,45 @@
+/* prompt.css: a session's prompt as a card (prompt.js, #43). Tokens from tokens.css only, no hex values. */
+.pcard { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pcard > * { margin: 0; }
+.pcard-hd { display: flex; align-items: center; gap: 10px; }
+.pcard-hd .tag { color: var(--ink); font-weight: 600; }
+.pcard-age, .pcard-hint, .pcard-q { font: var(--type-meta); color: var(--ink-muted); }
+.pcard-t { font: var(--type-item); color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap; }
+.pcard-code { font: var(--type-code); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow: auto; padding: 6px 8px; margin: 0;
+  background: var(--wash); border-radius: var(--radius-sm); }
+.pcard-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pcard-acts.stack { flex-direction: column; align-items: stretch; }
+.pcard .btn[data-answer] { height: auto; min-height: 28px; max-width: 100%; white-space: normal; text-align: left; padding: 3px 14px; }
+.pcard .btn[data-role] { justify-content: center; min-width: 64px; }
+.pcard-acts.stack .btn[data-answer] { flex-wrap: wrap; padding: 5px 10px; }
+.pcard-acts.stack .btn[data-opt="escape"] { align-self: flex-start; }
+.pcard-d { flex-basis: 100%; font: var(--type-meta); color: var(--ink-muted); font-weight: 400; }
+.pcard-box { width: 14px; height: 14px; border: 1px solid var(--ink-muted); border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.pcard-box svg { width: 10px; height: 10px; }
+.pcard-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.pcard-list[hidden] { display: none; }
+.pcard-list { display: flex; flex-direction: column; gap: 8px; }
+.pcard-list ol { margin: 0; padding-left: 26px; font: var(--type-meta); color: var(--ink-muted); max-height: 220px; overflow: auto; overflow-wrap: anywhere; }
+.pcard-list li { padding: 1px 0; }
+.pcard-list .actions { justify-content: flex-start; }
+.pcard-going { display: flex; align-items: center; gap: 8px; font: var(--type-meta); color: var(--ink-muted); }
+.pcard-spin svg { width: 12px; height: 12px; animation: pcard-turn 1.1s linear infinite; }
+@keyframes pcard-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pcard-spin svg { animation: none; } }
+.pcard-whole summary { font: var(--type-meta); color: var(--ink-muted); cursor: pointer; }
+.pcard-whole pre { margin-top: 6px; }
+.pcard .err:empty { display: none; }
+
+.lane .prow { border-color: var(--signal); }
+.prow .pcard { grid-column: 1 / -1; margin-top: 4px; }
+.prow-from { grid-column: 1 / -1; font: var(--type-meta); color: var(--ink-faint); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow-from:hover { text-decoration: underline; }
+.task-prompt { padding: 12px 14px; border: 1px solid var(--signal); border-radius: var(--radius-card); }
+.task-prompt[hidden] { display: none; }
+@media (max-width: 720px) {
+  .pcard .btn[data-answer], .pcard-more { min-height: 40px; }
+  .pcard .btn[data-role] { flex: 1 1 0; }
+  .pcard-more { flex-basis: 100%; justify-content: flex-start; }
+  .pcard-code { max-height: 120px; }
+  .pcard-list ol { max-height: 34vh; }
+}
