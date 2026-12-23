@@ -218,8 +218,17 @@ This is one person's daily tool, published as it is. Expect rough edges.
   can break them.
 - Some internal names and folders still say `godfather`, from before the project was renamed.
 
-**Licence.** Until there is one, you can read the code, but you don't have permission to reuse it. The
-bundled fonts have [their own licence](skills/varys/scripts/ui/fonts/OFL.txt). Varys Canvas is MIT.
+## Licence
+
+Varys is source available, free for noncommercial use, under the
+[PolyForm Noncommercial License 1.0.0](LICENSE.md). You may not use it commercially.
+
+The Varys name and logo are not part of that. If you publish a changed version, or publish this one again, use another
+name and logo, keep the notices, say it is based on Varys with a link here, and don't present it as your own original
+work. [NOTICE.md](NOTICE.md) has the details.
+
+The bundled fonts and icons keep [their own licences](NOTICE.md#parts-made-by-others). Varys Canvas has the same
+noncommercial licence as Varys.
 
 ## Development
 
