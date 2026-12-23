@@ -114,7 +114,7 @@ def setup(*args, answers: dict | None = None) -> subprocess.CompletedProcess:
     if answers is not None:
         f = HOME / "answers.conf"
         f.write_text("".join(f"{k}={v}\n" for k, v in answers.items()))
-        cmd += ["--answers", str(f)]
+        cmd += ["--answers", str(f), "--any-branch"]  # updates here run from whatever branch is checked out (#35)
     return subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
 
 
