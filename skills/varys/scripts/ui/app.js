@@ -31,6 +31,7 @@
     gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     check: '<path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/>',
     spin: '<path d="M21 12a9 9 0 1 1-6.22-8.56"/>',
+    grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
     list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
@@ -113,11 +114,17 @@
 
   // ---- top bar, nav, tab bar ----
   // every page lives inside /v, at #/<key>; the docket is #/
+  const LOCAL = ["localhost", "127.0.0.1", "[::1]", "::1"];
+  function canvasHref() { return LOCAL.includes(location.hostname) ? "http://127.0.0.1:8776/" : "/canvas/"; }
+  const tabAttrs = (p) => p.newTab ? { target: "_blank", rel: "noopener", title: `${p.label} opens in a new tab` } : {};
   const PAGES = [
     { key: "docket", label: "Docket", href: "#/", icon: "inbox" },
     { key: "chat", label: "Chat", href: "#/chat", icon: "chat" },
     { key: "tasks", label: "Tasks", href: "#/tasks", icon: "tasks" },
     { key: "lists", label: "Lists", href: "#/lists", side: "list" },
+    // the Varys Canvas app, in its own tab: over the phone link it is served beside this dashboard at /canvas/,
+    // on this computer it runs on its own port (the operator, 22 Dec, #23)
+    { key: "canvases", label: "Canvases", href: canvasHref(), side: "grid", newTab: true },
     { key: "people", label: "People", href: "#/people", side: "users" },
     { key: "stats", label: "Stats", href: "#/stats", side: "chart" },
   ];
@@ -140,7 +147,7 @@
     const nav = $(".mainnav"); nav.replaceChildren();
     const item = (p, sep) => {
       const c = navCount(p.key);
-      return h("a.navitem" + (sep ? ".sep" : ""), { href: p.href, "aria-current": p.key === cur ? "page" : null },
+      return h("a.navitem" + (sep ? ".sep" : ""), { href: p.href, "aria-current": p.key === cur ? "page" : null, ...tabAttrs(p) },
         icon(p.icon || p.side), h("span.lbl", p.label), c && c.n ? h(c.you ? "span.navcount.you" : "span.navnum", String(c.n)) : null);
     };
     for (const p of PAGES) nav.append(item(p));
@@ -157,7 +164,7 @@
   function renderMore(main) {
     main.replaceChildren(h("div.pagehead", h("h1", "More")),
       h("div.list", [...PAGES.filter(p => !p.icon), ...EXTRA].map(p =>
-        h("a.line.morelink", { href: p.href }, h("span.mark", icon(p.side)), h("span.t", h("span.tt", p.label)), h("span.when", "")))));
+        h("a.line.morelink", { href: p.href, ...tabAttrs(p) }, h("span.mark", icon(p.side)), h("span.t", h("span.tt", p.label)), h("span.when", "")))));
   }
   const HEALTH = { online: ["Online", "run"], starting: ["Starting", ""], paused: ["Paused", ""], shutdown: ["Shut down", "bad"],
     down: ["Not running", "bad"], failed: ["Didn't start", "bad"] };

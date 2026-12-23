@@ -41,6 +41,15 @@ con.execute("UPDATE tasks SET status='running', session='q10-attend', session_ac
 for at, kind, text in ((now - 1500, 'planner-started', 'p10-attend on main (opus)'), (now - 1100, 'worker-started', 'q10-attend on main (opus)')):
     con.execute("INSERT INTO events(task_id, at, kind, actor, text) VALUES (10, ?, ?, 'dispatcher', ?)", (at, kind, text))
 con.commit()`);
+// #12 is parked on a question with a long title and long options: the options once took the title's row
+// and squeezed the title into a column one letter wide (#23)
+const LONG_TITLE = 'Photo library clean-up, part one of two: show the picks, then upload and archive the old ones';
+const LONG_OPTS = ['Varys: resume with --chrome (exact cmd in details)', 'I typed /chrome in the pane: retry', "I'll upload and archive by hand"];
+q('add', LONG_TITLE);
+py(`con.execute("UPDATE tasks SET status='running', session='q12-photos', session_account='main' WHERE id=12")
+con.commit()`);
+execFileSync('python3', [join(S, 'q'), 'park', 'Chrome is not connected in this session, so I cannot reach the upload page.', '--ask', 'How should I reach the upload page?',
+  ...LONG_OPTS.flatMap(o => ['--option', o])], { env: { ...env, OPQ_ROLE: 'worker', OPQ_TASK: '12', OPQ_SESSION: 'q12-photos' }, encoding: 'utf8' });
 const WORK = '/srv/x/attendance';
 const iso = (agoMin) => new Date(Date.now() - agoMin * 60000).toISOString();
 const txDir = join(T, 'main', 'projects', WORK.replace(/[^A-Za-z0-9]/g, '-'));
@@ -111,6 +120,24 @@ try {
   check('a plan line says so on its tag', l5.tag === 'Plan to approve' && l5.title === 'Dashboard sidebar declutter', l5);
   check('a running line has a green state', await p.$eval('.tasks-ln[data-id="10"] .tasks-state', e => e.textContent === 'Running' && !!e.querySelector('.dot.run')));
   check('the nav marks Tasks', (await p.textContent('.navitem[aria-current="page"] .lbl')) === 'Tasks');
+  // Canvases: right after Lists, opens the Varys Canvas app in its own tab (the operator, 22 Dec, #23)
+  const navOf = (pg) => pg.$$eval('.mainnav .navitem', as => as.map(a => ({ l: a.querySelector('.lbl').textContent, href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel') })));
+  let nav = await navOf(p);
+  const li = nav.findIndex(n => n.l === 'Lists');
+  check('the nav has Canvases right after Lists', li >= 0 && nav[li + 1] && nav[li + 1].l === 'Canvases', nav.map(n => n.l));
+  const cv = nav.find(n => n.l === 'Canvases') || {};
+  check('on this computer, Canvases opens http://127.0.0.1:8776/ in its own tab', cv.href === 'http://127.0.0.1:8776/' && cv.target === '_blank' && /noopener/.test(cv.rel || ''), cv);
+  {
+    // varys.tailnet.test stands in for the tailnet name (tailscale serve: / and /canvas); its requests are answered by this dashboard
+    const tp = await ctx.newPage();
+    await tp.route(/^http:\/\/varys\.tailnet\.test:\d+\//, async r => /\/stream\b/.test(r.request().url()) ? r.abort()
+      : r.fulfill({ response: await r.fetch({ url: r.request().url().replace('varys.tailnet.test', 'localhost') }) }));
+    await tp.goto(`http://varys.tailnet.test:${PORT}/v#/tasks`, { waitUntil: 'load' });
+    await tp.waitForSelector('.mainnav .navitem');
+    const tcv = (await navOf(tp)).find(n => n.l === 'Canvases') || {};
+    check('on the tailnet, Canvases opens /canvas/ in its own tab', tcv.href === '/canvas/' && tcv.target === '_blank', tcv);
+    await tp.close();
+  }
   check('the summary counts open tasks', /^\d+ open/.test(await p.textContent('.tasks-sum')), await p.textContent('.tasks-sum'));
   await shot(p, 'desk-tasks-dark');
   await p.fill('.tasks-q', 'urdu');
@@ -157,6 +184,44 @@ try {
   await p.click('.task-acts button:has-text("Wait for their review first")');
   await until(() => py(`print(any("Wait for their review first" in (e["text"] or "") for e in con.execute("SELECT text FROM events WHERE task_id=4")))`) === 'True');
   check('q has the answer', py(`print(any("Wait for their review first" in (e["text"] or "") for e in con.execute("SELECT text FROM events WHERE task_id=4")))`) === 'True');
+
+  // ---- a question with long options: the title keeps its own full line, the options sit under the question (#23) ----
+  const headCheck = async (pg) => pg.evaluate((opts) => {
+    const box = (e) => e.getBoundingClientRect();
+    const title = document.querySelector('.task-title'), head = document.querySelector('.task-head');
+    const btns = [...document.querySelectorAll('button')].filter(b => opts.includes(b.textContent));
+    const row = document.querySelector('.task-headrow');
+    const tb = box(title), sub = document.querySelector('.task-sub');
+    return {
+      gap: Math.round(box(row).bottom - box(sub).bottom),   // empty space under the title's lines, inside its row
+      titleW: Math.round(tb.width), headW: Math.round(box(head).width), titleH: Math.round(tb.height),
+      lineH: parseFloat(getComputedStyle(title).lineHeight),
+      btns: btns.length, inRow: btns.filter(b => row.contains(b)).length, inCard: btns.filter(b => b.closest('.task-dec')).length,
+      below: btns.every(b => box(b).top >= tb.bottom), inside: btns.every(b => box(b).right <= document.documentElement.clientWidth + 0.5 && box(b).left >= 0),
+      afterAsk: (() => { const ask = document.querySelector('.task-dec .task-ask'); return !!ask && btns.every(b => box(b).top >= box(ask).bottom); })(),
+    };
+  }, LONG_OPTS);
+  await p.goto(`http://localhost:${PORT}/v#/task/12`);
+  await p.waitForSelector('.task-dec');
+  await until(async () => (await p.$$('.task-dec button')).length >= 3);
+  let hc = await headCheck(p);
+  check('#12: the title keeps the full width of the page', hc.titleW >= hc.headW * 0.9, hc);
+  check('#12: the title is a line or two, not a column of letters', hc.titleH <= hc.lineH * 2.5, hc);
+  check('#12: its options are buttons in the question card, under the question', hc.btns === 3 && hc.inCard === 3 && hc.inRow === 0 && hc.below && hc.afterAsk, hc);
+  await shot(p, 'desk-task-question-long-dark');
+  await p.goto(`http://localhost:${PORT}/v#/task/12/log`);
+  await p.waitForSelector('.task-tab[aria-current="page"]');
+  await until(async () => (await p.$$('.task-head button')).length >= 3);
+  hc = await headCheck(p);
+  check('#12 off Overview: the title keeps the full width', hc.titleW >= hc.headW * 0.9 && hc.titleH <= hc.lineH * 2.5, hc);
+  check('#12 off Overview: the options sit on their own row under the title', hc.btns === 3 && hc.inRow === 0 && hc.below, hc);
+  await shot(p, 'desk-task-question-long-log-dark');
+  await p.setViewportSize({ width: 760, height: 900 });
+  await p.goto(`http://localhost:${PORT}/v#/task/12`);
+  await until(async () => (await p.$$('.task-dec button')).length >= 3);
+  hc = await headCheck(p);
+  check('#12 narrow: the title keeps its width and the options wrap inside the page', hc.titleW >= hc.headW * 0.9 && hc.titleH <= hc.lineH * 3.5 && hc.inside && hc.below, hc);
+  await p.setViewportSize({ width: 1440, height: 900 });
 
   // ---- a parked step: its need card with the facts and the details file ----
   await p.goto(`http://localhost:${PORT}/v#/task/1`);
@@ -231,6 +296,16 @@ try {
   await p.click('.task-tab:has-text("Overview")');
   await p.waitForSelector('.task-now');
   check('Overview says what it is doing now', /checking holidays/.test(await p.textContent('.task-now')));
+  // the side: Sessions and Details first, then Links, the timeline last, newest step at the top (#17, the operator, 22 Dec)
+  const aside = await p.evaluate(async () => ({
+    heads: [...document.querySelectorAll('.task-aside .task-sh')].map(h => h.textContent),
+    shown: [...document.querySelectorAll('.task-aside .task-tl li .task-tlx > span:first-child')].map(s => s.textContent),
+    api: ((await (await fetch('/api/task/10')).json()).timeline.entries).map(e => e.title),
+  }));
+  check('the side reads Sessions, Details, Links, then Timeline', JSON.stringify(aside.heads.filter(x => x !== 'Links')) === '["Sessions","Details","Timeline"]'
+    && (!aside.heads.includes('Links') || aside.heads.indexOf('Links') === 2), aside.heads);
+  check('the timeline shows the newest step first', aside.shown.length >= 2 && JSON.stringify(aside.shown) === JSON.stringify(aside.api.slice().reverse()), aside);
+  await shot(p, 'desk-task-overview-dark');
   check('a missing task says so', await (async () => { await p.goto(`http://localhost:${PORT}/v#/task/999`); return until(async () => /no task #999/i.test(await p.textContent('#main'))); })());
 
   // light theme screenshots
@@ -253,7 +328,7 @@ try {
   const merr = [];
   m.on('pageerror', e => merr.push(String(e)));
   for (const [hash, sel, name] of [['#/tasks', '.tasks-ln', 'phone-tasks-dark'], ['#/task/2', '.task-dec', 'phone-task-parked-dark'],
-    ['#/task/10/log', '.task-sesshd', 'phone-task-log-dark'], ['#/task/6', '.task-doc', 'phone-task-report-dark'], ['#/task/6/files', '.task-fitem', 'phone-task-files-dark']]) {
+    ['#/task/10/log', '.task-sesshd', 'phone-task-log-dark'], ['#/task/6', '.task-doc', 'phone-task-report-dark'], ['#/task/6/files', '.task-fitem', 'phone-task-files-dark'], ['#/task/12', '.task-dec', 'phone-task-question-long-dark']]) {
     await m.goto(`http://localhost:${PORT}/v?theme=dark${hash}`, { waitUntil: 'load' });
     await m.waitForSelector(sel);
     await m.waitForTimeout(300);
@@ -261,6 +336,14 @@ try {
     check(`${hash}: nothing is wider than the phone`, w <= 390, w);
     await shot(m, name);
   }
+  hc = await headCheck(m);
+  check('#12 on the phone: the title keeps its width; the options wrap under the question', hc.titleW >= hc.headW * 0.9 && hc.btns === 3 && hc.inCard === 3 && hc.inside && hc.below && hc.gap < 40, hc);
+  await m.goto(`http://localhost:${PORT}/v?theme=dark#/more`, { waitUntil: 'load' });
+  await m.waitForSelector('.morelink');
+  const more = await m.$$eval('.morelink', as => as.map(a => ({ t: a.textContent, href: a.getAttribute('href'), target: a.getAttribute('target') })));
+  const mi = more.findIndex(x => /^Lists/.test(x.t));
+  check('the phone\'s More has Canvases after Lists, in its own tab', mi >= 0 && more[mi + 1] && /^Canvases/.test(more[mi + 1].t) && more[mi + 1].target === '_blank' && more[mi + 1].href === 'http://127.0.0.1:8776/', more);
+  await shot(m, 'phone-more-dark');
   check('dark tokens apply on the phone', await m.evaluate(() => getComputedStyle(document.body).backgroundColor) === 'rgb(23, 24, 27)', await m.evaluate(() => getComputedStyle(document.body).backgroundColor));
   check('the phone has the tab bar', await m.isVisible('.tabbar'));
   check('no page errors on the phone', merr.length === 0, merr);

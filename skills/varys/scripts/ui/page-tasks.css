@@ -82,12 +82,16 @@
 .task-crumb a { display: inline-flex; align-items: center; gap: 2px; color: var(--link); text-decoration: none; }
 .task-crumb a:hover { text-decoration: underline; }
 .task-crumb svg.i { width: 13px; height: 13px; }
-.task-headrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px 24px; }
-.task-headt { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.task-headrow { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 24px; }
+/* the title never gives its width to the buttons: when both don't fit, the buttons go to the next line (#23) */
+.task-headt { flex: 1 1 18em; min-width: min(18em, 100%); display: flex; flex-direction: column; gap: 6px; }
 .task-title { margin: 0; font: 600 15px/22px var(--font-ui); overflow-wrap: anywhere; }
 .task-sub { margin: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; font: var(--type-meta); color: var(--ink-muted); }
 .task-sub .tag, .task-sub .tasks-state { align-self: center; }
-.task-acts { flex: none; padding-top: 2px; }
+.task-acts { flex: 0 1 auto; min-width: 0; max-width: 100%; padding-top: 2px; }
+/* a question's options: a row of their own, left, wrapping; a long one wraps inside its button */
+.task-acts.task-opts { justify-content: flex-start; padding-top: 0; }
+.task-opts .btn { height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; text-align: left; padding-top: 3px; padding-bottom: 3px; }
 .task-words:empty { display: none; }
 .task-head > .err:empty { display: none; }
 .task-words .words { max-width: 640px; }
@@ -299,12 +303,17 @@ a.task-chip:hover { border-color: var(--ink-faint); }
 }
 @media (max-width: 720px) {
   .task-headrow { flex-direction: column; }
+  .task-headt { flex: none; }   /* in a column its 18em basis would be a height */
   .task-crumb { font: var(--type-ui); }
   /* the task's actions stay in reach, above the tab bar */
   .task-acts { position: fixed; left: 0; right: 0; bottom: calc(57px + env(safe-area-inset-bottom)); z-index: 4; padding: 8px 14px;
     background: var(--surface); border-top: 1px solid var(--hair); justify-content: stretch; flex-wrap: nowrap; overflow-x: auto; }
   .task-acts .btn { flex: 1 0 auto; justify-content: center; }
   .task-page:has(.task-acts) { padding-bottom: 52px; }
+  /* a question's options are words to read: they stay where they are and wrap, not in the bar (#23) */
+  .task-acts.task-opts { position: static; padding: 0; background: none; border-top: 0; flex-wrap: wrap; overflow-x: visible; z-index: auto; }
+  .task-opts .btn { flex: 1 1 auto; justify-content: flex-start; }
+  .task-page:has(.task-acts.task-opts) { padding-bottom: 0; }
   .task-tabs { margin: 0 -14px; padding: 0 14px; }
   .task-files { grid-template-columns: minmax(0, 1fr); }
   .task-doc { padding: 14px; margin: 0 -4px; }
