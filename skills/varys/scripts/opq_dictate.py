@@ -5,8 +5,8 @@ is started on the first tap: Space starts and stops it (tap mode), its screen sh
 hook (opq_ears_hook) saves the final text and blocks the prompt, so nothing goes to a model from there. The page then sends
 the text to Varys through the normal chat. The live Varys session and the operator's Claude settings are never touched.
 
-  The audio    goes to Anthropic on the main account, as with /voice. Nothing here records, stores or logs sound or words,
-               and the conversation file Claude Code writes for the listening session goes when the session closes.
+  The audio    goes to Anthropic on the main account, as with /voice. Nothing here records, stores or logs sound or words.
+               Claude Code keeps a conversation file for this session, as for every other, with the words it submitted.
   The session  Claude Code with a settings file of its own (EARS_DIR/settings.json) and none of the user's
                (--setting-sources ""), no tools, no MCP servers. Closed after 10 idle minutes. The queue never sees it:
                opq.open_sessions and opq.live_sessions leave it out, so it isn't counted, tidied or typed into.
@@ -277,14 +277,6 @@ class Ears:
         for p in pids:
             if opq.pid_alive(p):
                 opq.portable.terminate(p, force=True)
-        # Claude Code keeps a conversation file with the blocked prompts: this folder holds only this session's
-        try:
-            own = Path(opq.account_dir(opq.config()["GODFATHER_ACCOUNT"]), "projects", re.sub(r"[^A-Za-z0-9]", "-", str(self.folder())))
-            if own.name.endswith("-ears"):
-                for f in own.glob("*.jsonl"):
-                    f.unlink(missing_ok=True)
-        except (OSError, SystemExit):
-            pass
 
     def _up(self, r: Rec) -> str:
         """The session is up and its prompt is free. "" or why not."""
