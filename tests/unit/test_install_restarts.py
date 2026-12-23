@@ -73,7 +73,7 @@ ans = HOME / "answers.conf"
 ans.write_text("".join(f"{k}={v}\n" for k, v in ANS.items()))
 for what in ("install", "update"):
     CALLS.write_text("")
-    r = subprocess.run([str(ROOT / "setup.sh"), "--yes", "--answers", str(ans)], capture_output=True, text=True, timeout=600,
+    r = subprocess.run([str(ROOT / "setup.sh"), "--yes", "--any-branch", "--answers", str(ans)], capture_output=True, text=True, timeout=600,
                        stdin=subprocess.DEVNULL)
     check(f"{what}: setup exits 0", r.returncode == 0, (r.stdout[-1500:], r.stderr[-1500:]))
     after = sessions()

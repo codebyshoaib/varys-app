@@ -17,6 +17,12 @@
   setup.sh --status                    what is installed and running
   setup.sh --preflight                 check what it needs, change nothing
 
+An update from a git checkout is refused when it would drop work this computer has (#35): it installs from the `varys` branch
+only, with everything committed; every installed file must be in that branch's history; and no approved task's branch may
+be unmerged. It names what would be lost. Merge it, or say so:
+  --leave-out NAME                     go on without this file or branch, as the refusal names it (may be repeated)
+  --any-branch                         install this checkout as it is, though it isn't `varys` (a test, a trial)
+
 Questions (asked when run in a terminal; an agent passes them in an answers file, KEY=value a line):
   NAME         what Varys calls you                      (default: your git first name, else $USER)
   ACCOUNTS     Claude accounts the queue may use: name=folder, comma separated; the first is your own
@@ -70,10 +76,13 @@ Where things go:
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -421,6 +430,83 @@ def preflight(quiet=False) -> list[str]:
 
 
 # ── pieces ────────────────────────────────────────────────────────────────────────────────────
+
+MAIN_BRANCH = "varys"                                  # what this computer installs from
+
+
+def _git(repo: Path, *args: str) -> str | None:
+    """git's answer in that checkout, or None when it has none."""
+    r = run(["git", "-C", str(repo), *args])
+    return r.stdout if r.returncode == 0 else None
+
+
+def _blobs(f: Path) -> set:
+    """The names git would give this file's content: as it is, and with Unix line ends (a Windows checkout's differ)."""
+    raw = f.read_bytes()
+    return {hashlib.sha1(b"blob %d\0" % len(b) + b).hexdigest() for b in (raw, raw.replace(b"\r\n", b"\n"))}
+
+
+def _installs(rel: str) -> bool:
+    """Whether copy_runtime copies this path of the package."""
+    parts = rel.split("/")
+    return parts[0] == "skills" and not {"tests", "__pycache__", "node_modules"} & set(parts) and not rel.endswith(".pyc")
+
+
+def _approved(db: Path) -> dict:
+    """{number: title} of the tasks the operator approved as done; {} without a queue. Read only."""
+    if not Path(db).is_file():
+        return {}
+    try:
+        with contextlib.closing(sqlite3.connect(f"{Path(db).resolve().as_uri()}?mode=ro", uri=True, timeout=10)) as con:
+            return dict(con.execute("SELECT id, title FROM tasks WHERE status='done'").fetchall())
+    except sqlite3.Error:
+        return {}
+
+
+def install_losses(repo: Path, current: Path, db: Path, leave_out: set = frozenset(), any_branch: bool = False) -> list[dict]:
+    """What installing `repo` over `current` would drop: [{kind, what, why}]. [] on a first install, and for a package that
+    isn't a git checkout, which can't tell. #17 and #23 were copied into the installed app, never merged, and the next
+    install took them out without a word (22 Dec)."""
+    if not (current / "skills").is_dir() or not (repo / ".git").exists() or _git(repo, "rev-parse", "HEAD") is None:
+        return []
+    out = []
+    main = _git(repo, "rev-parse", "--verify", "-q", f"refs/heads/{MAIN_BRANCH}")
+    if main and not any_branch:
+        if _git(repo, "rev-parse", "HEAD") != main:
+            name = (_git(repo, "rev-parse", "--abbrev-ref", "HEAD") or "").strip()
+            out.append({"kind": "checkout", "what": name, "why": f"this checkout isn't the `{MAIN_BRANCH}` branch: the next install from `{MAIN_BRANCH}` would drop what only it has"})
+        for line in (_git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", "skills") or "").split("\0"):
+            if _installs(line[3:]):
+                out.append({"kind": "uncommitted", "what": line[3:], "why": "changed here and not committed"})
+    known = {x.split(" ", 1)[0] for x in (_git(repo, "rev-list", "--objects", "HEAD") or "").splitlines()}
+    for f in sorted((current / "skills").rglob("*")):
+        rel = f.relative_to(current).as_posix()
+        if f.is_symlink() or not f.is_file() or not _installs(rel):
+            continue
+        names, src = _blobs(f), repo / rel
+        if not names & known and not (src.is_file() and names & _blobs(src)):
+            out.append({"kind": "file", "what": rel, "why": "the installed copy has changes that no commit holds"})
+    done = _approved(db)
+    for b in (_git(repo, "for-each-ref", "--no-merged", "HEAD", "--format=%(refname:short)", "refs/heads") or "").split():
+        m = re.match(r"task-?(\d+)(?:-|$)", b) or re.search(r"-(\d+)$", b)
+        if not m or int(m.group(1)) not in done:
+            continue
+        if any(x.startswith("+") for x in (_git(repo, "cherry", "HEAD", b) or "+").splitlines()):  # "-": the same change is in already
+            out.append({"kind": "branch", "what": b, "why": f"#{m.group(1)} is approved and this branch isn't merged: {done[int(m.group(1))][:80]}"})
+    return [x for x in out if x["what"] not in leave_out]
+
+
+def guard_install(leave_out: set, any_branch: bool) -> bool:
+    """Say what the install would drop; False when it must not go on."""
+    lost = install_losses(REPO, CURRENT, opq.DB_PATH, leave_out, any_branch)
+    if not lost:
+        return True
+    step("This install would drop work this computer has")
+    for x in lost:
+        note(f"✗ {x['what']}: {x['why']}")
+    print(f"\nMerge it into `{MAIN_BRANCH}` and install from there, or name what may go: --leave-out NAME (setup.sh --help). Nothing was changed.")
+    return False
+
 
 def copy_runtime() -> Path:
     """This package's files into ~/.local/share/varys-app/app/<version>, then `current` → it."""
@@ -1489,6 +1575,7 @@ def uninstall(accts):
 def main(argv: list[str]) -> int:
     global PLAN
     mode, answers_file, assume_yes = "install", None, False
+    leave_out, any_branch = set(), False
     it = iter(argv)
     for x in it:
         if x == "--plan":
@@ -1501,6 +1588,10 @@ def main(argv: list[str]) -> int:
                 raise SystemExit(f"setup: no answers file {answers_file!r}")
         elif x in ("--yes", "-y"):
             assume_yes = True
+        elif x == "--leave-out":
+            leave_out.add(next(it, None) or "")
+        elif x == "--any-branch":
+            any_branch = True
         elif x in ("-h", "--help"):
             print(__doc__.split('"""')[0].strip().replace("varys_setup", "setup.sh", 1))
             return 0
@@ -1517,6 +1608,8 @@ def main(argv: list[str]) -> int:
         uninstall([(a["name"], a["dir"]) for a in opq.accounts()])
         return 0
 
+    if not guard_install(leave_out, any_branch) and not PLAN:  # before the questions: a plan names it and goes on
+        return 1
     a, given = gather(answers_file, assume_yes)
     validate(a)
     if mode == "node":  # #263: a node of another Varys
