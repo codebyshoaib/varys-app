@@ -35,8 +35,8 @@ def in_order(steps: list[dict]) -> list[dict]:
 
 
 def view(rows, today: str | None = None) -> dict:
-    """{today, goals: [{n, text, due, look, done, all, top, trail: [step numbers], next, due_today, late}]} for the rows of
-    one goal list. The trail: the steps behind the marker, then the ones ahead. Dropped goals and steps are left out."""
+    """{today, goals: [{n, text, due, look, done, all, top, steps, trail: [step numbers], next, due_today, late}]} for the rows of
+    one goal list. steps: by day. trail: the ones behind the marker, then the ones ahead. Dropped goals and steps are left out."""
     today = today or _today()
     tree = L.tree(rows)
     under: dict = {}
@@ -53,7 +53,7 @@ def view(rows, today: str | None = None) -> dict:
         live = ahead + [x for s in steps for x in under.get(s["id"], []) if x["status"] not in L.CLOSED]
         brief = lambda s: {"n": s["n"], "text": L._cut(s["text"], 90), "due": s["due"], "milestone": bool(s["milestone"])}  # noqa: E731
         out.append({"n": g["n"], "text": g["text"], "due": g["due"], "look": look % LOOKS, "done": len(done), "all": len(steps),
-                    "top": not ahead and (bool(steps) or g["status"] in L.CLOSED), "trail": [s["n"] for s in done + ahead],
+                    "top": not ahead and (bool(steps) or g["status"] in L.CLOSED), "steps": [s["n"] for s in steps], "trail": [s["n"] for s in done + ahead],
                     "next": brief(ahead[0]) if ahead else None, "due_today": [brief(s) for s in live if s["due"] == today],
                     "late": sum(1 for s in live if s["due"] and s["due"] < today)})
     out.sort(key=lambda g: (g["top"], g["due"] or "9999", g["n"]))  # the nearest end date first, the finished ones last

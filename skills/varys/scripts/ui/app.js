@@ -704,10 +704,10 @@
     input.addEventListener("keydown", e => {
       if (e.key === "Escape" && input.value) { e.preventDefault(); input.value = FIND.q = ""; drawBody(); }
     });
-    D = { input, head: h("div.docket-head"), body: h("div.docket-body"), tools: h("div.docket-tools",
+    D = { input, head: h("div.docket-head"), climb: h("div.docket-climb"), climbSig: "", body: h("div.docket-body"), tools: h("div.docket-tools",
       h("label.docket-find", icon("search"), input),
       h("a.btn.docket-new", { href: "#/chat", title: "Tell Varys what you want done; it makes the task", "aria-label": "New task" }, icon("plus"), h("span", "New task"))) };
-    main.replaceChildren(D.head, D.tools, D.body);
+    main.replaceChildren(D.head, D.tools, D.climb, D.body);
   }
   // the rows whose words box or details are open: put back as they were when the lanes are drawn again, also after a search
   // or a task's full page took their place, so half-typed words aren't lost
@@ -715,11 +715,19 @@
   function keepRows() {
     if (onBoard()) D.body.querySelectorAll(".row").forEach(r => { if (r.querySelector(".words textarea, .detail")) KEPT.set(r.dataset.key, r); });
   }
+  // The Climb (#38): the operator's own goals, above the lanes; redrawn only when something on it changed
+  function drawClimb() {
+    const sig = JSON.stringify((S.lists || {}).climb || null);
+    if (!window.V.climb || sig === D.climbSig) return;
+    D.climbSig = sig;
+    D.climb.replaceChildren(...[window.V.climb.strip(S)].filter(Boolean));
+  }
   // the lanes, or the search's matches while the box holds words
   function drawBody() {
     if (!S || !onBoard()) return;
     keepRows();
     const words = FIND.q.trim();
+    D.climb.hidden = !!words;
     if (words && window.V.findTasks) {
       D.body.replaceChildren(...window.V.findTasks(S, OLD.tasks, words, { reading: !OLD.tasks && !OLD.err, err: OLD.err, capped: oldCapped() }));
     } else {
@@ -752,6 +760,7 @@
       band(),
       window.V.phone ? window.V.phone.setupCard() : null,
       S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null].filter(Boolean));
+    drawClimb();
     drawBody();
   }
 

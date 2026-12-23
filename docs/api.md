@@ -958,6 +958,17 @@ Every running list with its items and their history.
 }
 ```
 
+Every item also has `due` (`YYYY-MM-DD` or null) and `milestone`, every list `goals` (true: its top-level items are goals). A list of goals
+carries what The Climb draws (#38, `opq_climb.view`):
+
+```json
+{"climb": {"today": "2026-12-23", "goals": [{"n": 1, "text": "Spring fair", "due": "2026-12-27", "look": 0, "done": 2, "all": 7, "top": false,
+  "steps": [2, 3, 4, 5, 6, 7, 8], "trail": [2, 3, 4, 5, 6, 7, 8], "next": {"n": 4, "text": "Price list", "due": "2026-12-23", "milestone": false},
+  "due_today": ["…"], "late": 0}]}}
+```
+
+`steps`: by day. `trail`: the closed ones, then the open ones, so the marker stands at `done`. `look`: which of the six mountains.
+
 #### `POST /api/lists/item`
 
 The same changes `q list` makes, as the operator's. Request: `{"action", "list": "<slug>", "n", "text"?, "priority"?, "under"?, "all"?}`.
@@ -970,6 +981,12 @@ The same changes `q list` makes, as the operator's. Request: `{"action", "list":
 | `task` | `n`, `priority` (`P0`-`P4`, default `P2`): `q add` with the item's words, linked |
 | `add` | `text`, `under`?; or `from_item` (a monitor inbox item's id) |
 | `move` | `n`, `under` (a number, or null for the top level) |
+| `goal` | `text`, `due`?: a goal on the list of goals; without `list`, the first open one, made when there is none (#38) |
+| `due` | `n`, `text`: a day (`2026-12-24`, `24 Dec`), empty clears it. On a list of goals only |
+| `milestone` | `n`, `on` (false takes it off): a step right under a goal |
+| `undo` | `was`: what the answer to `tick`, `reopen`, `drop`, `wait` or `decide` carried; puts exactly that back |
+
+On a list of goals `add` also takes `due` and `milestone`. The answer names the `list` it changed.
 
 ```json
 {"ok": true, "out": "Ticked 2", "item": {"id": 2, "list_id": 1, "n": 2, "text": "Visits booked by message should show in the portal too", "…": "same as an items[] entry"}}
@@ -1396,8 +1413,11 @@ Mark items seen with `POST /api/seen`.
 The Lists badge and the board's Lists lane. The lists themselves come from `GET /api/lists`.
 
 ```json
-{"you": 7, "open": 38, "top": [{"id": 35, "list": "follow-ups", "title": "Today's follow-ups", "n": 3, "text": "Send the trainer's draft from its report", "you": true, "wait": "you"}, "…"], "total": 34}
+{"you": 7, "open": 38, "top": [{"id": 35, "list": "follow-ups", "title": "Today's follow-ups", "n": 3, "text": "Send the trainer's draft from its report", "you": true, "wait": "you"}, "…"], "total": 34, "climb": {"…": "…"}}
 ```
+
+`climb` (#38) is the Docket's strip: `{today, list, goals, total, top, due_today}`; `goals` as in `GET /api/lists`, at most 6 still being climbed,
+the nearest end date first; `total` how many those are, `top` how many are finished, `list` null when there is no list of goals.
 
 - `you`: items waiting on the operator. `open`: open items.
 - `top[]`: up to 8 items for the lane: `{id, list (slug), title (the list's), n, text (cut to 90), you, wait}`.

@@ -6,6 +6,8 @@
 // "⋯" on a row opens its full text, its history and the rest of the actions. Every change is POST /api/lists/item, as the
 // operator's; a parent with open work under it asks before it is ticked or dropped. Rename, archive and new lists go
 // through Varys in the chat (no endpoint).
+// A list of goals (#38) opens as The Climb instead (climb.js), at #/lists/<slug>/<goal>; "Show as a list" gives it as any other.
+// #/lists/+goal opens it with the box for a new goal, also when there is no list of goals yet.
 "use strict";
 (function () {
   const { h, icon, api, toast } = V;
@@ -21,10 +23,12 @@
 
   const FILTERS = [["open", "Open"], ["all", "All"], ["you", "Waiting on you"], ["others", "Waiting on others"], ["tasks", "Tasks"], ["closed", "Closed"]];
   const HIST = { add: "added", tick: "ticked", reopen: "reopened", drop: "dropped", wait: "waiting on", decide: "decided:", link: "linked to",
-    task: "made a task:", edit: "edited", done: "ticked:", note: "", move: "moved" };
+    task: "made a task:", edit: "edited", done: "ticked:", note: "", move: "moved",
+    due: "dated:", milestone: "milestone", undo: "undone:" };
   const FOLD = "varys-lists-folded:";
 
   let data = null, sel = null, filter = "open", find = "", openItem = null, asking = null, busy = false, sig = "", main = null;
+  let climb = null, wantGoal = null, newGoal = false, asList = false;  // The Climb: its view (kept), the goal the address names
 
   const lists = () => (data && data.lists) || [];
   const cur = () => lists().find(l => l.slug === sel) || null;
@@ -105,12 +109,33 @@
     return act(it, l, action);
   }
 
+  // ---- The Climb (#38) ----
+  const climbing = () => !!V.climb && !find && filter !== "you" && !asList && (newGoal || !!(cur() && cur().goals));
+  function climbView() {
+    if (!climb) climb = V.climb.view({
+      async act(body) { const j = await api("/api/lists/item", body); if (body.action === "goal") { sel = j.list; newGoal = false; } await load(); drawClimb(); V.soon(); return j; },
+      asList() { asList = true; draw(true); },
+      picked(slug, n) { sel = slug; history.replaceState(history.state, "", `#/lists/${encodeURIComponent(slug)}/${n}`); drawClimb(); },
+    });
+    return climb;
+  }
+  // the climb stays in the page while it is updated, so the marker walks and the focus stays
+  function drawClimb() {
+    if (!main || !here() || !climbing()) { draw(true); return; }
+    const v = climbView(), l = cur() && cur().goals ? cur() : null, wrap = main.querySelector(".lists-wrap");
+    if (!wrap || !wrap.contains(v.el)) { draw(true); return; }
+    wrap.firstElementChild.replaceWith(rail());
+    main.querySelector(".lists-ph").replaceWith(headLine());
+    v.update(l, wantGoal); wantGoal = null;
+  }
+  const headLine = () => h("div.pagehead.lists-ph", h("h1", "Lists"), h("span.date", data ? `${data.open} open, ${data.you} waiting on you` : ""));
+
   // ---- the rail: one line per list ----
   function railItem(l) {
     const c = l.counts;
     const on = l.slug === sel && !find && filter !== "you";
     return h("a.lists-li", { href: `#/lists/${encodeURIComponent(l.slug)}`, "aria-current": on ? "true" : null, "data-list": l.slug,
-      onclick: () => { if (filter === "you") filter = "open"; find = ""; openItem = null; asking = null; } },
+      onclick: () => { asList = false; if (filter === "you") filter = "open"; find = ""; openItem = null; asking = null; } },
       h("span.lists-lt", l.title),
       c.you ? h("span.navcount.you", { title: `${c.you} waiting on you` }, String(c.you)) : null,
       h("span.lists-ln", l.archived ? String(c.all) : String(c.open)));
@@ -147,6 +172,8 @@
     if (it.closed && it.closed_at) bits.push(`${it.status === "dropped" ? "Dropped" : "Done"} ${when(it.closed_at)}`);
     else bits.push([it.who || (it.added_by === "you" ? "you" : null), when(it.said_at || it.created_at)].filter(Boolean).join(", "));
     const out = h("span.lists-meta");
+    if (it.due) bits.push(`due ${V.climb.day(it.due, (l.climb || {}).today || new Date().toLocaleDateString("en-CA"))}`);
+    if (it.milestone) bits.push("milestone");
     bits.filter(Boolean).forEach((b, i) => { if (i) out.append(" · "); out.append(b); });
     if (it.source && !it.closed) {
       out.append(" · ");
@@ -252,10 +279,11 @@
   function body() {
     const all = !!find || filter === "you";
     const l = cur();
+    if (climbing()) { const v = climbView(); v.update(l && l.goals ? l : null, wantGoal); wantGoal = null; return v.el; }
     if (!lists().length) {
       return h("section.lists-main", h("div.lists-empty",
         h("p", "No lists yet. Lists are running checklists Varys keeps for you: say \"start a list of …\" or \"add to my list: …\" in the chat, and they show here and on your phone."),
-        h("button.btn", { type: "button", onclick: () => askVarys("Start a list of ") }, "Start a list in chat")));
+        h("div.actions", h("button.btn", { type: "button", onclick: () => askVarys("Start a list of ") }, "Start a list in chat"), h("a.btn", { href: "#/lists/+goal" }, "Add a goal"))));
     }
     const c = all ? lists().filter(x => !x.archived).reduce((a, x) => { for (const k in x.counts) a[k] = (a[k] || 0) + x.counts[k]; return a; }, {}) : l.counts;
     const sub = all ? (find ? `Every list, for "${find}".` : "The items on every list that need your word.")
@@ -263,6 +291,7 @@
     const head = h("div.lists-head",
       h("a.btn.text.lists-back", { href: "#/lists", onclick: () => { filter = "open"; find = ""; } }, icon("left"), "Lists"),
       h("div.lists-ht", h("h2", all ? (find ? "Search" : "Waiting on you") : l.title), h("p.lists-about", sub)),
+      !all && l.goals ? h("button.btn.text", { type: "button", onclick: () => { asList = false; draw(true); } }, "Show the climb") : null,
       !all ? h("button.btn.text", { type: "button", title: "Rename and archive go through Varys", onclick: () => askVarys(`About the "${l.title}" list: `) }, "Rename or archive…") : null);
     const fl = all ? null : h("div.lists-filters", { role: "group", "aria-label": "Show" }, FILTERS.filter(([k]) => k !== "you").map(([k, w]) =>
       h("button.lists-f", { type: "button", "aria-pressed": String(filter === k), "data-filter": k, onclick: () => { filter = k; openItem = null; draw(true); } },
@@ -298,6 +327,7 @@
     if (!main || !here()) return;
     const s = JSON.stringify([data, sel, filter, find, openItem, asking]);
     if (!force && s === sig) return;
+    if (!force && climbing()) { sig = s; drawClimb(); return; }
     // a box being typed in keeps its words: don't redraw under it (the next change will)
     const a = document.activeElement;
     if (!force && a && main.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) return;
@@ -309,8 +339,8 @@
       find = search.value.trim(); openItem = null; if (find) filter = "all"; else filter = "open";
       draw(true); const s2 = main.querySelector(".lists-search"); if (s2) { s2.focus(); s2.setSelectionRange(s2.value.length, s2.value.length); } }, 180); });
     const scroller = document.querySelector(".panel"), top = scroller ? scroller.scrollTop : 0, wtop = window.scrollY;
-    main.replaceChildren(
-      h("div.pagehead.lists-ph", h("h1", "Lists"), h("span.date", data ? `${data.open} open, ${data.you} waiting on you` : "")),
+    main.classList.toggle("climbpage", climbing());
+    main.replaceChildren(headLine(),
       h("div.lists-intro", h("p", "Running checklists Varys keeps for you, off the board."), search),
       data ? h("div.lists-wrap" + (sel || find || filter === "you" ? ".chosen" : ""), rail(), body()) : h("p.loading", "Reading your lists…"));
     if (scroller) scroller.scrollTop = top;
@@ -321,8 +351,10 @@
     title: "Lists",
     async render(m, arg) {
       main = m;
+      newGoal = false; wantGoal = null;
       if (arg === "you") { filter = "you"; find = ""; }
-      else if (arg) { sel = arg; if (filter === "you") filter = "open"; }
+      else if (arg === "+goal") { newGoal = true; asList = false; find = ""; if (filter === "you") filter = "open"; }
+      else if (arg) { const [slug, n] = arg.split("/"); if (n) { wantGoal = parseInt(n, 10); asList = false; find = ""; } arg = slug; sel = arg; if (filter === "you") filter = "open"; }
       else if (filter === "you") filter = "open";
       openItem = null; asking = null;
       draw(true);
@@ -330,8 +362,10 @@
         if (here() && main === m) m.replaceChildren(h("div.pagehead", h("h1", "Lists")), h("p.err", `Couldn't read the lists: ${e.message}`));
         return;
       }
-      if (arg && arg !== "you" && !lists().some(l => l.slug === arg)) toast("There is no such list.");
+      if (newGoal) { const g = lists().find(l => l.goals && !l.archived); sel = g ? g.slug : null; }
+      if (arg && arg !== "you" && !newGoal && !lists().some(l => l.slug === arg)) toast("There is no such list.");
       if (here() && main === m) draw(true);
+      if (newGoal && climbing() && main === m) climbView().add();
     },
     // a tick on the phone, or Varys adding, shows here: on each state refresh (30 s, or the stream's word) read the lists
     // again; draw only redraws when something changed, and never under words being typed

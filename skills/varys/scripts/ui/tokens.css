@@ -49,6 +49,13 @@
   --ink-faint: #8A928F;     /* tertiary text */
   --shade: #0E1F1926;         /* the shadow a panel over the page throws */
 
+  /* The Climb (climb.js): six goal colours and the landscape. Only its picture and its marks use them */
+  --goal-1: #2F62A8; --goal-2: #5B6F20; --goal-3: #8A4691; --goal-4: #AE4A26; --goal-5: #17757A; --goal-6: #76613F; --goal-mix: 34%;
+  --sky-1: #A9BCCB; --sky-2: #D6DFE2; --dawn-1: #7FB4D8; --dawn-2: #FBE0C6; --sun: #FFF6E4; --cloud: #FFFFFF; --night: 0;
+  --rock: #A3B0BA; --rock-shade: #6F7F8D; --snow: #FFFFFF; --snow-shade: #D3DDE6; --far-1: #B7C5CF; --far-2: #A4B5BF;
+  --ground: #5E7A69; --pine: #3F6350; --pine-2: #335443; --trail: #FFFFFF; --lamp: #E8743B; --on-scene: #0E1F19; --scene-halo: #FFFFFF; --node-hover: #FFFFFF2E;
+  --climber: #EF6F4A; --climber-dark: #1B2026; --climber-pack: #7D3F2C; --climber-face: #C98F6B;
+
   /* type */
   --font-display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;  /* the wordmark only */
   --font-ui: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, monospace;  /* one monospace face for everything, as in a terminal */
@@ -100,6 +107,10 @@
   --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F; --warn: #E0A84A;
   --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
   --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078; --shade: #00000073;
+  --goal-1: #7BA7E0; --goal-2: #A9BD72; --goal-3: #C78FCB; --goal-4: #EB9470; --goal-5: #62C2C4; --goal-6: #BFAB91; --goal-mix: 42%;
+  --sky-1: #131A2B; --sky-2: #2B3550; --dawn-1: #5D7BA6; --dawn-2: #F0B08C; --sun: #FBE3C8; --night: 1;
+  --rock: #4A5164; --rock-shade: #262B39; --snow: #E8EDF5; --snow-shade: #AEB9CC; --far-1: #2F3850; --far-2: #262D41;
+  --ground: #151B1C; --pine: #1F2D2A; --pine-2: #182421; --trail: #F3F5F8; --lamp: #FFB27A; --on-scene: #F3F5F8; --scene-halo: #131722;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -111,5 +122,9 @@
     --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F; --warn: #E0A84A;
     --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
     --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078; --shade: #00000073;
+    --goal-1: #7BA7E0; --goal-2: #A9BD72; --goal-3: #C78FCB; --goal-4: #EB9470; --goal-5: #62C2C4; --goal-6: #BFAB91; --goal-mix: 42%;
+    --sky-1: #131A2B; --sky-2: #2B3550; --dawn-1: #5D7BA6; --dawn-2: #F0B08C; --sun: #FBE3C8; --night: 1;
+    --rock: #4A5164; --rock-shade: #262B39; --snow: #E8EDF5; --snow-shade: #AEB9CC; --far-1: #2F3850; --far-2: #262D41;
+    --ground: #151B1C; --pine: #1F2D2A; --pine-2: #182421; --trail: #F3F5F8; --lamp: #FFB27A; --on-scene: #F3F5F8; --scene-halo: #131722;
   }
 }

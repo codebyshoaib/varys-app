@@ -1,0 +1,118 @@
+/* climb.css: The Climb (climb.js), the Docket's strip and the full view. Tokens from tokens.css only, no hex values. */
+.climb .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.page.climbpage { max-width: 1280px; }
+.climb-mini { display: block; width: 100%; height: 26px; }
+.climb-day { font: var(--type-meta); color: var(--ink-muted); white-space: nowrap; }
+.climb-day.today { color: var(--ink); font-weight: 600; }
+.climb-day.late { color: var(--warn); }
+
+/* ---- the strip ---- */
+.climb-strip { display: flex; flex-direction: column; gap: 6px; }
+.climb-sh { display: flex; align-items: baseline; gap: 4px 14px; min-width: 0; }
+.climb-sh h2 { margin: 0; font: 600 12px/16px var(--font-ui); white-space: nowrap; }
+.climb-sh a { color: inherit; text-decoration: none; }
+.climb-sh a:hover { text-decoration: underline; }
+.climb-sh p { margin: 0; flex: 1; min-width: 0; font: var(--type-meta); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.climb-sh p a { color: var(--ink); }
+.climb-more { font: var(--type-meta); color: var(--ink-muted); }
+.climb-chips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(196px, 1fr); gap: 8px; overflow-x: auto; scrollbar-width: thin; }
+.climb-chip { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 3px 10px; align-items: center; padding: 7px 10px; border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-card); color: var(--ink); text-decoration: none; }
+.climb-chip:hover { border-color: var(--ink-faint); background: var(--wash); }
+.climb-chip:focus-visible { outline-offset: -2px; }
+.climb-ct { display: flex; flex-direction: column; min-width: 0; }
+.climb-ct b { font: var(--type-item); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.climb-cn { font: var(--type-meta); color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.climb-next { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; min-width: 0; font: var(--type-meta); }
+.climb-nt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.climb-none1 { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; font: var(--type-ui); color: var(--ink-muted); }
+.climb-none1 p { margin: 0; }
+
+/* ---- the full view ---- */
+.climb { gap: 10px; }
+.climb-head { padding-bottom: 0; }
+.climb-tools { display: flex; gap: 6px; }
+.climb-empty p { margin: 0; font: var(--type-ui); color: var(--ink-muted); }
+.climb-goalform { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.climb-goalform input[type=text] { flex: 1 1 240px; }
+.climb-f { display: inline-flex; align-items: center; gap: 6px; font: var(--type-meta); color: var(--ink-muted); }
+.climb-f input[type=checkbox] { margin: 0; accent-color: var(--ink-muted); }
+.climb-bar { display: flex; align-items: center; gap: 10px; min-height: 28px; order: 1; }
+.climb-say { flex: 1; margin: 0; font: var(--type-ui); color: var(--ink); overflow-wrap: anywhere; }
+.climb-stage { order: 2; display: grid; grid-template-columns: minmax(0, 1fr) 272px; gap: 16px; align-items: start; }
+.climb-peaks { order: 3; display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; }
+.climb-peak { display: flex; flex-direction: column; border: 1px solid var(--hair); border-radius: var(--radius-card); background: none; padding: 7px 9px; text-align: left;
+  font: var(--type-meta); color: var(--ink-muted); cursor: pointer; min-width: 0; }
+.climb-peak:hover { background: var(--wash); }
+.climb-peak[aria-pressed="true"] { border-color: var(--gc); background: var(--wash-strong); color: var(--ink); }
+.climb-peak b { font: 600 12px/17px var(--font-ui); color: var(--ink); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.climb-side { display: flex; flex-direction: column; min-width: 0; }
+.climb-ghead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; padding: 0 4px 6px; border-bottom: 1px solid var(--hair); }
+.climb-ghead h3 { flex: 1 1 100%; margin: 0; font: var(--type-morning); overflow-wrap: anywhere; }
+.climb-end { flex: 1; font: var(--type-meta); color: var(--ink-muted); }
+.climb-goaledit { margin-right: -8px; }
+.climb-steps { list-style: none; margin: 0; padding: 0; }
+.climb-steps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid var(--hair); }
+.climb-steps li.camp { background: var(--wash); }
+.climb-steps label { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px 4px; cursor: pointer; }
+.climb-steps label:hover .climb-t { color: var(--ink); }
+.climb-steps input[type=checkbox][data-n] { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin: 1px 0 0; border: 1.5px solid var(--ink-muted); border-radius: 50%; cursor: pointer; display: grid; place-content: center; }
+.climb-steps input[data-n]:checked { border-color: var(--gc); background: var(--gc); }
+.climb-steps input[data-n]:checked::after { content: ""; width: 4px; height: 7px; border: solid var(--surface); border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(45deg); }
+.climb-tt { font: var(--type-ui); overflow-wrap: anywhere; }
+.climb-tent { display: inline-block; width: 15px; height: 11px; margin-right: 6px; color: var(--gc); }
+.climb-steps .closed .climb-t { color: var(--ink-muted); text-decoration: line-through; }
+.climb-dots { width: 26px; padding: 0; justify-content: center; color: var(--ink-faint); }
+.climb-meta { grid-column: 1 / -1; padding: 0 4px 7px 28px; font: var(--type-meta); color: var(--ink-muted); }
+.climb-ask, .climb-edit { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 4px 10px 28px; }
+.climb-ghead .climb-edit { flex: 1 1 100%; padding: 6px 0 4px; }
+.climb-acts { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; }
+.climb-none { padding: 9px 4px; font: var(--type-ui); color: var(--ink-muted); }
+.climb-add { display: flex; flex-direction: column; gap: 6px; padding: 10px 4px 0; }
+.climb-addrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.climb-addrow .btn { margin-left: auto; }
+
+/* ---- the picture ---- */
+.climb-scene { position: relative; height: 400px; border-radius: var(--radius-panel); overflow: hidden; background: var(--sky-2); user-select: none; -webkit-user-select: none; }
+.climb-svg { position: absolute; inset: 0; }
+.climb-svg svg { display: block; width: 100%; height: 100%; }
+.climb-svg text { font: 600 12.5px var(--font-ui); fill: var(--on-scene); paint-order: stroke; stroke: var(--scene-halo); stroke-width: 3.5px; stroke-linejoin: round; }
+.climb-svg text.d { font-weight: 400; font-size: 12px; }
+.climb-svg .night { opacity: var(--night); }
+.climb-node { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border: 0; border-radius: 50%; background: none; padding: 0; cursor: pointer; }
+.climb-node:hover { background: var(--node-hover); }
+.climb-svg .nd { fill: var(--rock-shade); stroke: var(--trail); stroke-width: 1.6; }
+.climb-svg .nd.ok { fill: var(--gc); }
+.climb-svg .nd.next { stroke-width: 2.6; fill: var(--trail); }
+.climb-svg .tent .in { fill: var(--rock-shade); transition: fill .5s; }
+.climb-svg .tent.lit .in { fill: var(--lamp); }
+.climb-svg .tent .glow { opacity: 0; transition: opacity .6s; }
+.climb-svg .tent.lit .glow { opacity: .35; }
+.climb-svg .flag { transform: scaleX(0); transition: transform .7s cubic-bezier(.2, 1.4, .5, 1); }
+.climb-svg .top1 .flag { transform: none; }
+.climb-svg .l1, .climb-svg .l2 { transform-box: fill-box; transform-origin: 50% 0; }
+.climb-svg .walk .l1 { animation: climb-leg .34s infinite alternate; }
+.climb-svg .walk .l2 { animation: climb-leg .34s infinite alternate-reverse; }
+@keyframes climb-leg { from { transform: rotate(-26deg); } to { transform: rotate(26deg); } }
+.climb-cheer { position: absolute; left: 12px; bottom: 12px; max-width: min(70%, 300px); background: var(--surface); color: var(--ink); border-radius: var(--radius-card);
+  padding: 8px 12px; font: var(--type-ui); box-shadow: 0 6px 20px -8px var(--shade); animation: climb-pop .35s cubic-bezier(.2, 1.3, .5, 1); }
+@keyframes climb-pop { from { transform: translateY(10px); opacity: 0; } }
+
+@media (max-width: 1100px) { .climb-stage { grid-template-columns: minmax(0, 1fr) 232px; } .climb-scene { height: 340px; } }
+@media (max-width: 900px) { .climb-stage { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) {
+  .climb-chips { margin: 0 -14px; padding: 0 14px; grid-auto-columns: 224px; scrollbar-width: none; }
+  .climb-none1 .btn, .climb-head .btn, .climb-goalform .btn, .climb-side .btn, .climb-undo { height: 36px; }
+  .climb-dots { width: 40px; }
+  .climb .lists-in { height: 36px; font-size: 16px; }   /* 16 px: iOS doesn't zoom into the box */
+  .climb-head { flex-wrap: wrap; }
+  .climb-peaks { order: 0; display: flex; overflow-x: auto; margin: 0 -14px; padding: 2px 14px; scrollbar-width: none; }
+  .climb-peak { flex: 0 0 122px; }
+  .climb-bar { position: sticky; top: 50px; z-index: 3; background: var(--surface); padding: 4px 0; min-height: 44px; }
+  .climb-scene { height: 290px; }
+  .climb-steps label { padding: 12px 4px; min-height: 44px; }
+  .climb-steps input[type=checkbox][data-n] { width: 20px; height: 20px; margin: -1px 0 0; }
+  .climb-steps label { grid-template-columns: 20px minmax(0, 1fr) auto; }
+}
+@media (prefers-reduced-motion: reduce) { .climb-svg *, .climb-cheer { animation: none !important; transition: none !important; } }
