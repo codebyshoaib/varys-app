@@ -69,6 +69,7 @@ CACHE_SECONDS = 86400
 WHISPER_MODEL = "whisper-large-v3-turbo"
 PIPER_VERSION = "1.8.0"
 FASTER_WHISPER_VERSION = "1.2.1"
+PYAV_VERSION = "18.0.0"   # faster-whisper 1.2.1 takes any PyAV, but fails on 19 ("metadata_errors")
 LOCAL_WHISPER = "small"
 WHISPER_IDLE_S = 300     # the model (about 760 MB) is let go after this long without a clip
 PIPER_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
@@ -677,7 +678,7 @@ def setup_whisper(out=print) -> int:
             return 1
     out(f"Installing faster-whisper {FASTER_WHISPER_VERSION} (about 300 MB) …")
     r = subprocess.run([str(whisper_python()), "-m", "pip", "install", "-q", "--disable-pip-version-check",
-                        f"faster-whisper=={FASTER_WHISPER_VERSION}"], capture_output=True, text=True)
+                        f"faster-whisper=={FASTER_WHISPER_VERSION}", f"av=={PYAV_VERSION}"], capture_output=True, text=True)
     if r.returncode:
         out("pip failed: " + (r.stderr or r.stdout).strip()[-400:])
         return 1
