@@ -129,6 +129,15 @@ def keys_mode(cfg: dict) -> str:
     return "off" if (cfg.get("KEYS") or "vim").strip().lower() == "off" else "vim"
 
 
+def canvas_port(cfg: dict) -> int:
+    """The port the sidebar's Canvases link opens on this computer (CANVAS_PORT, Varys Canvas's own default), or 0 for no
+    link (CANVAS=off). Over the phone link it is /canvas/ on the same address, whatever the port."""
+    if (cfg.get("CANVAS") or "on").strip().lower() == "off":
+        return 0
+    p = (cfg.get("CANVAS_PORT") or "").strip()
+    return int(p) if p.isdigit() and 0 < int(p) < 65536 else 8776
+
+
 def links_mode(cfg: dict) -> str:
     """#462: where the desk's outside links open: "default" (the system's default browser, through POST /api/open-external)
     or "window" (as before, in the app window). LINKS_EXTERNAL; anything else is the default."""
@@ -776,7 +785,7 @@ def state() -> dict:
         "monitor_list": _mon_list(con),  # #389: for Settings only; the back-office ones are in no other count, lamp or list
         # the scene's view and the text view's switch (#136): a change in Settings reaches an open page
         "view": {"pick": (cfg.get("VIEW") or "auto").strip().lower(), "text": (cfg.get("TEXT_VIEW") or "off").strip().lower(),
-                 "keys": keys_mode(cfg), "links": links_mode(cfg)},
+                 "keys": keys_mode(cfg), "links": links_mode(cfg), "canvas": canvas_port(cfg)},
         "workspaces": [{**w, "open": con.execute("SELECT count(*) FROM tasks WHERE workspace=? AND status NOT IN ('done','dropped')",
                                                  (w["id"],)).fetchone()[0]} for w in opq.workspaces(con)],
         "needs_view": nv,

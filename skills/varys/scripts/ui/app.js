@@ -107,6 +107,7 @@
     try {
       S = await api("/api/state");
       if (linksHere && S.view && S.view.links) linksMode = S.view.links === "window" ? "window" : "default";
+      if (S.view && S.view.canvas !== undefined) canvasPort = S.view.canvas;
       lastOk = Date.now(); offline = false;
     } catch (e) {
       offline = true;
@@ -119,7 +120,8 @@
   // ---- top bar, nav, tab bar ----
   // every page lives inside /v, at #/<key>; the docket is #/
   const LOCAL = ["localhost", "127.0.0.1", "[::1]", "::1"];
-  function canvasHref() { return LOCAL.includes(location.hostname) ? "http://127.0.0.1:8776/" : "/canvas/"; }
+  let canvasPort = 8776;  // CANVAS_PORT; 0 with CANVAS=off (no link). Arrives with the state
+  function canvasHref() { return LOCAL.includes(location.hostname) ? `http://127.0.0.1:${canvasPort}/` : "/canvas/"; }
   const tabAttrs = (p) => p.newTab ? { target: "_blank", rel: "noopener", title: `${p.label} opens in a new tab` } : {};
   const PAGES = [
     { key: "docket", label: "Docket", href: "#/", icon: "inbox" },
@@ -127,10 +129,11 @@
     { key: "lists", label: "Lists", href: "#/lists", side: "list" },
     // the Varys Canvas app, in its own tab: over the phone link it is served beside this dashboard at /canvas/,
     // on this computer it runs on its own port (the operator, 22 Dec, #23)
-    { key: "canvases", label: "Canvases", href: canvasHref(), side: "grid", newTab: true },
+    { key: "canvases", label: "Canvases", get href() { return canvasHref(); }, side: "grid", newTab: true },
     { key: "people", label: "People", href: "#/people", side: "users" },
     { key: "stats", label: "Stats", href: "#/stats", side: "chart" },
   ];
+  const shownPages = () => PAGES.filter(p => p.key !== "canvases" || canvasPort);
   const EXTRA = [
     { key: "call", label: "Call Varys", href: "#/call", side: "phone" },
     { key: "home", label: "Home and pins", href: "#/home", side: "home" },
@@ -152,7 +155,7 @@
       return h("a.navitem" + (sep ? ".sep" : ""), { href: p.href, "aria-current": p.key === cur ? "page" : null, ...tabAttrs(p) },
         icon(p.icon || p.side), h("span.lbl", p.label), c && c.n ? h(c.you ? "span.navcount.you" : "span.navnum", String(c.n)) : null);
     };
-    for (const p of PAGES) nav.append(item(p));
+    for (const p of shownPages()) nav.append(item(p));
     EXTRA.forEach((p, i) => nav.append(item(p, i === 0)));
     const tb = $(".tabbar"); tb.replaceChildren();
     const onMore = !["docket", "chat"].includes(cur);
@@ -165,7 +168,7 @@
   // the phone's More: the pages that have no tab
   function renderMore(main) {
     main.replaceChildren(h("div.pagehead", h("h1", "More")),
-      h("div.list", [...PAGES.filter(p => !p.icon), ...EXTRA].map(p =>
+      h("div.list", [...shownPages().filter(p => !p.icon), ...EXTRA].map(p =>
         h("a.line.morelink", { href: p.href, ...tabAttrs(p) }, h("span.mark", icon(p.side)), h("span.t", h("span.tt", p.label)), h("span.when", "")))));
   }
   const HEALTH = { online: ["Online", "run"], starting: ["Starting", ""], paused: ["Paused", ""], shutdown: ["Shut down", "bad"],

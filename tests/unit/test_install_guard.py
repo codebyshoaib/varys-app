@@ -3,7 +3,7 @@
 
 On 22 Dec #17 and #23 were copied straight into the installed app and never merged into `varys`; the next install, from
 `varys`, took them out again and nobody was told. varys_setup.install_losses names what an install would lose: installed
-files that no commit on `varys` holds, branches of approved tasks that aren't merged, a checkout that isn't `varys`, and
+files that no commit on `main` holds, branches of approved tasks that aren't merged, a checkout that isn't `main`, and
 changes that aren't committed. Here with small repositories of its own, in a sandbox.
 
 Run: tests/run-unit.sh install_guard"""
@@ -69,7 +69,7 @@ def lost(**kw):
 
 APPJS, NAV = "skills/varys/ui/app.js", "skills/varys/ui/nav.js"
 REPO.mkdir()
-git("init", "-q", "-b", "varys")
+git("init", "-q", "-b", "main")
 commit(APPJS, "one\n", "first")
 commit(NAV, "Docket\n", "nav")
 con = sqlite3.connect(DB)
@@ -96,16 +96,16 @@ check("--leave-out lets the named one go, and only that", lost(leave_out={NAV}),
 # an approved task's branch that was never merged
 git("checkout", "-qb", "task23-canvases")
 commit(NAV, "Docket\nCanvases\n", "canvases")
-git("checkout", "-q", "varys")
+git("checkout", "-q", "main")
 check("the branch of an approved task that isn't merged is named", lost(), [("file", NAV), ("branch", "task23-canvases")])
 check("… with the task's title", "Canvases in the sidebar" in gs.install_losses(REPO, APP, DB)[1]["why"])
 git("checkout", "-qb", "task36-mic")
 commit("skills/varys/ui/mic.js", "mic\n", "mic")
-git("checkout", "-q", "varys")
+git("checkout", "-q", "main")
 check("a task still running doesn't block", ("branch", "task36-mic") in lost(), False)
 git("checkout", "-qb", "seat-mirror-31")
 commit("skills/varys/mirror.py", "m\n", "mirror")
-git("checkout", "-q", "varys")
+git("checkout", "-q", "main")
 check("a branch with its number at the end counts too", ("branch", "seat-mirror-31") in lost())
 git("merge", "-q", "--no-edit", "task23-canvases")
 check("once merged, the file and the branch are both safe", lost(), [("branch", "seat-mirror-31")])
@@ -119,9 +119,9 @@ git("checkout", "-q", "--", APPJS)
 write("skills/varys/tests/t.py", "t\n")
 check("… a test isn't: tests are not installed", lost(), [])
 git("checkout", "-q", "task36-mic")
-check("another branch than varys is refused", ("checkout", "task36-mic") in lost())
+check("another branch than main is refused", ("checkout", "task36-mic") in lost())
 check("… unless asked for (--any-branch), which still names lost files", [k for k, _ in lost(any_branch=True) if k in ("checkout", "uncommitted")], [])
-git("checkout", "-q", "varys")
+git("checkout", "-q", "main")
 
 # a package without git (a download) can't tell, and says nothing
 shutil.copytree(REPO, HOME / "plain", ignore=shutil.ignore_patterns(".git"))

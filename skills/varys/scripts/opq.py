@@ -6464,6 +6464,7 @@ OTHER_KEYS = {"THEME": "paper", "THEME_OWN": "", "THEME_FOLLOW_DEVICE": "on", "G
               "VIEW": "auto", "TEXT_VIEW": "off",  # #136: the scene's view, and the text view's opt-in switch
               "DONE_APPROVAL": "on",  # #374: a finished task waits for your OK (Done?) before it counts as done
               "LINKS_EXTERNAL": "default",  # #462: in the desk app window, outside links open in the system's default browser (default | window)
+              "CANVAS": "on", "CANVAS_PORT": "8776",  # the sidebar's link to Varys Canvas (github.com/codebyshoaib/varys-canvas)
               "KEYS": "vim",  # #359: the desk dashboard's vim-style keyboard layer (vim | off)
               # #197: the phone app's calls (a pause that sends, the thinking cue, the language, how long your voice cuts in),
               # and the chat behind the app (one adapter today)
@@ -6554,6 +6555,9 @@ SETTINGS = [
        "this window. The dashboard's own pages stay here; the phone is unchanged.", ["LINKS_EXTERNAL"],
        short="Default browser: outside links leave the app window for it.",
        fields=[{**_fc("LINKS_EXTERNAL", [["default", "Default browser"], ["window", "This window"]], label="outside links"), "now": True}]),
+    _r("canvas", "appearance", "Varys Canvas", "The sidebar's Canvases link opens Varys Canvas, a separate app, on this port. On the phone it "
+       "opens /canvas/. Off: no link.", ["CANVAS", "CANVAS_PORT"], short="A link to the notes and whiteboards app.",
+       fields=[{**_ft("CANVAS", label="link"), "now": True}, _fn("CANVAS_PORT", 1024, 65535, pre="port", label="port")]),
     # #359: the desk dashboard's keyboard layer; ? on the dashboard lists every key
     _r("keys", "appearance", "Keyboard", "Vim-style keys on the desk dashboard, in all three views; press ? there for the list. "
        "The phone app has none. Off: the keys do nothing.", ["KEYS"], short="Vim keys on; press ? on the dashboard for the list.",

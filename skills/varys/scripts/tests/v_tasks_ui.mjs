@@ -142,6 +142,22 @@ try {
     check('on the tailnet, Canvases opens /canvas/ in its own tab', tcv.href === '/canvas/' && tcv.target === '_blank', tcv);
     await tp.close();
   }
+  {
+    // the link's port and whether there is one are settings (CANVAS_PORT, CANVAS), for a Canvas elsewhere or none
+    const conf = readFileSync(join(T, 'config'), 'utf8');
+    const cp = await ctx.newPage();
+    const link = async (extra) => {
+      writeFileSync(join(T, 'config'), conf + extra);
+      await cp.goto('about:blank'); await cp.goto(`http://localhost:${PORT}/v#/`, { waitUntil: 'load' });
+      await cp.waitForSelector('.board');
+      return (await navOf(cp)).find(n => n.l === 'Canvases');
+    };
+    const other = await link('CANVAS_PORT=9001\n'), none = await link('CANVAS=off\n'), back = await link('');
+    check('CANVAS_PORT moves the Canvases link', other && other.href === 'http://127.0.0.1:9001/', other);
+    check('CANVAS=off takes the Canvases link away', none === undefined, none);
+    check('without either it is 8776 again', back && back.href === 'http://127.0.0.1:8776/', back);
+    await cp.close();
+  }
   await shot(p, 'desk-tasks-dark');
   g = await find('urdu');
   check('search finds by title', JSON.stringify(Object.values(g).flat()) === '[9]', g);

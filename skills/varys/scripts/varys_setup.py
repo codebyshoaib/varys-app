@@ -17,11 +17,11 @@
   setup.sh --status                    what is installed and running
   setup.sh --preflight                 check what it needs, change nothing
 
-An update from a git checkout is refused when it would drop work this computer has (#35): it installs from the `varys` branch
+An update from a git checkout is refused when it would drop work this computer has (#35): it installs from the `main` branch
 only, with everything committed; every installed file must be in that branch's history; and no approved task's branch may
 be unmerged. It names what would be lost. Merge it, or say so:
   --leave-out NAME                     go on without this file or branch, as the refusal names it (may be repeated)
-  --any-branch                         install this checkout as it is, though it isn't `varys` (a test, a trial)
+  --any-branch                         install this checkout as it is, though it isn't `main` (a test, a trial)
 
 Questions (asked when run in a terminal; an agent passes them in an answers file, KEY=value a line):
   NAME         what Varys calls you                      (default: your git first name, else $USER)
@@ -431,7 +431,7 @@ def preflight(quiet=False) -> list[str]:
 
 # ── pieces ────────────────────────────────────────────────────────────────────────────────────
 
-MAIN_BRANCH = "varys"                                  # what this computer installs from
+MAIN_BRANCH = "main"                                   # what this computer installs from
 
 
 def _git(repo: Path, *args: str) -> str | None:

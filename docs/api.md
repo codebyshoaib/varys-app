@@ -2,7 +2,7 @@
 
 This is the contract between the dashboard server and its pages. The server is
 `skills/varys/scripts/varys-ui`, a Python `ThreadingHTTPServer` on `127.0.0.1:<UI_PORT>` (8775 by default).
-The desk pages (`/`, `/3d`, `/2d`, `/text`) and the phone app (`/m`) call only what is listed here.
+The page at `/`, on the desk and on the phone, calls only what is listed here.
 
 Every button runs the same `q` command Varys runs. The server holds no state of its own: it reads the queue
 (`queue.db`), the config file and the machine on each request.

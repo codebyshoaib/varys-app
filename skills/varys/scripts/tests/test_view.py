@@ -132,7 +132,7 @@ try:
     q("settings", "VIEW=2d", "TEXT_VIEW=on")
     check("VIEW and TEXT_VIEW no longer change /", new_ui(get("/")[1]), True)
     st = json.loads(get("/api/state")[1])
-    check("the state still says what the view settings are", st.get("view"), {"pick": "2d", "text": "on", "keys": "vim", "links": "default"})
+    check("the state still says what the view settings are", st.get("view"), {"pick": "2d", "text": "on", "keys": "vim", "links": "default", "canvas": 8776})
     q("settings", "TEXT_VIEW=off", "VIEW=auto")
     q("settings", "KEYS=off")
     check("…and the state says so", json.loads(get("/api/state")[1])["view"]["keys"], "off")
