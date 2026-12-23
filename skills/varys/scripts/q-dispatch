@@ -1231,7 +1231,7 @@ def deliver_front(con, gf, presence_state, cfg):
     line = (f"[queue] heartbeat: {len(rest)} new for the operator: " + " · ".join(opq.front_text(m, 160) for m in shown)
             + (f" · and {more} more on the next line" if more > 0 else "")
             + ". Tell them in one short message, the most useful first, in their language (on voice: one item, then "
-              "\"next?\")." + push)
+              "\"next?\")." + ("" if all(m["kind"] == "climb" for m in shown) else push))  # #38: today's steps never buzz a phone by themselves
     if type_front(con, shown, "heartbeat", line) and not DRY:
         opq.kv_set(con, "heartbeat_at", opq.now())
         opq.kv_set(con, "heartbeat_hold", "")
@@ -1497,6 +1497,13 @@ def main():
                 log(line)
         except Exception as e:  # noqa: BLE001 — a monitor never stops a tick
             log(f"monitors: {type(e).__name__}: {e}")
+        try:  # #38: the steps of their goals due today, once in the morning, on the for-you list
+            import opq_climb
+            line = opq_climb.morning(con)
+            if line:
+                log(line)
+        except Exception as e:  # noqa: BLE001 — a goal never stops a tick
+            log(f"climb: {type(e).__name__}: {e}")
         try:  # #346: the operator's Google Calendar: hold expiry each tick, the pull of today and tomorrow every 10 minutes (no model)
             import opq_cal
             for line in opq_cal.tick(con):

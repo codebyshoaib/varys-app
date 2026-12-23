@@ -39,7 +39,8 @@ and on the phone.
                                   Lists page (desk) and the phone's (kept offline, read-only there). POST /api/lists/item
                                   {action: tick|reopen|drop|wait|decide|task|add|move, list, n, text, priority, under, all}: the same changes
                                   q list makes, as the operator's. /api/state and the phone's state carry two counts and the board's
-                                  Lists lane (#392: lists: {you, open, top: ≤8 items, total}: the badge and the lane)
+                                  Lists lane (#392: lists: {you, open, top: ≤8 items, total}: the badge and the lane; #38: climb: the
+                                  Docket's strip of goals)
   /api/pins · /api/m/pins         pinned links (#390, opq_pins): the pins in the operator's order and the frequent ones to pin, for the Pins
                                   page (desk), the Home strip and the phone's page (kept offline). POST /api/pins {action: add|rm|move|rename|
                                   open|dismiss, url|id, title, to}: the same changes q pin makes. Never in /api/state (nor the lock screen)
@@ -814,7 +815,9 @@ def lists_badge(con) -> dict:
     """#276: {you, open}: the Lists buttons' badge; the lists are read from /api/lists when the page opens. #392: + top, total (the board's Lists lane)."""
     try:
         import opq_lists
-        return {**opq_lists.badge(con), **opq_lists.lane(con)}  # #392: top: the board's Lists lane (≈1 KB), total: what qualifies for it
+        import opq_climb
+        climb = opq_climb.strip(con)  # #38: the Docket's Climb strip; first, because it brings steps that follow a task up to date
+        return {**opq_lists.badge(con), **opq_lists.lane(con), "climb": climb}  # #392: top: the board's Lists lane (≈1 KB), total: what qualifies for it
     except Exception:  # noqa: BLE001 — the page loads without it
         return {"you": 0, "open": 0, "top": [], "total": 0}
 
@@ -1231,7 +1234,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _lists_item(self, body):
         """#276: {action, list, n, text, priority, under, all}. (#313: add takes under; tick and drop take all, else a parent with
-        open sub-items is a 409 naming them; move takes under, a number or null.) Tick, reopen, drop, wait (text: on whom), decide (text: what), task
+        open sub-items is a 409 naming them; move takes under, a number or null.) (#38: goal {text, due}; add takes due and milestone;
+        due {text}; milestone {on}; tick, reopen, drop, wait and decide answer with `was`, which undo {was} puts back.) Tick, reopen, drop, wait (text: on whom), decide (text: what), task
         (priority, P2 unless said: q add with the item's words, then linked), add (text: the item). Rename and archive go
         through Varys. Every change is recorded as the operator's (from the phone: "you", the same)."""
         import opq_lists
@@ -1239,6 +1243,7 @@ class Handler(BaseHTTPRequestHandler):
         text = str(body.get("text") or "").strip()
         con = opq.db()
         try:
+            was = opq_lists.was(con, key, n) if act in ("tick", "reopen", "drop", "wait", "decide") else None  # #38: what Undo sends back
             if act in ("tick", "reopen", "drop"):
                 out = opq_lists.set_status(con, key, [n], act, who="operator", all_=bool(body.get("all")))[0]
                 words = {"tick": "Ticked", "reopen": "Reopened", "drop": "Dropped"}[act] + f" {out['n']}"
@@ -1262,13 +1267,28 @@ class Handler(BaseHTTPRequestHandler):
                                              detail=(it.get("text") or "") + (("\n" + it["url"]) if it.get("url") else ""), actor="operator")
                 else:
                     out = opq_lists.add_item(con, key, text, who="you", source="dashboard" if self.kind == "local" else "phone", actor="operator",
-                                             under=body.get("under"))
+                                             under=body.get("under"), due=body.get("due"), milestone=bool(body.get("milestone")))
                 words = f"Added as {out['n']}" + (f" under {body['under']}" if body.get("under") not in (None, "") else "")
             elif act == "move":  # #313: under another item (a number), or the top level (null)
                 out = opq_lists.move(con, key, n, under=body.get("under"), who="operator")
                 words = f"{out['n']}: " + (f"under {body['under']}" if body.get("under") not in (None, "") else "at the top level")
+            elif act == "goal":  # #38: a goal, on the list of goals (made the first time)
+                out = opq_lists.add_goal(con, text, due=body.get("due"), key=key or None, who="you",
+                                         source="dashboard" if self.kind == "local" else "phone", actor="operator")
+                words = "Goal added"
+            elif act == "due":  # text: a day, or empty
+                out = opq_lists.set_due(con, key, n, text, who="operator")
+                words = f"{out['n']}: " + (f"due {opq_lists.due_label(out['due'])}" if out["due"] else "no date")
+            elif act == "milestone":
+                out = opq_lists.set_milestone(con, key, n, on=body.get("on") is not False, who="operator")
+                words = f"{out['n']}: " + ("a camp" if out["milestone"] else "no longer a camp")
+            elif act == "undo":  # was: what an earlier answer carried
+                done = opq_lists.undo(con, key, body.get("was"), who="operator")
+                if not done:
+                    return self._json(200, {"ok": True, "out": "Nothing to undo", "item": None})
+                out, words = done[0], "Undone"
             else:
-                return self._json(400, {"error": "tick, reopen, drop, wait, decide, task, add or move"})
+                return self._json(400, {"error": "tick, reopen, drop, wait, decide, task, add, move, goal, due, milestone or undo"})
         except opq_lists.OpenUnder as e:  # #313: a parent with open work under it: the page asks first, then sends all
             return self._json(409, {"error": str(e), "open": e.open})
         except opq_lists.Refused as e:
@@ -1276,7 +1296,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as e:
             return self._json(404, {"error": str(e)})
         it = con.execute("SELECT * FROM list_items WHERE id=?", (out["id"],)).fetchone()
-        return self._json(200, {"ok": True, "out": words, "item": opq_lists.item_view(con, it)})
+        slug = con.execute("SELECT slug FROM lists WHERE id=?", (it["list_id"],)).fetchone()[0]
+        return self._json(200, {"ok": True, "out": words, "list": slug, "item": opq_lists.item_view(con, it), **({"was": was} if was else {})})
 
     def _send(self, code, body: bytes, ctype="application/json", headers: dict | None = None):
         self.send_response(code)

@@ -3071,6 +3071,15 @@ def front_pending(con) -> list:
                        "WHERE m.delivered_at IS NULL AND COALESCE(m.audience,'front')='front' ORDER BY m.urgent DESC, m.id").fetchall()
     out = []
     for m in rows:
+        if m["kind"] == "climb":  # #38: steps due today: ticked, moved or yesterday's by now
+            import opq_climb
+            text = opq_climb.still_due(con, m["ref"])
+            if not text:
+                con.execute("UPDATE messages SET delivered_at=?, via='not said: nothing of it is due any more' WHERE id=?", (now(), m["id"]))
+                continue
+            if text != m["text"]:
+                con.execute("UPDATE messages SET text=? WHERE id=?", (text, m["id"]))
+                m = {**dict(m), "text": text}
         want = FRONT_STATE.get(m["kind"] or "")
         if want and m["task_id"] and m["task_status"] not in want:
             con.execute("UPDATE messages SET delivered_at=?, via=? WHERE id=?", (now(), f"not said: #{m['task_id']} moved on", m["id"]))

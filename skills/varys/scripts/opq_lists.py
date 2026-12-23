@@ -22,13 +22,19 @@ checklist file (## headings, "- [ ]" / "- [x]" lines) into lists, once.
 never change ("tick 10" is always item 10); reads give the tree order. The parent rule (A, roll up): a parent ticks itself
 when the last item under it closes and one of them is done; an item under it opening again reopens it; ticking or dropping
 a parent with open work under it needs --all (all in the API).
+
+#38, The Climb: a list can hold goals (lists.goals). Its top-level items are goals, what is under them the steps; an item
+there can carry a day (due, YYYY-MM-DD: a goal's is its end date) and a step can be a milestone. Nothing else is stored:
+opq_climb works out the trail, the Docket's strip and the morning line from these rows.
 """
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -45,7 +51,8 @@ CREATE TABLE IF NOT EXISTS lists (
   archived INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL, created_by TEXT,
   updated_at REAL NOT NULL,
-  archived_at REAL
+  archived_at REAL,
+  goals INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS list_items (
   id INTEGER PRIMARY KEY,
@@ -65,6 +72,8 @@ CREATE TABLE IF NOT EXISTS list_items (
   closed_at REAL,
   parent_id INTEGER,
   pos INTEGER,
+  due TEXT,
+  milestone INTEGER NOT NULL DEFAULT 0,
   UNIQUE (list_id, n)
 );
 CREATE INDEX IF NOT EXISTS list_items_task ON list_items(task_id);
@@ -107,12 +116,52 @@ class OpenUnder(Refused):
         self.open = open_ns
 
 
+LATER = {"list_items": {"parent_id": "INTEGER", "pos": "INTEGER", "due": "TEXT", "milestone": "INTEGER NOT NULL DEFAULT 0"},
+         "lists": {"goals": "INTEGER NOT NULL DEFAULT 0"}}
+
+
+def _missing(con) -> list[tuple]:
+    out = []
+    for table, cols in LATER.items():
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        out += [(table, c, decl) for c, decl in cols.items() if c not in have]
+    return out
+
+
+def _backup(con) -> Path | None:
+    """The whole queue, as it is before its tables change: backups/<name>-before-<version>-<when>.db beside it, for this
+    user only. Read through a connection of its own, so it is what was last committed. None: a queue in memory."""
+    f = next((r[2] for r in con.execute("PRAGMA database_list") if r[1] == "main"), "")
+    if not f:
+        return None
+    d = Path(f).parent / "backups"
+    d.mkdir(mode=0o700, exist_ok=True)
+    to = d / f"{Path(f).stem}-before-climb-{time.strftime('%Y%m%d-%H%M%S')}.db"
+    to.touch(mode=0o600)
+    src, dst = sqlite3.connect(f, timeout=30), sqlite3.connect(to)
+    try:
+        src.backup(dst)
+    finally:
+        src.close()
+        dst.close()
+    return to
+
+
 def ensure(con):
-    """#313: a queue from before sub-items gets parent_id and pos (pos = n, so the order is what it was)."""
-    have = {r[1] for r in con.execute("PRAGMA table_info(list_items)")}
-    for col in ("parent_id", "pos"):
-        if col not in have:
-            con.execute(f"ALTER TABLE list_items ADD COLUMN {col} INTEGER")
+    """A queue from before gets the later columns: #313's parent_id and pos (pos = n, so the order is what it was), #38's
+    due, milestone and goals. The queue is backed up first. One process does it; others opening the queue wait for it."""
+    if _missing(con):
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            todo = _missing(con)  # another process may have done it while this one waited
+            if todo:
+                _backup(con)
+            for table, col, decl in todo:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+            con.execute("COMMIT")
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
     con.execute("UPDATE list_items SET pos=n WHERE pos IS NULL")
     con.execute("CREATE INDEX IF NOT EXISTS list_items_parent ON list_items(parent_id)")
 
@@ -194,6 +243,45 @@ def parse_when(s, year: int | None = None) -> float | None:
     if m:
         return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, int(m[1]), int(m[2]), 0, 0, 0, -1))
     return None
+
+
+DUE_HOW = "say the day as '24 Dec', '15 Jan 2027', '2026-12-24', 'today' or 'tomorrow' ('none' clears it)"
+
+
+def parse_due(s, today: dt.date | None = None) -> str | None:
+    """A day as YYYY-MM-DD: '24 Dec', 'Dec 24', '15 Jan 2027', '2026-12-24', 'today', 'tomorrow'; 'none' or empty: None.
+    With no year it is the nearest one to come, except a day up to 30 days back, which stays in the past (it is overdue)."""
+    s = re.sub(r"\s+", " ", str(s or "")).strip().lower()
+    today = today or dt.date.fromtimestamp(now())
+    if s in ("", "none", "off", "clear", "-"):
+        return None
+    if s in ("today", "tomorrow"):
+        return (today + dt.timedelta(days=s == "tomorrow")).isoformat()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            return dt.date.fromisoformat(s).isoformat()
+        m = re.fullmatch(r"(\d{1,2}) ([a-z]{3})[a-z]*\.?(?:,? (\d{4}))?", s)
+        d, mon, y = (m[1], m[2], m[3]) if m else (None, None, None)
+        if not m:
+            m = re.fullmatch(r"([a-z]{3})[a-z]*\.? (\d{1,2})(?:,? (\d{4}))?", s)
+            if m:
+                d, mon, y = m[2], m[1], m[3]
+        if m and mon in _MON:
+            out = dt.date(int(y or today.year), _MON[mon], int(d))
+            if not y and out < today - dt.timedelta(days=30):
+                out = dt.date(today.year + 1, out.month, out.day)
+            return out.isoformat()
+    except ValueError:
+        pass
+    raise Refused(f"{s!r} isn't a day I can read: {DUE_HOW}")
+
+
+def due_label(due: str | None) -> str:
+    """'24 Dec', with the year when it isn't this one."""
+    if not due:
+        return ""
+    d = dt.date.fromisoformat(due)
+    return f"{d.day} {d.strftime('%b')}" + (f" {d.year}" if d.year != dt.date.fromtimestamp(now()).year else "")
 
 
 def _slugify(title: str) -> str:
@@ -430,7 +518,7 @@ def _touch(con, list_id):
     con.execute("UPDATE lists SET updated_at=? WHERE id=?", (now(), list_id))
 
 
-def new_list(con, title: str, about: str | None = None, slug: str | None = None, who: str | None = None) -> dict:
+def new_list(con, title: str, about: str | None = None, slug: str | None = None, who: str | None = None, goals: bool = False) -> dict:
     title = _cut(title, TITLE_MAX)
     if not title:
         raise Refused("a list needs a title")
@@ -442,8 +530,8 @@ def new_list(con, title: str, about: str | None = None, slug: str | None = None,
     else:
         slug = _unique_slug(con, _slugify(title))
     t = now()
-    cur = con.execute("INSERT INTO lists(slug, title, about, created_at, created_by, updated_at) VALUES (?,?,?,?,?,?)",
-                      (slug, title, _cut(about, 400) or None, t, who or opq.actor(), t))
+    cur = con.execute("INSERT INTO lists(slug, title, about, created_at, created_by, updated_at, goals) VALUES (?,?,?,?,?,?,?)",
+                      (slug, title, _cut(about, 400) or None, t, who or opq.actor(), t, int(goals)))
     event(con, cur.lastrowid, None, "new", title, who=who)
     return dict(con.execute("SELECT * FROM lists WHERE id=?", (cur.lastrowid,)).fetchone())
 
@@ -451,9 +539,9 @@ def new_list(con, title: str, about: str | None = None, slug: str | None = None,
 def add_item(con, key, text: str, who: str | None = None, said_at=None, source: str | None = None, detail: str | None = None,
              actor: str | None = None, n: int | None = None, status: str = "open", waiting_on: str | None = None,
              task_id: int | None = None, decided: str | None = None, note: str = "", at: float | None = None,
-             under=None, roll: bool = True) -> dict:
+             under=None, roll: bool = True, due=None, milestone: bool = False) -> dict:
     """One item on a list. who: who said it ("you" = the operator, the default from the chat); said_at: when they said it;
-    source: where (chat, slack, a task, a link)."""
+    source: where (chat, slack, a task, a link); due (a day) and milestone: on a list of goals only (#38)."""
     lst = need_list(con, key)
     text = _cut(text, TEXT_MAX)
     if not text:
@@ -468,17 +556,22 @@ def add_item(con, key, text: str, who: str | None = None, said_at=None, source: 
         parent = get_item(con, lst, under)
         if len(_ancestors(con, parent)) >= MAX_DEPTH:
             raise Refused(f"item {parent['n']} is already on the third level: lists go three levels deep")
+    due = parse_due(due)
+    if due or milestone:
+        _need_goals(lst)
+    if milestone:
+        _need_step(parent, None)
     t = at or now()
     sa = parse_when(said_at) if said_at not in (None, "") else None
     if said_at not in (None, "") and sa is None:
         raise Refused(f"--said-at {said_at!r}: say it as '24 Nov 14:55', '2026-11-24 14:55' or '14:55'")
     cur = con.execute(
         "INSERT INTO list_items(list_id, n, text, detail, who, said_at, source, status, waiting_on, decided, task_id, created_at, created_by,"
-        " updated_at, closed_at, parent_id, pos) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " updated_at, closed_at, parent_id, pos, due, milestone) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (lst["id"], n, text, (str(detail).strip()[:DETAIL_MAX] or None) if detail else None, norm_who(who), sa, _cut(source, 120) or None,
          status, norm_who(waiting_on) if status == "waiting" else None, _cut(decided, 300) or None if status == "decided" else None,
          task_id if status == "task" else None, t, actor or opq.actor(), t, t if status in CLOSED else None,
-         parent["id"] if parent else None, _next_pos(con, lst["id"], parent["id"] if parent else None)))
+         parent["id"] if parent else None, _next_pos(con, lst["id"], parent["id"] if parent else None), due, int(bool(milestone))))
     event(con, lst["id"], cur.lastrowid, "add", note or text, who=actor, at=t)
     _touch(con, lst["id"])
     if parent and roll:  # (an import adds every item first, then settles)
@@ -647,6 +740,101 @@ def edit(con, key, n, text: str | None = None, detail: str | None = None, who_sa
     return _set(con, it, who, "edit", ", ".join(said), **fields)
 
 
+# ── goals (#38, The Climb) ────────────────────────────────────────────────────────────────────
+
+def _need_goals(lst):
+    if not lst["goals"]:
+        raise Refused(f"{lst['title']} is a plain list: days and milestones go on a list of goals "
+                      f"(q list climb {lst['slug']} makes it one)")
+
+
+def _need_step(parent, n):
+    if parent is None or parent["parent_id"]:
+        raise Refused(("a milestone" if n is None else f"item {n}") + " has to be a step right under a goal: the goal itself is the top")
+
+
+def set_goals(con, key, on: bool = True, who: str | None = None) -> dict:
+    """A list becomes a list of goals (its top-level items the goals, what is under them the steps), or a plain one again."""
+    lst = need_list(con, key)
+    con.execute("UPDATE lists SET goals=?, updated_at=? WHERE id=?", (int(on), now(), lst["id"]))
+    event(con, lst["id"], None, "goals", "a list of goals" if on else "a plain list", who=who)
+    return dict(con.execute("SELECT * FROM lists WHERE id=?", (lst["id"],)).fetchone())
+
+
+def add_goal(con, text: str, due=None, key=None, **kw) -> dict:
+    """A goal on the list of goals: the one named, else the first open one, else a new one called Goals."""
+    if not _cut(text, TEXT_MAX):
+        raise Refused("a goal needs its words")
+    _check(text)
+    due = parse_due(due)
+    lst = need_list(con, key) if key else con.execute("SELECT * FROM lists WHERE goals=1 AND archived=0 ORDER BY id LIMIT 1").fetchone()
+    if lst is None:
+        lst = new_list(con, "Goals", about="Your goals. Each one is a mountain, each step under it takes you up.", who=kw.get("actor"), goals=True)
+        lst = con.execute("SELECT * FROM lists WHERE id=?", (lst["id"],)).fetchone()
+    _need_goals(lst)
+    return add_item(con, lst, text, due=due, **kw)
+
+
+def set_due(con, key, n, due, who: str | None = None) -> dict:
+    """The day of a step, or a goal's end date. None, '' or 'none' clears it."""
+    lst = need_list(con, key)
+    it = get_item(con, lst, n)
+    due = parse_due(due)
+    if due:
+        _need_goals(lst)
+    return _set(con, it, who, "due", due_label(due) or "no date", due=due)
+
+
+def set_milestone(con, key, n, on: bool = True, who: str | None = None) -> dict:
+    """A step becomes a camp on the trail, or an ordinary step again."""
+    lst = need_list(con, key)
+    it = get_item(con, lst, n)
+    if on:
+        _need_goals(lst)
+        _need_step(con.execute("SELECT * FROM list_items WHERE id=?", (it["parent_id"],)).fetchone() if it["parent_id"] else None, it["n"])
+    return _set(con, it, who, "milestone", "" if on else "no longer", milestone=int(on))
+
+
+_WAS = ("n", "status", "waiting_on", "decided", "task_id", "closed_at")
+
+
+def was(con, key, n) -> list[dict]:
+    """How an item, everything under it and every item above it stand now, deepest first: what undo() puts back."""
+    lst = need_list(con, key)
+    it = get_item(con, lst, n)
+    return [{k: r[k] for k in _WAS} for r in [*reversed(_descendants(con, it)), it, *_ancestors(con, it)]]
+
+
+def undo(con, key, before: list[dict], who: str | None = None) -> list[dict]:
+    """Put items back as was() had them. An item that already stands so is left alone; a parent that rolled up or
+    reopened meanwhile is put back too."""
+    lst = need_list(con, key)
+    if not isinstance(before, list) or not before or len(before) > 400:
+        raise Refused("nothing to undo")
+    todo = []
+    for b in before:
+        b = b if isinstance(b, dict) else {}
+        if b.get("status") not in STATUSES:
+            raise Refused("undo: that isn't how an item can stand")
+        tid = b.get("task_id")
+        if tid is not None and (not isinstance(tid, int) or not con.execute("SELECT 1 FROM tasks WHERE id=?", (tid,)).fetchone()):
+            raise Refused(f"there is no task #{tid}")
+        if b["status"] == "task" and tid is None:
+            raise Refused("undo: which task?")
+        todo.append((get_item(con, lst, b.get("n")), b))
+    out = []
+    for it, b in todo:
+        it = con.execute("SELECT * FROM list_items WHERE id=?", (it["id"],)).fetchone()  # settle() may have moved it since
+        if it["status"] == b["status"] and it["task_id"] == b.get("task_id"):
+            continue
+        st, closed = b["status"], b.get("closed_at")
+        at = (float(closed) if isinstance(closed, (int, float)) and 0 < closed <= now() else now()) if st in CLOSED else None
+        out.append(_set(con, it, who, "undo", f"back to {st}", status=st, waiting_on=norm_who(b.get("waiting_on")) if st == "waiting" else None,
+                        decided=_cut(b.get("decided"), 300) or None if st == "decided" else None, task_id=b.get("task_id"), closed_at=at))
+    sync(con)
+    return out
+
+
 def rename(con, key, title: str, who: str | None = None) -> dict:
     lst = need_list(con, key)
     title = _cut(title, TITLE_MAX)
@@ -679,6 +867,8 @@ def task_text(lst, it) -> str:
     said = ", ".join(x for x in (f"said by {who}" if who else "", when(it["said_at"]) if it["said_at"] else "",
                                  f"in {it['source']}" if it["source"] else "") if x)
     body = [it["text"], "", f"From the list \"{lst['title']}\", item {it['n']}" + (f" ({said})" if said else "") + "."]
+    if it["due"]:
+        body.append(f"Due {due_label(it['due'])}.")
     if it["detail"]:
         body += ["", it["detail"]]
     body += ["", f"When it is done the item ticks itself on the list (q list show {lst['slug']})."]
@@ -734,9 +924,9 @@ def item_view(con, it, history: bool = True, meta: dict | None = None) -> dict:
     it = dict(it)
     task = _task_of(con, it["task_id"]) if it["status"] == "task" or it["task_id"] else None
     d = {k: it[k] for k in ("id", "list_id", "n", "text", "detail", "who", "said_at", "source", "status", "waiting_on", "decided",
-                            "task_id", "created_at", "updated_at", "closed_at")}
+                            "task_id", "created_at", "updated_at", "closed_at", "due")}
     d.update(task=task, label=label(it, task), you=it["status"] == "waiting" and waits_on_you(it["waiting_on"]),
-             closed=it["status"] in CLOSED, added_by=actor_label(it["created_by"]))
+             milestone=bool(it["milestone"]), closed=it["status"] in CLOSED, added_by=actor_label(it["created_by"]))
     if meta is None:  # one item on its own (the API's answer): worked out here
         ks = _kids_of(con, it["list_id"], it["id"])
         par = con.execute("SELECT n FROM list_items WHERE id=?", (it["parent_id"],)).fetchone() if it.get("parent_id") else None
@@ -802,7 +992,7 @@ def list_summary(con, lst, items) -> dict:
     last = max([lst["updated_at"] or 0] + [x["updated_at"] or 0 for x in items])
     return {"id": lst["id"], "slug": lst["slug"], "title": lst["title"], "about": lst["about"], "archived": bool(lst["archived"]),
             "created_at": lst["created_at"], "started": day(lst["created_at"]), "updated_at": last, "counts": c,
-            "created_by": actor_label(lst["created_by"])}
+            "created_by": actor_label(lst["created_by"]), "goals": bool(lst["goals"])}
 
 
 def overview(con, history: bool = True) -> dict:
@@ -814,6 +1004,9 @@ def overview(con, history: bool = True) -> dict:
         items = [item_view(con, r, history, meta={"parent_n": r["parent_n"], "depth": r["depth"], "kids": r["kids"]}) for r in tree(rows)]
         s = list_summary(con, lst, rows)
         s["items"] = items
+        if lst["goals"]:
+            import opq_climb
+            s["climb"] = opq_climb.view(rows)
         if not lst["archived"]:
             you += s["counts"]["you"]
             opn += s["counts"]["open"]
@@ -848,7 +1041,8 @@ def changes(con, since: float, until: float | None = None, actors=("operator", "
 
 
 VERB = {"tick": "ticked", "reopen": "reopened", "drop": "dropped", "wait": "set waiting", "decide": "decided", "add": "added",
-        "task": "made a task of", "link": "linked", "edit": "edited", "move": "moved"}
+        "task": "made a task of", "link": "linked", "edit": "edited", "move": "moved", "due": "dated", "milestone": "changed the milestone",
+        "undo": "undid", "goals": "changed what it holds"}
 
 
 def changes_text(ch: list[dict], n: int = 4) -> str:
@@ -897,7 +1091,7 @@ def snapshot_lines(con, cap: int = SNAP_LINES) -> list[str]:
         rows = tree(con.execute("SELECT * FROM list_items WHERE list_id=?", (lst["id"],)).fetchall())
         live = [r for r in rows if r["status"] not in CLOSED]
         c = counts(rows)
-        head = f"  {lst['title']} [{lst['slug']}]: {c['open']} open" + (f", {c['you']} wait on the operator" if c["you"] else "") \
+        head = f"  {lst['title']} [{lst['slug']}]{' (goals)' if lst['goals'] else ''}: {c['open']} open" + (f", {c['you']} wait on the operator" if c["you"] else "") \
             + ("" if c["open"] else f" (all {c['all']} closed: archive it?)")
         subs = []  # (line, how many items it names)
 
@@ -919,6 +1113,10 @@ def snapshot_lines(con, cap: int = SNAP_LINES) -> list[str]:
                   ("open", [r for r in live if r["status"] == "open" and not r["parent_n"]],
                    lambda r: f"{r['n']} {_cut(r['text'], 44)}{kidsmark(r)}")]
         folded = sum(1 for r in live if r["status"] == "open" and r["parent_n"])
+        if lst["goals"]:  # #38: one line a goal: its count, end date, next step and what is due today
+            import opq_climb
+            groups = [g for g in groups if g[0] != "open"]
+            subs += [("    " + x, 1) for x in opq_climb.goal_lines(rows)]
         for word, rs, fmt in groups:
             if rs:
                 line, more = _join([fmt(r) for r in rs], 150)
@@ -1154,7 +1352,7 @@ def show_text(con, key, all_: bool = False) -> list[str]:
     lst = need_list(con, key)
     rows = tree(con.execute("SELECT * FROM list_items WHERE list_id=?", (lst["id"],)).fetchall())
     c = counts(rows)
-    out = [f"{lst['title']} [{lst['slug']}]" + (" (archived)" if lst["archived"] else "") + f" — {c['open']} open"
+    out = [f"{lst['title']} [{lst['slug']}]" + (" (goals)" if lst["goals"] else "") + (" (archived)" if lst["archived"] else "") + f" — {c['open']} open"
            + (f", {c['you']} wait on the operator" if c["you"] else "") + f", {c['closed']} closed · started {when(lst['created_at'])}"]
     if lst["about"]:
         out.append("  " + lst["about"])
@@ -1176,7 +1374,8 @@ def show_text(con, key, all_: bool = False) -> list[str]:
         m = _meta(r)
         k = r["kids"]
         out.append(f"  {r['n']:>3}  " + "    " * r["depth"] + f"{'✓' if r['status'] == 'done' else '✗' if r['status'] == 'dropped' else '·'} {r['text']}"
-                   + f"  [{label(r, task)}" + (f" · {k['closed']}/{k['all']} closed" if k["all"] else "") + "]" + (f"  ({m})" if m else ""))
+                   + f"  [{label(r, task)}" + (f" · {k['closed']}/{k['all']} closed" if k["all"] else "")
+                   + (f" · due {due_label(r['due'])}" if r["due"] else "") + (" · milestone" if r["milestone"] else "") + "]" + (f"  ({m})" if m else ""))
         if r["detail"] and all_:
             out.append("        " + "    " * r["depth"] + _cut(r["detail"], 240))
     hidden = len(rows) - len(shown)
@@ -1202,24 +1401,37 @@ HELP = """q list — running lists (#276): checklists Varys keeps from the chat,
   q list task <list> <n>… [--priority P1]  make it a task (q add, P2 unless said) and link it
   q list note <list> <n> "<what happened>"      a line in the item's history (proposed, asked, heard back)
   q list edit <list> <n> [--text …] [--detail …] [--who …] [--source …] [--said-at …]
+  Goals (the Climb on the dashboard): a list of goals; what is under a goal are its steps
+  q list goal "<goal>" [--due "15 Jan"]    a goal, with its end date (the first one makes the list "Goals")
+  q list add <goals> "<step>" --under <goal's n> [--due "24 Dec"] [--milestone]      a step; --milestone: a camp on the trail
+  q list due <goals> <n> "24 Dec"|none     a step's day, or a goal's end date
+  q list milestone <goals> <n>… [--off]    a step is a milestone, or not any more
+  q list climb <list> [--off]              a list you have becomes a list of goals (--off: a plain list again)
   q list rename <list> "<title>" · q list about <list> "<one line>" · q list archive|unarchive <list>
   q list import <file.md> [--dry-run] [--details <numbered.md> --into <n|title>]   a Markdown checklist file becomes lists
 <list> is its short name (q list shows them), its title, or a unique start of either. --json prints the JSON."""
 
 ACTS = ("show", "new", "add", "note", "tick", "reopen", "drop", "wait", "decide", "link", "task", "edit", "rename", "about", "archive",
-        "unarchive", "import", "move", "indent", "outdent", "help")
+        "unarchive", "import", "move", "indent", "outdent", "goal", "due", "milestone", "climb", "help")
 
 
 def _who_role() -> str:
     return os.environ.get("OPQ_ROLE") or ""
 
 
+def _said_day(due: str) -> str:
+    """'Sun 27 Dec 2026': the whole day, so a year guessed wrong shows."""
+    d = dt.date.fromisoformat(due)
+    return f"{d.strftime('%a')} {d.day} {d.strftime('%b %Y')}"
+
+
 def cli(con, argv: list[str]) -> int:
     p = argparse.ArgumentParser(prog="q list", add_help=False)
     p.add_argument("args", nargs="*")
-    for k in ("who", "said-at", "source", "detail", "about", "slug", "priority", "text", "details", "into", "under"):
+    for k in ("who", "said-at", "source", "detail", "about", "slug", "priority", "text", "details", "into", "under", "due"):
         p.add_argument(f"--{k}", dest=k.replace("-", "_"))
     p.add_argument("--top", action="store_true")
+    p.add_argument("--milestone", action="store_true"); p.add_argument("--off", action="store_true")
     p.add_argument("--all", action="store_true"); p.add_argument("--dry-run", dest="dry", action="store_true")
     p.add_argument("--json", action="store_true"); p.add_argument("-h", "--help", action="store_true")
     try:
@@ -1268,8 +1480,40 @@ def cli(con, argv: list[str]) -> int:
             lst = need_list(con, args[0])
             src = a.source if a.source is not None else ("chat" if role in ("godfather", "") else None)
             who = a.who if a.who is not None else ("you" if role in ("godfather", "") and src == "chat" else None)
-            it = add_item(con, lst, " ".join(args[1:]), who=who, said_at=a.said_at, source=src, detail=a.detail, under=a.under)
-            print(f"Added to {lst['title']} as {it['n']}" + (f" under {a.under}" if a.under else "") + " (open).")
+            it = add_item(con, lst, " ".join(args[1:]), who=who, said_at=a.said_at, source=src, detail=a.detail, under=a.under,
+                          due=a.due, milestone=a.milestone)
+            print(f"Added to {lst['title']} as {it['n']}" + (f" under {a.under}" if a.under else "")
+                  + (f", due {_said_day(it['due'])}" if it["due"] else "") + (", a milestone" if it["milestone"] else "") + " (open).")
+            return 0
+        if act == "goal":
+            if not args:
+                raise Refused('q list goal "<goal>" [--due "15 Jan"]')
+            mine = role in ("godfather", "")
+            it = add_goal(con, " ".join(args), due=a.due, who=a.who if a.who is not None else ("you" if mine else None),
+                          source=a.source if a.source is not None else ("chat" if mine else None), detail=a.detail)
+            lst = con.execute("SELECT * FROM lists WHERE id=?", (it["list_id"],)).fetchone()
+            print(f"Goal {it['n']} on {lst['slug']}" + (f", ends {_said_day(it['due'])}" if it["due"] else ", no end date yet")
+                  + f". Its steps: q list add {lst['slug']} \"<step>\" --under {it['n']} --due \"24 Dec\"")
+            return 0
+        if act == "due":
+            if len(args) < 3:
+                raise Refused(f"q list due <list> <n> <day>: {DUE_HOW}")
+            it = set_due(con, args[0], args[1], " ".join(args[2:]))
+            print(f"Item {it['n']}: " + (f"due {_said_day(it['due'])}." if it["due"] else "no date."))
+            return 0
+        if act == "milestone":
+            if len(args) < 2:
+                raise Refused("q list milestone <list> <n> [<n>…] [--off]")
+            ns = _numbers(args[1:])
+            for n in ns:
+                set_milestone(con, args[0], n, on=not a.off)
+            print(f"{'No longer a milestone' if a.off else 'A milestone'}: {', '.join(map(str, ns))}.")
+            return 0
+        if act == "climb":
+            if len(args) != 1:
+                raise Refused("q list climb <list> [--off]")
+            lst = set_goals(con, args[0], on=not a.off)
+            print(f"{lst['title']} is a " + ("plain list again." if a.off else "list of goals: its top-level items are the goals, what is under them the steps."))
             return 0
         if act in ("tick", "reopen", "drop"):
             if len(args) < 2:
