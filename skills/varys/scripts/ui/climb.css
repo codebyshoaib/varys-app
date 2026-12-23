@@ -40,7 +40,9 @@
 .climb-bar { display: flex; align-items: center; gap: 10px; min-height: 28px; order: 1; }
 .climb-say { flex: 1; margin: 0; font: var(--type-ui); color: var(--ink); overflow-wrap: anywhere; }
 .climb-stage { order: 2; display: grid; grid-template-columns: minmax(0, 1fr) 272px; gap: 16px; align-items: start; }
-.climb-peaks { order: 3; display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; }
+.climb-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }   /* the picture and the other mountains, whatever the steps' length */
+.climb-scene { flex: none; }
+.climb-peaks { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px; }
 .climb-peak { display: flex; flex-direction: column; border: 1px solid var(--hair); border-radius: var(--radius-card); background: none; padding: 7px 9px; text-align: left;
   font: var(--type-meta); color: var(--ink-muted); cursor: pointer; min-width: 0; }
 .climb-peak:hover { background: var(--wash); }
@@ -107,6 +109,8 @@
   .climb-dots { width: 40px; }
   .climb .lists-in { height: 36px; font-size: 16px; }   /* 16 px: iOS doesn't zoom into the box */
   .climb-head { flex-wrap: wrap; }
+  .climb-stage, .climb-left { display: contents; }   /* so the mountains to pick from come first */
+  .climb-scene, .climb-side { order: 2; }
   .climb-peaks { order: 0; display: flex; overflow-x: auto; margin: 0 -14px; padding: 2px 14px; scrollbar-width: none; }
   .climb-peak { flex: 0 0 122px; }
   .climb-bar { position: sticky; top: 50px; z-index: 3; background: var(--surface); padding: 4px 0; min-height: 44px; }

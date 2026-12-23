@@ -538,6 +538,11 @@ try:
 finally:
     ui.terminate()
 
+q("list", "new", "Words that change", "--slug", "words", env=GF)
+q("list", "add", "words", "Old words", env=GF)
+r = q("list", "edit", "words", "1", "--text", "New words", env=GF)
+check("q list edit --text changes the words", r.returncode == 0 and "New words" in q("list", "show", "words", env=GF).stdout, r.stdout + r.stderr)
+
 if fails:
     print(f"\n{fails} failed")
     sys.exit(1)

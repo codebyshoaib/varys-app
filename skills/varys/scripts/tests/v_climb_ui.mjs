@@ -174,6 +174,13 @@ try {
   await p.click('.lists-li[data-list="errands"]');
   check('a plain list looks as before', await until(async () => (await p.textContent('.lists-ht h2')) === 'Errands' && !(await p.$('.climb')) && (await p.$$('.lists-main .lists-row')).length === 2 && !(await p.$('.climb-aslist'))));
   check('nothing is wider than the desk', (await wide(p)) <= 0, await wide(p));
+  // a long climb (12 weekly camps): the other mountains stay right under the picture, as wide as it is
+  const swim = await byText('Learn to swim');
+  for (let i = 0; i < 12; i++) A.q('list', 'add', 'goals', `Week ${i + 1}: swim one length more than last week`, '--under', String(swim.n), '--due', iso(7 * i + 7), '--milestone');
+  await p.goto(`${A.base}/?long=1#/lists/goals/${swim.n}`); await p.waitForFunction(() => document.querySelectorAll('.climb-steps li').length === 12);
+  const box = await p.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(), c = r('.climb-scene'), k = r('.climb-peaks'); return { gap: k.top - c.bottom, over: k.right - c.right, h: c.height }; });
+  check('a long climb keeps the other mountains under the picture', box.gap >= 0 && box.gap <= 24 && box.over <= 1 && box.h === 400, box);
+  check('… and draws its camps', (await p.$$('.climb-scene .tent')).length === 11); await shot(p, 'climb-desk-long.png');
 
   // ---- light; reduced motion ----
   const L = await open(A, '#/lists/goals/1', {}, 'light');

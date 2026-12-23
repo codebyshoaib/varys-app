@@ -579,7 +579,7 @@ def add_item(con, key, text: str, who: str | None = None, said_at=None, source: 
     return dict(con.execute("SELECT * FROM list_items WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
-def _set(con, it, who, action: str, text: str = "", **fields) -> dict:
+def _set(con, it, who, action: str, text: str = "", /, **fields) -> dict:
     fields["updated_at"] = now()
     cols = ", ".join(f"{k}=?" for k in fields)
     con.execute(f"UPDATE list_items SET {cols} WHERE id=?", (*fields.values(), it["id"]))

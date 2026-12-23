@@ -194,9 +194,9 @@
     const sc = Scene(i => { const n = G() && G().trail[i]; if (n != null) flip(n); });
     const ghead = h("div.climb-ghead"), ul = h("ul.climb-steps"), addF = stepForm();
     const side = h("div.climb-side", ghead, ul, addF);
-    const stage = h("div.climb-stage", sc.el, side);
+    const stage = h("div.climb-stage", h("div.climb-left", sc.el, peaks), side);
     const root = h("section.lists-main.climb", { "aria-label": "Your climbs" },
-      h("div.lists-head.climb-head", h("div.lists-ht", title, sub), h("div.climb-tools", asB, newB)), gform, empty, peaks,
+      h("div.lists-head.climb-head", h("div.lists-ht", title, sub), h("div.climb-tools", asB, newB)), gform, empty,
       h("div.climb-bar", say, undoB), stage);
     const G = () => C.goals.find(g => g.n === goal) || null;
     const item = (n) => l && l.items.find(i => i.n === n);
