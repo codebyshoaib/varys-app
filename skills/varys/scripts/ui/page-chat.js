@@ -3,7 +3,7 @@
 // when the stream says a line, a step, a state or a dialog changed); draws the reply as it is written from the stream's
 // "live" events; sends with POST /api/chat (a "/" command goes to POST /api/slash first); stops Varys with
 // /api/chat/interrupt; presses a dialog's options with /api/chat/answer; cancels an outbox message with
-// /api/chat/cancel; uploads a pasted or dropped picture with POST /api/image. Builds DOM nodes, never HTML strings.
+// /api/chat/cancel; the mic beside Send is chat-mic.js; uploads a pasted or dropped picture with POST /api/image. Builds DOM nodes, never HTML strings.
 "use strict";
 (function () {
   const V = window.V, h = V.h, icon = V.icon;
@@ -484,6 +484,8 @@
 
   // ---- sending ----
   async function send() {
+    if (el.mic.active()) { el.mic.finish(); return; }  // #36: Enter or Send while the mic listens is the second tap
+    el.mic.clear();
     const words = el.input.value.trim();
     await attReady();
     const pics = el.att.filter(a => a.path).map(a => `[image: ${a.path}]`);
@@ -677,7 +679,7 @@
   V.page("chat", {
     title: "Chat",
     render(main) {
-      const input = h("textarea.chat-input", { rows: 1, placeholder: "Tell Varys what you need", "aria-label": "Message Varys", enterkeyhint: "send" });
+      const input = h("textarea.chat-input", { rows: 1, placeholder: matchMedia("(max-width: 720px)").matches ? "Message Varys" : "Tell Varys what you need", "aria-label": "Message Varys", enterkeyhint: "send" });
       const file = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, tabindex: "-1" });
       const status = h("span.chat-status", { "aria-live": "polite" });
       const log = h("div.chat-log", { role: "log", "aria-label": "The conversation with Varys", tabindex: "0" });
@@ -691,21 +693,23 @@
       const use = h("button.chat-use", { type: "button", hidden: true, "aria-expanded": "false", "aria-controls": "chat-use-card",
         onclick: () => { usePinned = !usePinned; if (!usePinned) useHover = false; paintUseCard(); },
         onmouseenter: () => { useHover = true; paintUseCard(); }, onmouseleave: () => { useHover = false; paintUseCard(); } });
+      const hint = h("p.chat-hint", "Enter sends, Shift+Enter adds a line, / opens commands, ", h("b", "Alt+M"), " speaks. Varys reads pictures you paste or drop.");
+      const mic = V.chatMic({ input, hint, grow, send: () => send() });  // #36: the mic beside Send (chat-mic.js)
+      const box = h("div.chat-box",
+        h("button.btn.text.chat-clip", { type: "button", "aria-label": "Attach a picture", title: "Attach a picture (or paste one, or drop it here)", onclick: () => file.click() }, icon("clip")),
+        input, mic.time, mic.cancel, use, mic.btn, sendBtn, file);
+      mic.place(box);
       const form = h("form.chat-form", { onsubmit: (e) => { e.preventDefault(); send(); } },
-        menu, attRow, useCard,
-        h("div.chat-box",
-          h("button.btn.text.chat-clip", { type: "button", "aria-label": "Attach a picture", title: "Attach a picture (or paste one, or drop it here)", onclick: () => file.click() }, icon("clip")),
-          input, use, sendBtn, file));
+        menu, attRow, useCard, box);
       const aside = h("aside.chat-side", { "aria-label": "About this chat" });
       const root = h("div.chat",
         h("div.chat-main",
           h("div.chat-head", h("h1", "Chat"), status),
           h("div.chat-logwrap", log, pill),
-          h("div.chat-foot", now, stuck, form,
-            h("p.chat-hint", "Enter sends, Shift+Enter adds a line, / opens commands. Varys reads pictures you paste or drop."))),
+          h("div.chat-foot", now, stuck, mic.note, form, hint)),
         aside);
       main.append(root);
-      el = { root, log, pill, now, stuck, status, input, menu, attRow, aside, use, useCard, att: [], liveNode: null };
+      el = { root, log, pill, now, stuck, status, input, menu, attRow, aside, use, useCard, mic, att: [], liveNode: null };
       useHover = usePinned = false;
       drawUsage(V.state());
       pinned = true; lastKey = "";

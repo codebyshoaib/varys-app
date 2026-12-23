@@ -161,7 +161,24 @@
 .chat-use-line { margin-top: 2px; }
 .chat-use-line.stop { color: var(--bad); }
 .chat-send svg.i { display: none; }
-.chat-hint { margin: 0; font: var(--type-meta); color: var(--ink-faint); }
+.chat-hint, .chat-mic-note { margin: 0; font: var(--type-meta); color: var(--ink-faint); order: 1; }
+.chat-hint[hidden], .chat-mic-note[hidden] { display: none; }
+.chat-hint b, .chat-mic-note b { color: var(--ink); font-weight: 500; }
+.chat-mic-note .bad { color: var(--bad); }
+/* the mic beside Send (#36): idle, opening / turning into text (spins), listening (a green stop button), failed */
+.chat-mic { -webkit-tap-highlight-color: transparent; width: 28px; height: 26px; padding: 0; justify-content: center; flex: none; border-color: transparent; color: var(--ink-muted); }
+.chat-mic svg.i { width: 15px; height: 15px; }
+.chat-mic.on { border-color: var(--run); color: var(--run); background: var(--run-soft); }
+.chat-mic.on svg.i { fill: currentColor; width: 11px; height: 11px; }
+.chat-mic.bad { color: var(--bad); }
+.chat-mic.start svg.i, .chat-mic.text svg.i { animation: chat-turn 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .chat-mic.start svg.i, .chat-mic.text svg.i { animation: none; } }
+.chat-mic-t { font: var(--type-meta); color: var(--run); align-self: center; white-space: nowrap; }
+.chat-mic-x { height: 26px; padding: 0 8px; }
+.chat-mic-t[hidden], .chat-mic-x[hidden] { display: none; }
+.chat-box.rec, .chat-box.rec:focus-within { border-color: var(--run); }
+.chat-input.dim { color: var(--ink-muted); }
+.chat-mic-dot { display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--run); vertical-align: 1px; }
 .chat-att { display: flex; gap: 6px; flex-wrap: wrap; }
 .chat-att[hidden] { display: none; }
 .chat-chip { position: relative; width: 48px; height: 48px; border: 1px solid var(--hair-strong); border-radius: var(--radius-sm); overflow: hidden; }
@@ -214,6 +231,11 @@
   .chat-input { font-size: 16px; line-height: 22px; }  /* 16 px: the phone doesn't zoom into the box */
   .chat-clip { height: 34px; }
   .chat-use { height: 34px; }
+  .chat-mic-note { order: 0; font-size: 13px; color: var(--ink-muted); }  /* above the box: a thumb covers what is under it */
+  .chat-mic { width: 36px; height: 34px; }
+  .chat-mic svg.i { width: 18px; height: 18px; }
+  .chat-mic-x { height: 34px; }
+  .chat-mic-t { font-size: 13px; }
   .chat-ring { width: 18px; height: 18px; }
   .chat-menu-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

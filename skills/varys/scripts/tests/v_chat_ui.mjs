@@ -117,7 +117,7 @@ try {
   // #25: the limits, as two rings left of Send
   const use = p.locator('.chat-box .chat-use');
   check('limits: the rings show', await until(() => use.isVisible()), await p.locator('.chat-box').innerHTML());
-  check('… left of Send', await p.evaluate(() => { const u = document.querySelector('.chat-use'); return !!u && u.nextElementSibling === document.querySelector('.chat-send'); }));
+  check('… left of the mic and Send (#36)', await p.evaluate(() => { const u = document.querySelector('.chat-use'), m = u && u.nextElementSibling; return !!m && m.classList.contains('chat-mic') && m.nextElementSibling === document.querySelector('.chat-send'); }));
   check('… two rings, 5-hour then week, both quiet under 70%', JSON.stringify(await p.locator('.chat-use .chat-ring').evaluateAll(rs => rs.map(r => [r.dataset.win, r.dataset.level])))
     === JSON.stringify([['five', 'ok'], ['week', 'ok']]), await p.locator('.chat-use .chat-ring').evaluateAll(rs => rs.map(r => [r.dataset.win, r.dataset.level])));
   check('… the arc is that long', await p.evaluate(() => [...document.querySelectorAll('.chat-ring .arc')].map(a => a.getAttribute('stroke-dasharray').split(' ')[0]).join()) === '14,25',

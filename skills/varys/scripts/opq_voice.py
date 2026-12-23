@@ -20,11 +20,16 @@ stays the brain: only a clip leaves the computer at a time, never the conversati
            lines).
   Failures Any turn that fails says so in one line and that turn uses the phone's engine. The call never drops.
 
+  The chat's mic (#36) on a phone, and on this computer with CHAT_EARS=whisper: hear_here(), Whisper "small" on this
+  computer (`q call setup --whisper`). The clip goes nowhere else, and no other engine takes over when it fails.
+
 Audio you speak is never stored: the clip is sent and dropped. Piper's sentences are kept by a hash of (voice, text) for a
 day, so a repeated "Next?" is instant the second time.
 
   q call doctor            the key file, each engine, this week's spend; then one round trip (speak a sentence, hear it
                            back) with its timings
+  q call setup --whisper   put Whisper on this computer for the chat's mic (its own Python environment, about 300 MB; the
+                           model, 484 MB, is downloaded only when it isn't here yet)
   q call setup [--voice V] put the Piper voice on this computer (its own Python environment, about 270 MB)
   q call spend [--json]    this week's estimate, by engine
 """
@@ -63,6 +68,9 @@ MAX_SAY_CHARS = 600
 CACHE_SECONDS = 86400
 WHISPER_MODEL = "whisper-large-v3-turbo"
 PIPER_VERSION = "1.8.0"
+FASTER_WHISPER_VERSION = "1.2.1"
+LOCAL_WHISPER = "small"
+WHISPER_IDLE_S = 300     # the model (about 760 MB) is let go after this long without a clip
 PIPER_VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0"
 USER_AGENT = "godfather-call/1.0"
 _lock = threading.Lock()
@@ -555,6 +563,143 @@ def warm(cfg: dict | None = None):
         threading.Thread(target=PIPER.warm, args=(voice_name("piper", "en", s),), daemon=True).start()
 
 
+# ── Whisper on this computer (#36) ──
+def whisper_python() -> Path:
+    return voice_dir() / "whisper-env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def whisper_installed() -> bool:
+    return bool(os.environ.get("OPQ_WHISPER_CMD")) or whisper_python().exists()
+
+
+class _Whisper:
+    """One helper process (opq_voice_whisper.py), started on the first clip and ended after WHISPER_IDLE_S without one."""
+
+    def __init__(self):
+        self.proc, self.lock, self.used, self.timer = None, threading.Lock(), 0.0, None
+
+    def _idle_s(self) -> float:
+        return float(os.environ.get("OPQ_WHISPER_IDLE") or WHISPER_IDLE_S)
+
+    def _start(self):
+        if self.proc and self.proc.poll() is None:
+            return
+        cmd = os.environ.get("OPQ_WHISPER_CMD")
+        argv = cmd.split() if cmd else [str(whisper_python()), str(Path(__file__).with_name("opq_voice_whisper.py")), LOCAL_WHISPER]
+        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def _touch(self):
+        self.used = time.time()
+        if self.timer:
+            self.timer.cancel()
+        self.timer = threading.Timer(self._idle_s(), self._rest)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _rest(self):
+        with self.lock:
+            if time.time() - self.used >= self._idle_s() - 0.05:
+                self.stop()
+
+    def stop(self):
+        p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            p.kill()
+            p.wait()
+
+    def warm(self):
+        """The page is about to send a clip: load the model while you speak."""
+        with self.lock:
+            try:
+                self._start()
+                self._touch()
+            except OSError:
+                pass
+
+    def hear(self, data: bytes, lang: str | None, prompt: str) -> dict:
+        with self.lock:
+            for attempt in (1, 2):
+                try:
+                    self._start()
+                    self.proc.stdin.write((json.dumps({"bytes": len(data), "lang": lang, "prompt": prompt}) + "\n").encode() + data)
+                    self.proc.stdin.flush()
+                    j = json.loads(self.proc.stdout.readline() or b"")
+                    break
+                except (BrokenPipeError, OSError, ValueError):
+                    self.stop()
+                    if attempt == 2:
+                        raise VoiceError("engine", "Whisper on this computer stopped", 502)
+            self._touch()
+        if not j.get("ok"):
+            raise VoiceError("engine", "Whisper: " + str(j.get("error") or "no answer")[:160], 502)
+        return j
+
+
+WHISPER = _Whisper()
+
+
+def warm_whisper():
+    if whisper_installed():
+        threading.Thread(target=WHISPER.warm, daemon=True).start()
+
+
+def hear_here(con, data: bytes, lang: str = "en", cfg: dict | None = None) -> dict:
+    """What a clip says, heard by Whisper on this computer: {text, lang, ms, seconds, engine}. Nothing leaves the computer,
+    nothing is kept, nothing is charged; a failure is a failure (no other engine takes over)."""
+    if not whisper_installed():
+        raise VoiceError("not_ready", "Whisper isn’t on this computer yet (q call setup --whisper)", 409)
+    _, secs = wav_info(data)
+    lang = lang if lang in ("en", "ur", "auto") else "en"
+    t0 = time.time()
+    prompt = vocabulary(con, cfg or opq.config())
+    j = WHISPER.hear(data, None if lang == "auto" else lang, prompt)
+    text, got = (j.get("text") or "").strip(), "ur" if lang == "ur" or j.get("language") == "ur" else "en"
+    if lang == "auto" and (j.get("language") == "hi" or _DEVANAGARI.search(text)):  # spoken Urdu, called Hindi: again, as Urdu
+        j = WHISPER.hear(data, "ur", prompt)
+        text, got = (j.get("text") or "").strip(), "ur"
+    text, dropped = _junk({**j, "text": text}, prompt)
+    if secs < 2.5 and re.sub(r"[^\w\s]", "", text.lower()).strip() in HALLUCINATIONS:
+        text, dropped = "", dropped or "room"
+    out = {"text": text, "lang": got, "ms": int((time.time() - t0) * 1000), "seconds": round(secs, 2), "engine": "whisper"}
+    if dropped:
+        out["dropped"] = dropped
+    return out
+
+
+def setup_whisper(out=print) -> int:
+    """Install faster-whisper in its own Python environment under the data dir, and the model unless it is here."""
+    env = voice_dir() / "whisper-env"
+    if not whisper_python().exists():
+        out(f"Making a Python environment for Whisper in {_home(env)} …")
+        r = subprocess.run([sys.executable, "-m", "venv", str(env)], capture_output=True, text=True)
+        if r.returncode:
+            out("couldn't make it: " + (r.stderr or r.stdout).strip()[-300:])
+            return 1
+    out(f"Installing faster-whisper {FASTER_WHISPER_VERSION} (about 300 MB) …")
+    r = subprocess.run([str(whisper_python()), "-m", "pip", "install", "-q", "--disable-pip-version-check",
+                        f"faster-whisper=={FASTER_WHISPER_VERSION}"], capture_output=True, text=True)
+    if r.returncode:
+        out("pip failed: " + (r.stderr or r.stdout).strip()[-400:])
+        return 1
+    out(f"The model ({LOCAL_WHISPER}, 484 MB): downloaded if it isn't here yet …")
+    r = subprocess.run([str(whisper_python()), "-c", "import sys; from faster_whisper import download_model as d\n"
+                        "try: d(sys.argv[1], local_files_only=True)\nexcept Exception: d(sys.argv[1])", LOCAL_WHISPER],
+                       capture_output=True, text=True)
+    if r.returncode:
+        out("couldn't get the model: " + (r.stderr or r.stdout).strip()[-300:])
+        return 1
+    t0 = time.time()
+    try:
+        WHISPER.hear(_wav(16000, b"\0\0" * 16000), "en", "")
+    except VoiceError as e:
+        out(f"installed, but the test clip failed: {e}")
+        return 1
+    finally:
+        WHISPER.stop()
+    out(f"Whisper is ready: loaded and a test clip in {time.time() - t0:.1f} s.")
+    return 0
+
+
 def setup(name: str = DEFAULT_NAMES[("piper", "en")], out=print) -> int:
     """Install Piper in its own Python environment under the data dir, and download one voice (pinned)."""
     env = voice_dir() / "piper-env"
@@ -676,11 +821,12 @@ def main(argv: list[str], con=None) -> int:
     sub.add_parser("doctor")
     s = sub.add_parser("setup")
     s.add_argument("--voice", default=DEFAULT_NAMES[("piper", "en")])
+    s.add_argument("--whisper", action="store_true", help="Whisper on this computer, for the chat's mic")
     s = sub.add_parser("spend")
     s.add_argument("--json", action="store_true")
     a = ap.parse_args(argv or ["doctor"])
     if a.cmd == "setup":
-        return setup(a.voice)
+        return setup_whisper() if a.whisper else setup(a.voice)
     con = con or opq.db()
     if a.cmd == "spend":
         sp, cap = spend(con), settings()["week_usd"]

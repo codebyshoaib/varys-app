@@ -993,6 +993,33 @@ dialog.gf-call[data-s="muted"] { --s: var(--c-mute); }
     if (c.onEnd) c.onEnd();
   }
 
+  // ── a plain recording of this device's mic: {stop() → a WAV, cancel(), voiced() ms}; onblock(ms, loud) for each block (#36) ──
+  async function record(onblock) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+    let ac;
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { stream.getTracks().forEach(t => t.stop()); throw e; }
+    if (ac.state === 'suspended') ac.resume().catch(() => {});
+    const parts = [], rate = ac.sampleRate, src = ac.createMediaStreamSource(stream), node = ac.createScriptProcessor(2048, 1, 1), sink = ac.createGain();
+    let open = true, voiced = 0;
+    sink.gain.value = 0; sink.connect(ac.destination);
+    const shut = () => {
+      if (!open) return; open = false;
+      try { node.disconnect(); src.disconnect(); sink.disconnect(); } catch (e) { /* */ }
+      stream.getTracks().forEach(t => t.stop());
+      ac.close().catch(() => {});
+    };
+    node.onaudioprocess = (e) => {
+      if (!open) return;
+      const f = new Float32Array(e.inputBuffer.getChannelData(0)), t = f.length / rate * 1000;
+      let sum = 0; for (let k = 0; k < f.length; k++) sum += f[k] * f[k];
+      const loud = Math.sqrt(sum / f.length) > 0.02;
+      parts.push(f); if (loud) voiced += t;
+      if (onblock) onblock(t, loud);
+    };
+    src.connect(node); node.connect(sink);
+    return { stop: () => { shut(); return toWav(parts, rate); }, cancel: shut, voiced: () => voiced };
+  }
+
   // ── dictation into a box (the desk's mic button; #307): Groq hears it when its key is in, else the browser's speech ──
   // One click starts, another (or a pause after you spoke, 1.5 s) ends; the words go after what is in the box.
   let D = null;
@@ -1020,45 +1047,31 @@ dialog.gf-call[data-s="muted"] { --s: var(--c-mute); }
       try { rec.start(); } catch (e) { fin(); }
       return;
     }
-    let stream, ac, node, src;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
-      const AC = window.AudioContext || window.webkitAudioContext;
-      ac = new AC();
-    } catch (e) { fin(e && e.name === 'NotAllowedError' ? 'The mic is blocked for this page: allow it in the browser’s address bar' : 'No mic to listen with'); return; }
-    const parts = [];
-    let voiced = 0, quiet = 0, ended = false, ms = 0;
-    src = ac.createMediaStreamSource(stream);
-    node = ac.createScriptProcessor(2048, 1, 1);
-    const sink = ac.createGain(); sink.gain.value = 0; sink.connect(ac.destination);
+    let rec, quiet = 0, ended = false, ms = 0;
     const finish = async () => {
       if (ended) return; ended = true;
-      try { node.disconnect(); src.disconnect(); sink.disconnect(); } catch (e) { /* */ }
-      stream.getTracks().forEach(t => t.stop());
-      const rate = ac.sampleRate; ac.close().catch(() => {});
-      if (voiced < 250) { fin(); return; }
+      const wav = rec.stop();
+      if (rec.voiced() < 250) { fin(); return; }
       input.placeholder = 'Hearing you…';
       let j; try { j = await (await fetch('/api/call/hear?lang=' + (lang === 'auto' ? 'auto' : lang.startsWith('ur') ? 'ur' : 'en'),
-        { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-Varys-Token': GF.TOKEN }, body: toWav(parts, rate) })).json(); }
+        { method: 'POST', headers: { 'Content-Type': 'audio/wav', 'X-Varys-Token': GF.TOKEN }, body: wav })).json(); }
       catch (e) { j = { ok: false, error: 'couldn’t reach this computer' }; }
       input.placeholder = o.placeholder || input.placeholder;
       if (j.ok && j.text) { input.value = base + j.text; input.dispatchEvent(new Event('input')); fin(); }
       else fin(j.ok ? '' : `Groq couldn’t hear that (${j.error || 'no answer'})`);
     };
-    D = { end: finish };
-    node.onaudioprocess = (e) => {
-      const f = new Float32Array(e.inputBuffer.getChannelData(0)), t = f.length / ac.sampleRate * 1000;
-      let sum = 0; for (let k = 0; k < f.length; k++) sum += f[k] * f[k];
-      const loud = Math.sqrt(sum / f.length) > 0.02;
-      parts.push(f); ms += t;
-      if (loud) { voiced += t; quiet = 0; } else if (voiced >= 250) quiet += t;
-      if (quiet >= (o.pause || 1500) || ms >= 50000) finish();
-    };
-    src.connect(node); node.connect(sink);
+    D = { end: () => { if (rec) finish(); } };
+    try {
+      rec = await record((t, loud) => {
+        ms += t;
+        if (loud) quiet = 0; else if (rec && rec.voiced() >= 250) quiet += t;
+        if (rec && (quiet >= (o.pause || 1500) || ms >= 50000)) finish();
+      });
+    } catch (e) { fin(e && e.name === 'NotAllowedError' ? 'The mic is blocked for this page: allow it in the browser’s address bar' : 'No mic to listen with'); return; }
     press(true);
   }
 
-  window.GFCall = { dictate, start, end, active: () => !!C, speakable, sentences: (t) => sentences(t),
+  window.GFCall = { dictate, record, start, end, active: () => !!C, speakable, sentences: (t) => sentences(t),
     debug: () => C && { state: C.state, finals: C.finals, queue: C.queue.map(q => q.text), now: C.speakingNow, sent: C.sent, cues: C.cues || 0, barged: C.barged || 0,
       held: C.held, muted: C.muted, lang: C.lang, voice: C.voice ? C.voice.name : null, lock: !!C.lock,
       ears: C.eng.ears, voices: { ...C.eng.voice }, mic: !!(C.mic && !C.mic.pending), recording: !!(C.mic && C.mic.rec), level: C.mic ? C.mic.level : 0,

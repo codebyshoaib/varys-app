@@ -70,9 +70,12 @@ and on the phone.
                                   one /api/chat gave in stuck.waiting: a different dialog on screen now is refused with 409)
   POST /api/chat/background       move the step Varys is running to the background (Ctrl+B; only while its screen offers it; 409 otherwise)
   POST /api/chat/interrupt        stop what Varys is doing (the call's "stop"); the conversation stays (opq_chat)
+  /api/mic                        #36: who hears the chat's mic for this page: {engine: claude (this computer's dictation) | whisper, here, whisper}
+  /api/dictate?id=                a recording's state and its words so far (also "the page is still here"); POST /api/dictate/start|stop|cancel
+                                  {id} (opq_dictate). This computer's own pages only: a phone is refused
   /api/call/status                #307: what a call uses now (ears and a voice per language, or the phone and why), the keys
                                   found (never a key), this week's spend and cap; it also warms the Piper voice
-  POST /api/call/hear?lang=en|ur|auto   a WAV clip of what you said (2 MB at most): {text, lang, ms}, heard by Groq; never kept
+  POST /api/call/hear?lang=en|ur|auto   a WAV clip of what you said (2 MB at most): {text, lang, ms}, heard by Groq; never kept. for=chat: by Whisper on this computer (#36)
   POST /api/call/say {text, lang} one sentence of Varys's reply in the Piper voice (CALL_VOICE=piper; test: true always):
                                   16-bit mono PCM (X-Audio-Rate). Either one fails with {error, code, fallback: true}: that
                                   turn uses the phone's engine
@@ -111,6 +114,7 @@ import threading  # noqa: E402
 import varys_lock  # noqa: E402  the lock-screen picture (#52)
 import opq_images  # noqa: E402  pictures attached in a type box (#64)
 import opq_pickup  # noqa: E402  the line the dispatcher starts from (#137)
+import opq_dictate  # noqa: E402  the chat's mic (#36)
 import opq_remote  # noqa: E402  the phone link and the phones that opened it (#197)
 import opq_chat  # noqa: E402  the chat behind one interface (#197)
 import opq_push  # noqa: E402  the phone's notifications (#197)
@@ -1078,8 +1082,11 @@ class Handler(BaseHTTPRequestHandler):
                     left -= len(got)
                 return self._json(413, {"ok": False, "code": "too_long", "fallback": True, "error": "a clip is at most 2 MB"})
             data = self.rfile.read(n)
-            lang = (parse_qs(query).get("lang") or ["en"])[0]
+            qs = parse_qs(query)
+            lang = (qs.get("lang") or ["en"])[0]
             try:
+                if (qs.get("for") or [""])[0] == "chat":  # #36: the chat's mic: Whisper on this computer, never another engine
+                    return self._json(200, {"ok": True, **opq_voice.hear_here(con, data, lang)})
                 return self._json(200, {"ok": True, **opq_voice.hear(con, data, lang)})
             except opq_voice.VoiceError as e:
                 return self._json(e.status, {"ok": False, "code": e.code, "fallback": True, "error": str(e)})
@@ -1109,6 +1116,19 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return None
         return self._json(404, {"error": "not found"})
+
+    def _dictate(self, act: str, id_: str):
+        """#36: the chat's mic on this computer (opq_dictate): GET /api/dictate?id= (the live words; also "the page is still
+        here"), POST /api/dictate/start|stop|cancel {id}. This computer's own pages only: a phone can't open this mic."""
+        org = self.headers.get("Origin")
+        if self.kind != "local" or (org and (urlsplit(org).hostname or "") not in (*opq_remote.LOCAL_HOSTS, "::1")):
+            return self._json(403, {"error": "on this computer only"})
+        ears = opq_dictate.EARS
+        do = {"start": ears.start, "stop": ears.stop, "cancel": ears.cancel, "status": ears.status}.get(act)
+        if not do:
+            return self._json(404, {"error": "not found"})
+        r = do(id_)
+        return self._json(r.pop("code", 200), r)
 
     def _phone_post(self):
         """#197: notifications, the fingerprint and the call's "stop"."""
@@ -1446,6 +1466,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(500, {"error": f"{type(e).__name__}: {e}"})
         if page_path == "/api/m/pages":
             return self._json(200, {"pages": m_pages(opq.db())})
+        if page_path == "/api/mic":  # #36: who hears the chat's mic for this page: this computer's dictation, or Whisper here
+            here = self.kind == "local"
+            eng = "claude" if here and (opq.config().get("CHAT_EARS") or "claude").strip().lower() != "whisper" else "whisper"
+            if eng == "whisper":
+                opq_voice.warm_whisper()
+            return self._json(200, {"engine": eng, "here": here, "whisper": opq_voice.whisper_installed()})
+        if page_path == "/api/dictate":
+            return self._dictate("status", (parse_qs(urlsplit(self.path).query).get("id") or [""])[0])
         if page_path == "/api/chat/stream":  # #197: the chat as it is written
             return self._stream(parse_qs(urlsplit(self.path).query))
         if self.path.startswith("/api/chat"):  # with the titles of the links in it (#43), and the outbox (#51)
@@ -1667,6 +1695,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._phone_post()
         if self.path.startswith("/api/call/"):  # #307: the call's ears and voice through this computer
             return self._call_post()
+        if self.path.startswith("/api/dictate/"):  # #36: the chat's mic
+            return self._dictate(self.path[len("/api/dictate/"):], str(body_json(self).get("id") or ""))
         if self.path == "/api/chat":
             try:
                 body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0) or 2) or b"{}")
@@ -2066,6 +2096,7 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     if os.environ.get("OPQ_NO_PUSH") != "1":
         opq_push.Watcher().start()  # #197: the queue's news and Varys's replies as phone notifications (none without a phone)
+    threading.Thread(target=opq_dictate.EARS.sweep, daemon=True).start()  # #36: a listening session the last dashboard left
     if not opq.plat.DARWIN:  # a Mac's screen saver asks for its picture instead (/lock/frame.svg, #63)
         varys_lock.Writer(state_fn=state).start()  # the lock-screen picture while locked (#52); LOCK_VIEW=off: idle
     print(f"varys-ui on http://localhost:{port}", flush=True)

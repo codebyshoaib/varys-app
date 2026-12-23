@@ -1297,14 +1297,19 @@ def live_sessions(account_dir_: str) -> list[dict]:
             d = json.loads(Path(f).read_text())
         except (OSError, ValueError):
             continue
-        if pid_alive(d.get("pid")):
+        if pid_alive(d.get("pid")) and d.get("name") != EARS:
             out.append(d)
     return out
 
 
+# The chat's listening session (#36, opq_dictate): it only takes dictation. The queue never sees it (not counted, tidied,
+# listed or typed into): these two are how everything here finds a session, and both leave it out.
+EARS = "varys-ears"
+
+
 def open_sessions() -> dict:
     """{background session's name: the pid of its first process} (the sessions module: tmux on Linux and macOS)."""
-    return sessions.panes()
+    return {n: p for n, p in sessions.panes().items() if n != EARS}
 
 
 def descendants(pid: str) -> list[str]:
@@ -6458,6 +6463,7 @@ OTHER_KEYS = {"THEME": "paper", "THEME_OWN": "", "THEME_FOLLOW_DEVICE": "on", "G
               # voice reads the replies, or Piper on this computer (free, `q call setup`); a weekly cap on the estimate
               "CALL_EARS": "groq", "CALL_VOICE": "phone", "CALL_WEEK_USD": "1",
               "CALL_LEAD_MS": "300",
+              "CHAT_EARS": "claude",  # #36: who hears the chat's mic on this computer: claude (its dictation) | whisper (here)
               # #346: the operator's Google Calendar (opq_cal): a hold first, then a SEND card; reminders as events; the working day
               "CAL_BOOKING": "hold", "CAL_REMINDERS": "on", "CAL_DAY_START": "09:00", "CAL_DAY_END": "18:00", "CAL_TZ": ""}  # #307: after the mic changes hands, the audio route settles before the voice
 MODEL_CHOICES = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]
@@ -6654,6 +6660,10 @@ SETTINGS = [
        fields=[_fc("CALL_EARS", [["groq", "Groq"], ["phone", "The phone"]], pre="hears", label="call: hears"),
                _fc("CALL_VOICE", [["phone", "The phone"], ["piper", "Piper (this PC)"]], pre="voice", label="call: voice"),
                _fn("CALL_WEEK_USD", 0, 20, 0.5, "$ a week", " $", "at most", "call: at most a week")]),
+    # #36: the mic beside Send. A phone always uses Whisper on this computer: Claude's dictation hears only this one's mic
+    _r("chat_ears", "phone", "Chat mic", "Who hears the mic beside Send on this computer: Claude's dictation (goes to Anthropic, no "
+       "Urdu) or Whisper, here. A phone always uses Whisper.", ["CHAT_EARS"],
+       fields=[_fc("CHAT_EARS", [["claude", "Claude"], ["whisper", "Whisper (this PC)"]], pre="hears", label="chat mic: hears")]),
     _r("call_now", "phone", "Calls now", "The Groq key found (never shown), what a call uses now and why, this week's spend, and a "
        "test of the Piper voice.", [], editor="callvoice", store="voice.env · q call doctor"),
     _r("chat_adapter", "phone", "Chat behind the app", "What the app and the dashboard's chat talk to. One today: Claude Code in the "

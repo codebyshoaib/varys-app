@@ -103,13 +103,16 @@
     return { ok: r.ok, ...j };
   }
   let loading = null;
-  async function startCall() {
+  async function loadCall() {  // call.js, once: the call, and the recorder the chat's mic uses (#36)
     if (!window.GFCall) {
       window.GF = window.GF || { h: V.h, post, TOKEN: window.VARYS.token, toast: (m) => toast(m) };
       loading = loading || new Promise((res, rej) => { const s = document.createElement("script");
         s.src = "/v/call.js?b=" + encodeURIComponent(window.VARYS.build); s.onload = res; s.onerror = () => { loading = null; rej(); }; document.head.append(s); });
-      try { await loading; } catch (e) { toast("The call mode didn't load."); return; }
+      await loading;
     }
+  }
+  async function startCall() {
+    try { await loadCall(); } catch (e) { toast("The call mode didn't load."); return; }
     if (window.GFCall.active()) { const mini = document.getElementById("gc-mini"); if (mini) mini.click(); return; }
     if (!H) await hello();
     window.GFCall.start({ name: name(), lang: callLang(), settings: (H && H.call) || {}, stream: true,
@@ -126,6 +129,6 @@
         h("button.btn.primary", { type: "button", onclick: startCall }, on ? "Back to the call" : "Start the call"))));
   } });
 
-  V.phone = { hello, enablePush, enableKey, startCall, setupCard, thisPhone, hello0: () => H };
+  V.phone = { hello, enablePush, enableKey, startCall, loadCall, callLang, setupCard, thisPhone, hello0: () => H };
   hello().then(() => { if (V.route().page === "docket") V.refresh(); });
 })();

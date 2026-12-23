@@ -387,6 +387,12 @@ talks only to the dashboard, which talks to the model through one small adapter,
   - **`q call doctor`** checks the key file, then hears a sentence back with the timings; **`q call setup`** puts Piper
     on the computer (its own Python environment, about 270 MB, under the data folder); **`q call spend`** is this
     week's estimate at Groq's list price ($0.04 an hour; the free tier bills nothing).
+  - **The mic beside Send in the chat** (#36): tap (or Alt+M), speak, tap again; your words go to Varys as a normal message
+    and the answer is text. Esc cancels. On this computer Claude Code's own dictation listens, in a small session of its own
+    (`varys-ears`, closed after 10 idle minutes); **the sound goes to Anthropic**, and it knows no Urdu. On the phone, or here
+    with **Settings › Phone › Chat mic** on Whisper (`CHAT_EARS=whisper`), Whisper on this computer hears a clip of up to 60
+    seconds and nothing leaves your devices: **`q call setup --whisper`** installs it once (about 300 MB, and the 484 MB model if
+    it isn't here). Fewer than three words, or a recording that broke off, wait in the box for you to send.
   - **Settings › Phone › Call ears and voice** (and ⋯ › Calls on the phone): who hears you (`CALL_EARS`: groq or the
     phone), whose voice reads (`CALL_VOICE`: the phone, the default, or piper; `CALL_VOICE_NAME`: another Piper voice)
     and a weekly cap on the estimate (`CALL_WEEK_USD`, $1). **Calls now** shows what a call uses and why, whether the
