@@ -78,7 +78,8 @@ If Tailscale is signed in on the computer, setup turns this on by itself. Only y
 
 ## What you need
 
-- Linux with systemd, or macOS. Windows 11 has its own installer, and it is experimental.
+- Linux with systemd. macOS has an installer but is [not tested in this version](#status). Windows 11 has its own
+  installer, and it is experimental.
 - Python 3.9 or later, `git` and `tmux`.
 - [Claude Code](https://claude.com/claude-code), signed in with a claude.ai account. An API key isn't enough, because
   the main session uses Remote Control.
@@ -208,9 +209,11 @@ Keys and tokens belong in files only you can read, not in the chat, notes or tas
 
 This is one person's daily tool, published as it is. Expect rough edges.
 
-- **Two test files fail** in this version: `test_needs_away_links.py` and `test_token_accounts.py`. CI is red until they are fixed.
-- It is developed and used on Linux. macOS has tests, but nobody has checked the desktop app on a real Mac by hand.
-  Windows is experimental.
+- **Two test files fail** in this version: `test_needs_away_links.py` and `test_token_accounts.py`.
+- **The container tests fail too.** Setup finishes in them, but the checks after it still look for command names and pages
+  from before the project was renamed. CI is red for all of these reasons.
+- It is developed and used on Linux. **macOS is not tested in this version**: its CI job stops before the first test, and
+  nobody has checked the desktop app on a real Mac by hand. Windows is experimental.
 - It relies on parts of Claude Code that aren't a published API, such as the usage figures. An update to Claude Code
   can break them.
 - Some internal names and folders still say `godfather`, from before the project was renamed.
@@ -227,7 +230,7 @@ bundled fonts have [their own licence](skills/varys/scripts/ui/fonts/OFL.txt). V
 tests/run-unit.sh               # the Python and shell tests, each in a throwaway home folder
 tests/run-unit.sh test_gate     # only the ones whose name matches
 tests/run-ui.sh                 # browser tests; needs playwright-core and Chromium
-tests/e2e.sh                    # the whole loop in Fedora and Ubuntu containers, with a stand-in for Claude
+tests/e2e.sh                    # the whole loop in Fedora and Ubuntu containers, with a stand-in for Claude (failing now)
 ```
 
 Tests that write logins or settings refuse to run outside the sandbox, `tests/sandbox.sh`.
