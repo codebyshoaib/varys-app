@@ -47,6 +47,7 @@
   --wash-strong: #0E1F1912;   /* pressed, the selected nav row */
   --ink-muted: #59645F;     /* secondary text: solid, so it stays sharp at 1x */
   --ink-faint: #8A928F;     /* tertiary text */
+  --shade: #0E1F1926;         /* the shadow a panel over the page throws */
 
   /* type */
   --font-display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;  /* the wordmark only */
@@ -98,7 +99,7 @@
   --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
   --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F; --warn: #E0A84A;
   --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
-  --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078;
+  --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078; --shade: #00000073;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -109,6 +110,6 @@
     --signal: #FFD23F; --on-signal: #0E1F19; --signal-text: #FFD23F;
     --chart: #355446; --run: #7FC79A; --done: #6B7078; --bad: #E5735F; --warn: #E0A84A;
     --run-soft: #7FC79A2E; --done-soft: #6B70782E; --bad-soft: #E5735F2E; --signal-soft: #FFD23F2E;
-    --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078;
+    --window: #121315; --hair: #FFFFFF12; --hair-strong: #FFFFFF2B; --wash: #FFFFFF08; --wash-strong: #FFFFFF10; --ink-muted: #9A9EA4; --ink-faint: #6B7078; --shade: #00000073;
   }
 }

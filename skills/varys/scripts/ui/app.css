@@ -161,7 +161,48 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
 .lane-needs .lanehead .n { font: var(--type-count); padding: 0 5px; border-radius: var(--radius-tag); background: var(--signal); color: var(--on-signal); }
 .lane-needs .lanehead .n[data-zero] { background: none; color: var(--ink-faint); padding: 0; }
 .lanequiet { margin: 0; padding: 4px 4px 6px; font: var(--type-meta); color: var(--ink-faint); }
-.lanemore { display: block; padding: 4px; font: var(--type-meta); color: var(--ink-faint); }
+.lanemore { display: flex; align-items: center; gap: 6px; align-self: flex-start; padding: 4px; border: 0; border-radius: var(--radius-sm); background: none;
+  font: var(--type-meta); color: var(--link); cursor: pointer; text-align: left; }
+.lanemore:hover { background: var(--wash); }
+.lanemore svg.i { width: 12px; height: 12px; }
+.lanestuck { font: var(--type-meta); color: var(--bad); white-space: nowrap; }
+.older { display: flex; flex-direction: column; }
+.laneday { margin: 0; padding: 12px 4px 4px; font: var(--type-meta); color: var(--ink-faint); }
+
+/* above the lanes (#35): the search box and New task. The head and the body are only holders, so a redraw keeps the box */
+.docket-head, .docket-body { display: contents; }
+.docket-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: -8px; }
+.docket-find { display: flex; align-items: center; gap: 6px; flex: 0 1 300px; min-width: 0; height: var(--control-h); padding: 0 8px;
+  border: 1px solid var(--hair-strong); border-radius: var(--radius-sm); color: var(--ink-faint); }
+.docket-find:focus-within { border-color: var(--ink-muted); }
+.docket-find svg.i, .docket-new svg.i { width: 13px; height: 13px; }
+.docket-q { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: var(--type-ui); color: var(--ink); padding: 0; }
+.docket-q::placeholder { color: var(--ink-faint); }
+.docket-q::-webkit-search-cancel-button { filter: grayscale(1); }
+
+/* a card opens its task, wherever it is tapped; the one open in the panel is marked */
+[data-task] { cursor: pointer; }
+.row h3 a { color: inherit; text-decoration: none; }
+.row h3 a:hover { text-decoration: underline; }
+.lane .row .detail, .lane .row .words { cursor: auto; }
+.lane .row.shown, .card.shown { border-color: var(--ink-muted); box-shadow: inset 2px 0 0 var(--ink); }
+.line.shown, .tasks-ln.shown { background: var(--wash-strong); box-shadow: inset 2px 0 0 var(--ink); }
+.lane .closed .line:hover { background: var(--wash); }
+.quietcard { background: none; }
+.quietcard .ctitle { color: var(--ink-muted); }
+.runcard.stuck .cstep { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* the panel a task opens in, beside the board (from 1000 px; app.js decides) */
+.taskpane { position: fixed; top: 8px; right: 8px; bottom: 8px; width: 660px; z-index: 6; display: flex; flex-direction: column; outline: none;
+  background: var(--surface); border: 1px solid var(--hair-strong); border-radius: var(--radius-panel); box-shadow: -12px 0 32px var(--shade); }
+.taskpane-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 18px; border-bottom: 1px solid var(--hair); }
+.taskpane-bar .id { font: var(--type-meta); color: var(--ink-faint); }
+.taskpane-bar .grow { flex: 1; }
+.taskpane-bar kbd { font: var(--type-meta); color: var(--ink-faint); }
+.taskpane-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 32px; }
+.taskpane .task-headrow { flex-direction: column; }
+.taskpane .task-headt { flex: none; }   /* in a column its 18em basis would be a height */
+.taskpane .task-grid, .taskpane .task-files { grid-template-columns: minmax(0, 1fr); }
 
 /* cards: a decision row, a running task, a task in line */
 .lane .list { margin: 0; border: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -174,6 +215,7 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
 .lane .row .why { flex: none; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .lane .row .actions, .lane .row.stack .actions { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; margin-top: 4px; }
 .lane .row .more, .lane .row .err { grid-column: 1 / -1; }
+.lane .row .actions .btn { height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; text-align: left; }  /* an answer is words, often long (#23) */
 .lane .row:hover { background: var(--surface); border-color: var(--ink-faint); }
 .lane .row[data-swiping="go"] { background: var(--run-soft); border-color: var(--run); }
 .lane .row[data-swiping="back"] { background: var(--bad-soft); border-color: var(--bad); }
@@ -193,7 +235,7 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
 .ctitle:hover { text-decoration: underline; }
 .cstep { margin: 0; font: var(--type-meta); color: var(--ink-muted); overflow-wrap: anywhere; }
 .runcard.stuck { border-color: var(--bad); }
-.nextcard[draggable="true"] { cursor: grab; }
+.nextcard.dragging { cursor: grabbing; }
 .nextcard.dragging { opacity: 0.5; }
 .nextcard.over { border-color: var(--ink); box-shadow: inset 0 2px 0 var(--ink); }
 .card .actions { justify-content: flex-start; }
@@ -260,11 +302,16 @@ svg.i { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-widt
   .board[data-show="needs"] .lane-needs, .board[data-show="run"] .lane-run, .board[data-show="next"] .lane-next,
   .board[data-show="done"] .lane-done { display: flex; }
   .board .lanehead { display: none; }
-  .board[data-show="done"] .lane-done .lanehead { display: flex; }
+  .board[data-show="done"] .lane-done .lanehead, .board[data-show="run"] .lane-run .lanehead:has(.lanestuck) { display: flex; }
+  .lane-run .lanehead h2, .lane-run .lanehead .n, .lane-run .lanehead .lanedot { display: none; }
+  .docket-find { flex: 1; height: 32px; }
+  .docket-new { height: 32px; }
+  .docket-new span { display: none; }
+  .lanemore { padding: 8px 4px; }
   .board[data-show="done"] .lane-done .lanehead h2, .board[data-show="done"] .lane-done .lanehead .n,
   .board[data-show="done"] .lane-done .lanehead .lanedot { display: none; }
   .lane .row { padding: 12px 12px; }
-  .lane .row .btn { height: 32px; padding: 0 12px; }
+  .lane .row .actions .btn { min-height: 32px; padding: 0 12px; }
 }
 
 /* the phone's More list */

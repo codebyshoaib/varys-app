@@ -1,6 +1,5 @@
-// page-tasks.js: the tasks page of the new interface, two routes in one file.
-//   #/tasks          every task in /api/state, grouped by state (needs you, running, stuck, queued, finished), with
-//                    filter chips and a search box; one line per task, each a link to its page.
+// page-tasks.js: a task's page, and what the Docket's search shows (#35: the Docket is the only list of tasks).
+//   V.findTasks      the matches for the Docket's search box, open and closed, grouped by state; one line per task.
 //   #/task/<id>[/<tab>]  one task (GET /api/task/<id>): Overview (the decision waiting, the plan, its steps, timeline),
 //                    Session log (GET /api/task/<id>/chat, re-read every 3 s while it runs), Report, Files (its pages,
 //                    served from /pages/<id>/<name>/<file>). Decisions go through POST /api/act as the docket's do;
@@ -23,7 +22,6 @@
     tterm: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
     tedit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
     tlink: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
-    tplus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
     ttool: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
     tglobe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
     tarrow: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
@@ -105,19 +103,14 @@
   const FINISHED = ["done", "dropped"];
   const STUCK = ["failed", "stuck", "blocked"];
   function rowFor(S, id) { return S && S.needs_view ? S.needs_view.rows.find(r => r.task === id) : null; }
-  function deadAccount(S, t) {
-    const name = t.session_account || t.account;
-    if (!S || !name) return null;
-    const a = (S.accounts || []).find(x => x.name === name);
-    return a && a.credential && a.credential.dead ? a : null;
-  }
+  const deadAccount = (S, t) => (S ? V.deadAccount(t) : null);
   function groupOf(S, t) {
     if (rowFor(S, t.id)) return "needs";
     if (STUCK.includes(t.status)) return "stuck";
     if ((RUNNING.includes(t.status) || t.status === "ready") && deadAccount(S, t)) return "stuck";
     if (RUNNING.includes(t.status)) return "running";
     if (FINISHED.includes(t.status)) return "finished";
-    if (NEEDS.includes(t.status)) return "needs";
+    if (NEEDS.includes(t.status) && t.status !== "parked") return "needs";  // parked with no row: it waits on someone else
     return "queued";
   }
   // a row's question without the kind it repeats ("Done? …" under a Done? tag)
@@ -130,6 +123,7 @@
     if (g === "running") return ["run", t.status === "planning" ? "Planning" : "Running"];
     if (g === "finished") return ["", t.status === "dropped" ? "Dropped" : "Finished"];
     if (g === "needs") return ["you", (rowFor(S, t.id) && kindLabel(rowFor(S, t.id))) || "Waits for you"];
+    if (t.status === "parked") { const who = V.waitingOn(t); return ["", who ? `Waits for ${who}` : "Parked"]; }
     if (t.held) return ["", "On hold"];
     if (t.status === "inbox") return ["", t.hands === "mine" ? "Yours" : "New"];
     return ["", "Queued"];
@@ -146,118 +140,54 @@
     const g = groupOf(S, t);
     if (g === "stuck") { const a = deadAccount(S, t); return a ? `account ${a.name} is signed out` : t.park_reason || ""; }
     if (g === "running") return t.progress || (t.status === "planning" ? "writing the plan" : "");
-    if (g === "finished") return t.progress || "";
+    if (g === "finished") return t.line || firstLine(t.report);
+    if (t.status === "parked") return firstLine(t.park_reason);
     return t.hold || t.sched_why || t.wake || "";
   }
 
   // =====================================================================================================
-  // #/tasks: the list
+  // the Docket's search (#35): the matches among /api/state's tasks and the closed ones of /api/archive, grouped by state
   // =====================================================================================================
   const GROUPS = [
     { key: "needs", label: "Needs you", dot: "you" },
     { key: "running", label: "Running", dot: "run" },
     { key: "stuck", label: "Stuck", dot: "bad" },
-    { key: "queued", label: "Queued", dot: "" },
-    { key: "finished", label: "Finished", dot: "" },
+    { key: "queued", label: "Up next", dot: "" },
+    { key: "finished", label: "Closed", dot: "" },
   ];
-  const L = { filter: "open", q: "" };  // kept while the app is open
-
-  function matches(t) {
-    const q = L.q.trim().toLowerCase();
-    if (!q) return true;
-    const hay = `#${t.id} ${t.id} ${t.title} ${(t.workspace && t.workspace.name) || ""} ${t.session_account || t.account || ""} ${t.status}`.toLowerCase();
-    return q.split(/\s+/).every(w => hay.includes(w));
+  const closedAt = (t) => t.finished_at || t.updated_at;
+  function matches(t, words) {
+    const hay = `#${t.id} ${t.title} ${(t.workspace && t.workspace.name) || ""} ${t.session_account || t.account || ""} ${t.status}`.toLowerCase();
+    return words.every(w => hay.includes(w));
   }
-
   function taskLine(S, t) {
-    const acct = t.session_account || t.account;
-    const ws = t.workspace && t.workspace.name;
-    const time = t.updated_at;
-    return h("a.tasks-ln", { href: `#/task/${t.id}`, "data-id": String(t.id), "aria-label": `#${t.id} ${t.title}` },
+    const time = FINISHED.includes(t.status) ? closedAt(t) : t.updated_at;
+    return h("a.tasks-ln", { href: `#/task/${t.id}`, "data-id": String(t.id), "data-task": String(t.id), "aria-label": `#${t.id} ${t.title}` },
       h("span.tasks-id", `#${t.id}`),
       h("span.tasks-tt", t.title),
       h("span.tasks-st", chip(S, t)),
       h("span.tasks-dt", detailOf(S, t)),
-      h("span.tasks-meta", [ws, acct].filter(Boolean).join(" · ")),
+      h("span.tasks-meta", [t.workspace && t.workspace.name, t.session_account || t.account].filter(Boolean).join(" · ")),
       h("span.tasks-when", { title: time ? new Date(time * 1000).toLocaleString("en-GB") : null }, when(time)),
       h("span.tasks-go", icon("tright")));
   }
-
-  function listBody(S) {
-    const tasks = (S.tasks || []).slice().sort(byNewest);
-    const groups = {};
-    for (const g of GROUPS) groups[g.key] = [];
-    for (const t of tasks) groups[groupOf(S, t)].push(t);
-    const open = tasks.length - groups.finished.length;
-    const shown = (key) => (L.filter === "open" ? key !== "finished" : L.filter === key);
-    const out = [];
-    let any = 0;
-    for (const g of GROUPS) {
-      if (!shown(g.key)) continue;
-      const ts = groups[g.key].filter(matches);
-      if (!ts.length) continue;
-      any += ts.length;
-      out.push(h("section.sec.tasks-group", { "data-group": g.key, "aria-label": g.label },
+  // old: /api/archive's tasks, or null while they are read; how: { reading, err, capped }
+  V.findTasks = (S, old, q, how) => {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const here = new Set((S.tasks || []).map(t => t.id));
+    const hits = [...(S.tasks || []), ...(old || []).filter(t => !here.has(t.id))].filter(t => matches(t, words));
+    const out = GROUPS.map(g => {
+      const ts = hits.filter(t => groupOf(S, t) === g.key);
+      ts.sort(g.key === "finished" ? (a, b) => (closedAt(b) || 0) - (closedAt(a) || 0) : byNewest);
+      return ts.length ? h("section.sec.tasks-group", { "data-group": g.key, "aria-label": g.label },
         h("div.sechead", h("span.tasks-gdot" + (g.dot ? "." + g.dot : "")), h("h2", g.label), h("span.n", String(ts.length))),
-        h("div.list.tasks-list", ts.map(t => taskLine(S, t)))));
-    }
-    if (!any) {
-      out.push(h("div.list", h("div.tasks-empty",
-        L.q.trim() ? `No task matches “${L.q.trim()}”.` :
-          L.filter === "open" ? "No open tasks. Tell Varys what you want done in chat." : `Nothing ${GROUPS.find(g => g.key === L.filter).label.toLowerCase()} right now.`)));
-    }
-    const a = S.archive || {};
-    const fin = groups.finished.length;
-    const archived = (a.week || 0) + (a.today || 0);
-    out.push(h("p.tasks-foot",
-      `Finished: ${fin} in the last two days${archived ? `, ${archived} this week` : ""}${a.earlier ? `, ${a.earlier} earlier` : ""}. `,
-      L.filter === "finished"
-        ? h("button.btn.text", { type: "button", onclick: () => setFilter("open") }, "Show open tasks")
-        : fin ? h("button.btn.text", { type: "button", onclick: () => setFilter("finished") }, "Show finished") : null));
-    return { nodes: out, groups, open };
-  }
-
-  let listEls = null;
-  function setFilter(f) { L.filter = f; drawList(); }
-  function drawList() {
-    const S = V.state();
-    if (!listEls || !listEls.main.isConnected) return;
-    if (!S) { listEls.body.replaceChildren(h("p.loading", "Reading the tasks…")); return; }
-    const { nodes, groups, open } = listBody(S);
-    const n = (k) => groups[k].length;
-    const fin = n("finished");
-    listEls.sum.textContent = `${open} open${fin ? `, ${fin} finished in the last two days` : ""}. Newest activity first in each group.`;
-    const pill = (key, label, count) => h("button.tasks-pill", { type: "button", "aria-pressed": String(L.filter === key), onclick: () => setFilter(key) },
-      label, h("span.n", String(count)));
-    listEls.pills.replaceChildren(pill("open", "All open", open),
-      ...GROUPS.filter(g => g.key !== "finished" && (n(g.key) || L.filter === g.key)).map(g => pill(g.key, g.label, n(g.key))),
-      pill("finished", "Finished", fin));
-    listEls.body.replaceChildren(...nodes);
-  }
-
-  function renderList(main) {
-    const input = h("input.tasks-q", { type: "search", placeholder: "Find a task", "aria-label": "Find a task", value: L.q, autocomplete: "off" });
-    input.value = L.q;
-    input.addEventListener("input", () => { L.q = input.value; drawList(); });
-    input.addEventListener("keydown", (e) => { if (e.key === "Escape") { input.value = ""; L.q = ""; drawList(); } });
-    listEls = { main, sum: h("p.tasks-sum"), pills: h("div.tasks-pills", { role: "group", "aria-label": "Show" }), body: h("div.tasks-body") };
-    main.append(
-      h("div.pagehead", h("h1", "Tasks")),
-      h("div.tasks-top",
-        h("div.tasks-intro", h("h2.tasks-h", "Tasks"), listEls.sum),
-        h("div.tasks-tools",
-          h("label.tasks-find", icon("tsearch"), input),
-          h("a.btn.tasks-new", { href: "#/chat", title: "Tell Varys what you want done; it makes the task" }, icon("tplus"), h("span", "New task")))),
-      listEls.pills,
-      listEls.body);
-    drawList();
-  }
-
-  V.page("tasks", {
-    title: "Tasks",
-    render(main) { renderList(main); },
-    state() { drawList(); },
-  });
+        h("div.list.tasks-list", ts.map(t => taskLine(S, t)))) : null;
+    }).filter(Boolean);
+    const foot = [how.reading ? "Reading the older closed tasks…" : how.err ? `Couldn't read the older closed tasks: ${how.err}.` : "",
+      hits.length ? `${hits.length} ${V.plural(hits.length, "task matches", "tasks match")} “${q}”.` : how.reading ? "" : `No task matches “${q}”.`,
+      how.capped ? "The search reaches the latest 500 closed tasks." : "", "Clear the box to go back to the board."].filter(Boolean).join(" ");
+    return [...out, h("p.tasks-foot", { role: "status" }, foot)];
+  };
 
   // =====================================================================================================
   // #/task/<id>: one task
@@ -410,7 +340,17 @@
   }
 
   // ---- side blocks ----
-  function side(title, ...kids) { return h("section.task-side", h("h3.task-sh", title), ...kids); }
+  function side(title, ...kids) { return h("section.task-side", { "data-side": title.toLowerCase().replace(/ /g, "-") }, h("h3.task-sh", title), ...kids); }
+  // the task's files and pages, up front beside its sessions; the Files tab has them all
+  const FILES_MAX = 6;
+  function filesBlock(p) {
+    const fs = p.files;
+    if (!fs.length) return null;
+    const left = fs.length - FILES_MAX;
+    return side("Files", h("div.task-links", fs.slice(0, FILES_MAX).map(f =>
+      h("a", { href: `#/task/${p.id}/files/${encodeURIComponent(f.key)}`, title: f.name }, icon("tfile"), h("span", f.slug ? f.kind : f.name), f.sub ? h("span.task-quiet", f.sub) : null)),
+    left > 0 ? h("a", { href: `#/task/${p.id}/files` }, h("span", `and ${left} more`)) : null));
+  }
   function timelineBlock(t, r) {
     const es = (t.timeline && t.timeline.entries) || [];
     if (!es.length) return null;
@@ -425,15 +365,13 @@
   function linksBlock(t) {
     const links = [];
     const seen = new Set();
-    const add = (label, url, page) => { if (!url || seen.has(url)) return; seen.add(url); links.push({ label, url, page }); };
-    for (const m of (t.timeline && t.timeline.made) || []) add(m.label || m.url, m.page ? m.page.src : m.url, !!m.page);
+    const add = (label, url) => { if (!url || seen.has(url)) return; seen.add(url); links.push({ label, url }); };
+    for (const m of (t.timeline && t.timeline.made) || []) if (!m.page) add(m.label || m.url, m.url);  // its pages are under Files
     const ev = [...(((t.cards || {}).report || {}).evidence || []), ...((t.done_check || {}).evidence || [])];
     for (const e of ev) if (e.url && /^https?:/.test(e.url)) add(e.label || e.url.replace(/^https?:\/\/(www\.)?/, ""), e.url);
     if (t.cards && t.cards.plan && t.cards.plan.mockups) add("Mockups", t.cards.plan.mockups);
     if (!links.length) return null;
-    return side("Links", h("div.task-links", links.map(l => l.page
-      ? h("a", { href: `#/task/${t.id}/files` }, icon("tfile"), h("span", l.label))
-      : h("a", { href: l.url, target: "_blank", rel: "noopener" }, icon("tlink"), h("span", l.label)))));
+    return side("Links", h("div.task-links", links.map(l => h("a", { href: l.url, target: "_blank", rel: "noopener" }, icon("tlink"), h("span", l.label)))));
   }
   function sessionsBlock(p) {
     const ss = ((p.chat && p.chat.lines) || []).filter(l => l.role === "session");
@@ -566,7 +504,7 @@
     }
     if (!main.length) main.push(h("p.task-quiet", t.status === "inbox" ? "Nothing planned yet. Varys plans it when there's room, or press Just do it." : "Nothing more to show yet."));
     main.push(sayBox(t, isLive(t) ? `Tell the ${t.status === "planning" ? "planner" : "worker"} something; Varys passes it on at its next step.` : `Tell Varys about this task, like "also check the other region"`));
-    return [h("div.task-main", main), h("aside.task-aside", sessionsBlock(p), detailsBlock(t), linksBlock(t), timelineBlock(t, r))];
+    return [h("div.task-main", main), h("aside.task-aside", sessionsBlock(p), filesBlock(p), detailsBlock(t), linksBlock(t), timelineBlock(t, r))];
   }
 
   // ---- Session log ----
@@ -624,10 +562,9 @@
     if (isLive(t)) kids.push(p.follow = h("button.task-follow", { type: "button", onclick: () => { p.pinned = true; scrollEnd(); } }, icon("tarrow"), "Following live"));
     kids.push(sayBox(t, isLive(t) ? `Tell the ${t.status === "planning" ? "planner" : "worker"} something. Varys passes it on at its next step.` : "Tell Varys about this task"));
     const prog = (((t.timeline && t.timeline.entries) || []).filter(e => e.who === "work")).slice(-6);
-    return [h("div.task-main", kids), h("aside.task-aside", sessionsBlock(p),
+    return [h("div.task-main", kids), h("aside.task-aside", sessionsBlock(p), filesBlock(p),
       prog.length ? side("Steps so far", h("ol.task-steps", prog.map((e, i) => h("li" + (i === prog.length - 1 && isLive(t) ? ".now" : ""),
-        i === prog.length - 1 && isLive(t) ? h("span.task-spin", icon("spin")) : icon("tcheck"), h("span", e.title))))) : null,
-      p.files.length ? side("Files", h("div.task-links", p.files.map(f => h("a", { href: `#/task/${t.id}/files/${encodeURIComponent(f.key)}` }, icon("tfile"), h("span", f.name))))) : null)];
+        i === prog.length - 1 && isLive(t) ? h("span.task-spin", icon("spin")) : icon("tcheck"), h("span", e.title))))) : null)];
   }
   function fillLog(p) {
     if (!p.logBox) return;
@@ -644,8 +581,9 @@
     else if (isLive(p.t) && p.chat.state === "busy") es.push(h("div.task-ent", h("span.task-entt", ""), h("span.task-entd.live"), h("div.task-entb", h("div.task-working", h("span.task-spin", icon("spin")), "Working"))));
     p.logBox.replaceChildren(...es);
   }
-  // the page scrolls in .panel at the desk, the window on the phone
-  const scroller = () => { const pn = document.querySelector(".panel"); return pn && pn.scrollHeight > pn.clientHeight + 2 && getComputedStyle(pn).overflowY !== "visible" ? pn : document.scrollingElement; };
+  // the page scrolls in .panel at the desk, the window on the phone; beside the board, in the panel's own body (#35)
+  const inPane = (p) => !!p.main.closest(".taskpane");
+  const scroller = () => { if (P && inPane(P)) return P.main; const pn = document.querySelector(".panel"); return pn && pn.scrollHeight > pn.clientHeight + 2 && getComputedStyle(pn).overflowY !== "visible" ? pn : document.scrollingElement; };
   const nearEnd = () => { const s = scroller(); return s.scrollHeight - s.scrollTop - s.clientHeight < 120; };
   const scrollEnd = () => { const s = scroller(); s.scrollTop = s.scrollHeight; };
 
@@ -677,9 +615,7 @@
     if (rep && (!c || c.details || rep.length > 0)) doc.push(h("div.task-docfull", c ? h("h4", "The full report") : null, md(rep, "task-report")));
     if (!rep && !c) doc.push(h("p.task-quiet", "This task has no report."));
     return [h("div.task-main", h("article.task-doc", doc), sayBox(t, "Ask a follow-up about this report")),
-      h("aside.task-aside", nextBlock(p), p.files.length ? side("Files", h("div.task-links", p.files.map(f =>
-        h("a", { href: `#/task/${t.id}/files/${encodeURIComponent(f.key)}` }, icon("tfile"), h("span", f.name), f.sub ? h("span.task-quiet", f.sub) : null)))) : null,
-      sessionsBlock(p), timelineBlock(t, rowFor(V.state(), t.id)))];
+      h("aside.task-aside", nextBlock(p), sessionsBlock(p), filesBlock(p), timelineBlock(t, rowFor(V.state(), t.id)))];
   }
   function nextBlock(p) {
     const r = rowFor(V.state(), p.id);
@@ -748,7 +684,7 @@
       h("a.task-tab", { href: `#/task/${t.id}${k === order[0] ? "" : "/" + k}`, "aria-current": k === tab ? "page" : null }, TABS[k], count[k] ? h("span.n", String(count[k])) : null)));
     const sub = stateLine(S, t);
     const head = h("header.task-head",
-      h("nav.task-crumb", { "aria-label": "Breadcrumb" }, h("a", { href: "#/tasks" }, icon("tleft"), h("span", "Tasks")), h("span.task-crumbsep", "/"), h("span", `#${t.id}`)),
+      inPane(p) ? null : h("nav.task-crumb", { "aria-label": "Breadcrumb" }, h("a", { href: "#/" }, icon("tleft"), h("span", "Docket")), h("span.task-crumbsep", "/"), h("span", `#${t.id}`)),
       h("div.task-headrow",
         h("div.task-headt", h("h1.task-title", t.title),
           h("p.task-sub", chip(S, t), sub ? h("span", sub) : null, t.workspace && t.workspace.name ? h("span.task-quiet", `in ${t.workspace.name}`) : null,
@@ -784,7 +720,7 @@
     catch (e) { p.chatErr = e.message; return null; }
   }
   function notFound(p, e) {
-    p.main.replaceChildren(h("nav.task-crumb", h("a", { href: "#/tasks" }, icon("tleft"), h("span", "Tasks"))),
+    p.main.replaceChildren(inPane(p) ? "" : h("nav.task-crumb", h("a", { href: "#/" }, icon("tleft"), h("span", "Docket"))),
       h("p.loading", /no such task/i.test(e.message) ? `There is no task #${p.id}.` : `Couldn't read task #${p.id}: ${e.message}`));
   }
   const sigOf = (S, t) => { const r = rowFor(S, t.id); return `${t.status}|${t.updated_at}|${r ? r.key + (r.primary && r.primary.action) + r.updated_at : ""}`; };
@@ -829,6 +765,10 @@
       const pn = document.querySelector(".panel");
       if (pn) pn.addEventListener("scroll", () => P && P.onscroll && P.onscroll(), { passive: true });
       window.addEventListener("scroll", () => P && P.onscroll && P.onscroll(), { passive: true });
+    }
+    if (inPane(p) && !main.dataset.scrollOn) {
+      main.dataset.scrollOn = "1";
+      main.addEventListener("scroll", () => P && P.onscroll && P.onscroll(), { passive: true });
     }
     p.onscroll = scr;
     if (p.t) draw(p);

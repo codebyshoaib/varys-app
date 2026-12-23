@@ -63,10 +63,12 @@ try {
   check('tokens.css is loaded', await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--signal').trim().toUpperCase() === '#FFD23F'));
   check('the morning line is one sentence or two', /^[A-Z][a-z]+ things wait for you\./.test(await p.textContent('.band .line1')), await p.textContent('.band .line1'));
 
-  // Read plan opens the plan's text
+  // Read plan opens the task beside the board, with the plan (#35)
   await p.click('.row[data-key="t5"] button:has-text("Read plan")');
-  await p.waitForSelector('.row[data-key="t5"] .detail');
-  check('Read plan shows the plan', (await p.textContent('.row[data-key="t5"] .detail')).length > 20);
+  await p.waitForSelector('.taskpane .task-plansec');
+  check('Read plan shows the plan', /The plan in full/.test(await p.textContent('.taskpane .task-plansec')));
+  await p.keyboard.press('Escape');
+  await p.waitForSelector('.taskpane', { state: 'hidden' });
 
   // approve a step: the row folds away, the count goes down, q approved it
   await p.click('.row[data-key="t9"] .btn.primary');

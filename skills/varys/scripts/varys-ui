@@ -335,7 +335,7 @@ def manifest() -> dict:
         "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
                   {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
                   {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
-        "shortcuts": [{"name": "Call", "url": "/#/call"}, {"name": "Chat", "url": "/#/chat"}, {"name": "Tasks", "url": "/#/tasks"}],
+        "shortcuts": [{"name": "Call", "url": "/#/call"}, {"name": "Chat", "url": "/#/chat"}],
     }
 Q = HERE / "q"
 ACTIONS = {  # button → q command; text actions carry the operator's words
@@ -428,6 +428,10 @@ def archive_summary(con) -> dict:
         out[k] += 1
         if len(out["recent"][k]) < 3:
             out["recent"][k].append({"id": r["id"], "title": r["title"][:80]})
+    # #35: what the Docket's "Earlier: N more" counts: everything closed before today, dropped ones too (as /api/archive lists)
+    midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    out["before_today"] = con.execute("SELECT COUNT(*) FROM tasks WHERE status IN ('done','dropped') AND COALESCE(finished_at, updated_at) < ?",
+                                      (midnight,)).fetchone()[0]
     return out
 
 
@@ -478,6 +482,8 @@ def task_dict(con, t, full=False, ranks=None, oh=None) -> dict:
             names = " and ".join(f"#{a['id']}" for a in d["after"])
             d["sched_why"] = f"waits until {names} {'stops' if len(d['after']) == 1 else 'have stopped'}; then " + d["sched_why"]
         d["sched_wait"] = not go
+    if t["status"] in ("failed", "stuck", "blocked"):  # #35: the Docket's stuck card says why
+        d["park_reason"] = t["park_reason"]
     if t["status"] == "parked" or full:
         d["park_reason"] = t["park_reason"]
         d["needs"] = [{**dict(id=n["id"], category=n["category"], action=n["action"], status=n["status"]), "card": opq.need_card(n)}

@@ -176,7 +176,7 @@ line_label` (strings cut to 200). `needs_view.rows[]` lose `preview`; their `tex
   "tasks": [{"id": 12, "title": "Trainer report names the discussed area", "status": "inbox", "prio": 2, "size": "M", "now_flag": 0, "score": 48.0, "pick": 1,
              "session": null, "session_account": null, "account": null, "started_at": null, "finished_at": null, "updated_at": 1797876253.71,
              "progress": null, "ask": null, "held": 0, "hands": null, "sched_why": "once approved, runs as soon as there's room", "line_label": "by priority"}, "…"],
-  "archive": {"today": 1, "week": 0, "earlier": 0, "recent": {"today": [{"id": 8, "title": "Old style: report export"}], "week": [], "earlier": []}},
+  "archive": {"today": 1, "week": 0, "earlier": 0, "before_today": 0, "recent": {"today": [{"id": 8, "title": "Old style: report export"}], "week": [], "earlier": []}},
   "needs_view": {"rows": ["<needs_view row, cut as above>", "…"], "accounts": [], "waiting": []},
   "health": {"state": "starting", "reason": null},
   "who": {"register": "technical"},
@@ -533,7 +533,7 @@ One task in full: everything in a `tasks[]` item of `/api/state`, plus the keys 
 
 Extra keys (only here, `full=True`):
 
-- `park_reason`, `needs[]`: always here (in `/api/state` only on `parked` tasks). `needs[]` items are
+- `park_reason`, `needs[]`: always here (in `/api/state` only on `parked` tasks, and `park_reason` on stuck ones). `needs[]` items are
   `{id, category, action, status, card}`; `card` is a need card (see [needs_view](#needs_view)).
 - `report`: up to 60,000 characters (4,000 in `/api/state`).
 - `cards`: `{report?, question?, plan?}` or null. `report`: `{outcome, changed[], note[], next[], evidence[], where[],
@@ -1120,7 +1120,7 @@ server.
 | `timer` | The queue timer's service state (`active`, …). |
 | `sessions` | Every session on the machine: `{name, role, account, state, since, mem_gb, claude, cap, task, …limits}`. |
 | `tasks` | Open tasks and those finished in the last 48 hours, newest first. See [tasks](#tasks). |
-| `archive` | `{today, week, earlier, recent: {today: [{id, title}], …}}`: counts of all finished work by pile. |
+| `archive` | `{today, week, earlier, recent: {today: [{id, title}], …}}`: counts of all finished work by pile. `before_today`: everything closed before today, dropped tasks too (the Docket's "Earlier: N more"). |
 | `loose_needs` | Open needs with no task: `{id, session, category, action, created_at}`. |
 | `limits_audit` | Recent changes to limits. |
 | `persona` | Varys's name, icon, voice, how they address each other, theme, preset, register. |
@@ -1176,7 +1176,7 @@ Each `tasks[]` item:
 | `after` | `[{id, text}]`: tasks it waits for. |
 | `sched_why`, `sched_wait` | Waiting tasks only: when it will start, in words; whether it waits for off-hours. |
 | `pick` | Its place in the dispatcher's line, or null. |
-| `park_reason`, `needs` | `parked` tasks only. `needs`: `[{id, category, action, status, card}]`. |
+| `park_reason`, `needs` | `parked` tasks only (`park_reason` also on `failed`, `stuck` and `blocked` ones: why it stopped). `needs`: `[{id, category, action, status, card}]`. |
 | `done_check` | `done_check` tasks only. See below. |
 | `report` | `done` and `done_check` tasks only; the first 4,000 characters. |
 

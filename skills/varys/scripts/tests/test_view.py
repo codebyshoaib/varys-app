@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """varys-eyf.6: every way in (the app's /?open=1, localhost:8775, `varys open`, the old /3d, /2d, /text, /v and /m)
 lands on the interface at /. VIEW and TEXT_VIEW stay plain Settings rows (checked, an audit line each), read by nothing
-that serves a page now; the installed app's shortcuts are Call, Chat and Tasks.
+that serves a page now; the installed app's shortcuts are Call and Chat (#35: Tasks is part of the Docket).
 
 Against a throwaway queue and a real dashboard on a port of its own. Run: tests/run-unit.sh view"""
 from __future__ import annotations
@@ -143,8 +143,8 @@ try:
     check("the call mode is served with the interface (/v/call.js)", (code, "window.GFCall" in body), (200, True))
     man = json.loads(get("/manifest.webmanifest")[1])
     check("the app opens /?open=1", man["start_url"], "/?open=1")
-    check("the app's shortcuts are Call, Chat and Tasks", [(s["name"], s["url"]) for s in man["shortcuts"]],
-          [("Call", "/#/call"), ("Chat", "/#/chat"), ("Tasks", "/#/tasks")])
+    check("the app's shortcuts are Call and Chat", [(s["name"], s["url"]) for s in man["shortcuts"]],
+          [("Call", "/#/call"), ("Chat", "/#/chat")])
 finally:
     srv.terminate()
     srv.wait(timeout=10)

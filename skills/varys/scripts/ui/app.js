@@ -1,4 +1,5 @@
-// app.js — the Varys interface (varys-eyf.6), served at /: the shell (sidebar, tab bar, routes) and the docket.
+// app.js — the Varys interface (varys-eyf.6), served at /: the shell (sidebar, tab bar, routes) and the docket,
+// the one list of tasks (#35): the board, its search, and the panel a task opens in beside it.
 // Reads /api/state; acts through POST /api/act (the same q commands Varys's own buttons run) and /api/seen.
 // Re-reads when the chat stream says the queue changed, and every 30 s besides. Builds DOM nodes, never HTML strings.
 "use strict";
@@ -26,6 +27,9 @@
     inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
     chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     tasks: '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    up: '<path d="m18 15-6-6-6 6"/>',
     more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
     gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
@@ -120,7 +124,6 @@
   const PAGES = [
     { key: "docket", label: "Docket", href: "#/", icon: "inbox" },
     { key: "chat", label: "Chat", href: "#/chat", icon: "chat" },
-    { key: "tasks", label: "Tasks", href: "#/tasks", icon: "tasks" },
     { key: "lists", label: "Lists", href: "#/lists", side: "list" },
     // the Varys Canvas app, in its own tab: over the phone link it is served beside this dashboard at /canvas/,
     // on this computer it runs on its own port (the operator, 22 Dec, #23)
@@ -133,13 +136,12 @@
     { key: "home", label: "Home and pins", href: "#/home", side: "home" },
     { key: "settings", label: "Settings", href: "#/settings", side: "gear" },
   ];
-  // which nav item a route belongs to (a task page belongs to Tasks)
-  const OWNER = { task: "tasks", more: "more" };
+  // which nav item a route belongs to (a task page belongs to the Docket)
+  const OWNER = { task: "docket", more: "more" };
   const current = () => OWNER[route.page] || route.page;
   function navCount(key) {
     if (!S) return null;
     if (key === "docket") return { n: S.needs_view.rows.length, you: true };
-    if (key === "tasks") return { n: S.tasks.filter(t => !["done", "dropped"].includes(t.status)).length };
     return null;
   }
   function renderNav() {
@@ -153,7 +155,7 @@
     for (const p of PAGES) nav.append(item(p));
     EXTRA.forEach((p, i) => nav.append(item(p, i === 0)));
     const tb = $(".tabbar"); tb.replaceChildren();
-    const onMore = !["docket", "chat", "tasks"].includes(cur);
+    const onMore = !["docket", "chat"].includes(cur);
     for (const p of [...PAGES.filter(p => p.icon), { key: "more", label: "More", href: "#/more", icon: "more" }]) {
       const c = navCount(p.key);
       tb.append(h("a.tab", { href: p.href, "aria-current": (p.key === cur || (p.key === "more" && onMore)) ? "page" : null },
@@ -188,8 +190,8 @@
   function morning() {
     const needs = S.needs_view.rows.length;
     const fin = (S.away.items || []).length;
-    const running = S.tasks.filter(t => t.status === "running").length;
-    const stuck = S.tasks.filter(t => ["failed", "stuck", "blocked"].includes(t.status)).length;
+    const running = S.tasks.filter(t => t.status === "running" && !isStuck(t)).length;
+    const stuck = S.tasks.filter(isStuck).length;
     const first = needs ? `${cap(num(needs))} ${plural(needs, "thing waits", "things wait")} for you.` : "Nothing waits for you.";
     const parts = [];
     if (fin) parts.push(`${num(fin)} finished while you were away`);
@@ -226,7 +228,7 @@
 
     const more = h("div.more");
     const err = h("p.err", { role: "alert" });
-    const row = h("article.row", { "data-key": key, "aria-label": `${kindLabel}: ${title}`, title: extra });
+    const row = h("article.row", { "data-key": key, "data-task": isNeed ? null : String(tid), "aria-label": `${kindLabel}: ${title}`, title: extra });
 
     const act = async (action, text) => {
       if (busy.has(key)) return;
@@ -254,17 +256,13 @@
       more.querySelectorAll(".words").forEach(x => x.remove());
       more.append(box); ta.focus();
     };
-    const details = async (btn) => {
+    // a step with no task has no page: its details open here, inside the card (a task's: openTask)
+    const details = (btn) => {
       const open = more.querySelector(".detail");
       if (open) { open.remove(); btn.setAttribute("aria-expanded", "false"); return; }
       btn.setAttribute("aria-expanded", "true");
-      let text = r.text || "";
-      let cls = "div.detail";
-      if (r.status === "plan_ready" && !isNeed) {
-        try { const t = await api(`/api/task/${tid}`); text = t.plan || t.plan_summary || text; cls = "div.detail.plan"; } catch (e) { /* keep the row's text */ }
-      }
       const ev = r.card && r.card.evidence ? h("div.evidence", r.card.evidence.map(x => h("a", { href: x.url, target: "_blank", rel: "noopener" }, x.label))) : null;
-      more.prepend(h(cls, text || "No details were written for this."), ev || "");
+      more.prepend(h("div.detail", r.text || "No details were written for this."), ev || "");
     };
 
     // the buttons: one primary, then the others
@@ -298,14 +296,14 @@
     if (r.status === "plan_ready") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("revise") }, "Send back"));
     else if (r.status === "done_check") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("send-back") }, "Send back"));
     else if (pa === "approve") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => act("decline") }, "Skip this step"));
-    const dbtn = h("button.btn.text", { type: "button", "aria-expanded": "false", onclick: () => details(dbtn) },
+    const dbtn = h("button.btn.text", { type: "button", "aria-expanded": isNeed ? "false" : null, onclick: () => (isNeed ? details(dbtn) : openTask(tid)) },
       r.status === "plan_ready" ? "Read plan" : "Details");
     btns.push(dbtn);
 
     if (btns.length > 4) row.classList.add("stack");
     row.append(
       h("span.tag", kindLabel),
-      h("div.lead", h("h3", title), why && why !== title ? h("span.why", why) : null),
+      h("div.lead", h("h3", isNeed ? title : h("a", { href: `#/task/${tid}` }, title)), why && why !== title ? h("span.why", why) : null),
       h("span.aux", r.risk === "wide" ? h("span.risk-wide", RISK.wide) : null, isNeed ? null : h("span.id", `#${tid}`),
         h("span.when", r.updated_at ? ago(r.updated_at) : "")),
       h("div.actions", btns),
@@ -317,10 +315,22 @@
   // ---- the board (#22, option C "Lanes", the operator's pick 22 Dec): Needs you · Running · Up next · Closed today ----
   const RUN_ST = ["running", "planning"], STUCK_ST = ["failed", "stuck", "blocked"], NEXT_ST = ["inbox", "ready", "queued", "approved"];
   const LANES = [["needs", "Needs you"], ["run", "Running"], ["next", "Up next"], ["done", "Closed today", "Closed"]];  // [key, name, phone tab]
-  const NEXT_MAX = 8, DONE_MAX = 10;
+  const NEXT_MAX = 8, DONE_MAX = 10, OLD_STEP = 20;
+  const CLOSED_ST = ["done", "dropped"];
+  const closedAt = (t) => t.finished_at || t.updated_at || 0;  // q drop sets no finished_at
+  // the account a task runs on, when it is signed out: the task waits for a login (#35: the Tasks page said so)
+  function deadAccount(t) {
+    const name = t.session_account || t.account;
+    const a = name && S ? (S.accounts || []).find(x => x.name === name) : null;
+    return a && a.credential && a.credential.dead ? a : null;
+  }
+  const isStuck = (t) => STUCK_ST.includes(t.status) || (RUN_ST.includes(t.status) && !!deadAccount(t));
+  // who a parked task waits for, when it isn't the operator (needs_view.waiting)
+  const waitingOn = (t) => (((S && S.needs_view.waiting) || []).find(w => w.task === t.id) || {}).who || null;
   // the lanes list the newest first, by the time on the card (#30)
   const newest = (f) => (a, b) => (f(b) || 0) - (f(a) || 0);
   const phone = () => window.matchMedia("(max-width: 720px)").matches;
+  const laneAll = {};  // the lanes opened past their cut ("and N more"), while the app is open
   let laneSel = "needs";
   try { laneSel = localStorage.getItem("varys.lane") || "needs"; } catch (e) { /* no storage: start on Needs you */ }
   if (!LANES.some(([k]) => k === laneSel)) laneSel = "needs";
@@ -376,12 +386,13 @@
   }
 
   function runCard(t) {
-    const stuck = STUCK_ST.includes(t.status);
-    return h("article.card.runcard" + (stuck ? ".stuck" : ""), { "data-id": String(t.id) },
-      h("div.cmeta", stuck ? h("span.dot.bad") : h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), prioChip(t), wsName(t),
+    const stuck = STUCK_ST.includes(t.status), dead = stuck ? null : deadAccount(t);
+    const line = stuck ? t.park_reason : dead ? `Waits for a login: account ${dead.name} is signed out` : t.progress;
+    return h("article.card.runcard" + (stuck || dead ? ".stuck" : ""), { "data-id": String(t.id), "data-task": String(t.id) },
+      h("div.cmeta", stuck || dead ? h("span.dot.bad") : h("span.mark.run", icon("spin")), h("span.id", `#${t.id}`), prioChip(t), wsName(t),
         h("span.grow"), h("span.when", runWhen(t, stuck))),
       h("a.ctitle", { href: `#/task/${t.id}` }, t.title),
-      (stuck ? t.park_reason : t.progress) ? h("p.cstep", stuck ? t.park_reason : t.progress) : null);
+      line ? h("p.cstep", line) : null);
   }
 
   // Up next: the dispatcher's line (t.pick); Move up and a drop set the operator's order with q line
@@ -398,8 +409,9 @@
   function nextCard(t, i) {
     // the short reason on the card; the whole rule (off-hours, order, priority) in its tooltip
     const after = (t.after || []).map(x => `#${x.id}`).join(" and ");
-    const why = t.held ? "On hold" : after ? `Starts after ${after} stops` : t.sched_wait ? "Waits for off-hours, or Run now" : "Starts when there's room";
-    const c = h("article.card.nextcard", { "data-id": String(t.id), draggable: t.held ? null : "true" },
+    const dead = t.status === "ready" ? deadAccount(t) : null;
+    const why = dead ? `Waits for a login: account ${dead.name} is signed out` : t.held ? "On hold" : after ? `Starts after ${after} stops` : t.sched_wait ? "Waits for off-hours, or Run now" : "Starts when there's room";
+    const c = h("article.card.nextcard", { "data-id": String(t.id), "data-task": String(t.id), draggable: t.held ? null : "true" },
       h("div.cmeta", h("span.place", String(i + 1)), h("span.id", `#${t.id}`), prioChip(t), wsName(t)),
       h("a.ctitle", { href: `#/task/${t.id}` }, t.title),
       h("p.cstep", { title: t.sched_why || null }, why),
@@ -416,17 +428,70 @@
     return c;
   }
 
+  // an open task that is in no other lane: parked on someone else's answer, or kept for later. At the end of Up next, with
+  // no place number, because the queue doesn't start it (#35)
+  function quietCard(t) {
+    const who = waitingOn(t);
+    const why = who ? `Waits for ${who} to answer` : String(t.park_reason || "").split("\n").find(x => x.trim()) || (t.status === "parked" ? "Parked" : cap(t.status.replace(/_/g, " ")));
+    return h("article.card.quietcard", { "data-id": String(t.id), "data-task": String(t.id) },
+      h("div.cmeta", h("span.id", `#${t.id}`), prioChip(t), wsName(t), h("span.grow"), h("span.when", ago(t.updated_at))),
+      h("a.ctitle", { href: `#/task/${t.id}` }, t.title), h("p.cstep", why));
+  }
+
   // Closed today, newest first (#30): the unseen ones (a dot) and the seen ones (a check) in one list
-  function closedLines(away, closed) {
+  function closedLines(away, closed, max) {
     const awayIds = new Set(away.map(i => i.id));
-    const items = [...away, ...closed.slice(0, Math.max(0, DONE_MAX - away.length))].sort(newest(i => i.finished_at));
+    const items = [...away, ...closed.slice(0, Math.max(0, max - away.length))].sort(newest(closedAt));
     return items.map(i => awayIds.has(i.id)
-      ? h("div.line", h("span.mark.done"), h("span.id", `#${i.id}`),
+      ? h("div.line", { "data-task": String(i.id) }, h("span.mark.done"), h("span.id", `#${i.id}`),
         h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title), i.outcome ? h("span.o", i.outcome) : null),
         h("span.when", i.finished_at ? clock(i.finished_at) : ""))
-      : h("div.line", h("span.mark.closed", icon("check")),
-        h("span.id", `#${i.id}`), h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title)),
-        h("span.when", i.finished_at ? clock(i.finished_at) : "")));
+      : closedLine(i, clock));
+  }
+  function closedLine(i, time) {
+    return h("div.line", { "data-task": String(i.id) }, h("span.mark.closed", icon("check")),
+      h("span.id", `#${i.id}`), h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title), i.status === "dropped" ? h("span.o", "Dropped") : null),
+      h("span.when", closedAt(i) ? time(closedAt(i)) : ""));
+  }
+
+  // ---- the closed tasks from before today (#35): GET /api/archive, the latest 500, read when Earlier or the search first
+  // needs them and again when the counts in /api/state say something else closed ----
+  const OLD = { tasks: null, sig: "", err: "", busy: false, open: false, shown: OLD_STEP };
+  const oldSig = () => JSON.stringify((S && S.archive) || {});
+  async function readOld() {
+    if (OLD.busy || (OLD.tasks && OLD.sig === oldSig())) return;
+    OLD.busy = true;
+    const sig = oldSig();
+    try { OLD.tasks = (await api("/api/archive")).tasks; OLD.sig = sig; OLD.err = ""; }
+    catch (e) { OLD.err = e.message; }
+    OLD.busy = false;
+    drawBody();
+  }
+  const oldCapped = () => !!OLD.tasks && OLD.tasks.length >= 500;
+  // Earlier, at the end of Closed today: folded, a count; open, by day, 20 at a time
+  function olderBlock(day0, shownIds) {
+    const inLane = [...shownIds.values()].filter(t => t < day0).length;  // finished before today, unseen: already in the lane
+    const n = ((S.archive || {}).before_today || 0) - inLane;
+    if (n <= 0) return null;
+    const flip = (open) => () => { OLD.open = open; OLD.shown = OLD_STEP; drawBody(); if (open) readOld(); };
+    if (!OLD.open) return h("button.lanemore.laneearlier", { type: "button", "aria-expanded": "false", onclick: flip(true) }, icon("down"), `Earlier: ${n} more`);
+    const hide = h("button.lanemore", { type: "button", "aria-expanded": "true", onclick: flip(false) }, icon("up"), "Hide earlier");
+    if (!OLD.tasks) return h("div.older", h("p.lanequiet", OLD.err ? `Couldn't read the older tasks: ${OLD.err}` : "Reading the older tasks…"), hide);
+    const y0 = new Date(day0 * 1000); y0.setDate(y0.getDate() - 1);
+    const w0 = new Date(day0 * 1000); w0.setDate(w0.getDate() - 7);
+    const pile = (t) => (t.finished_at >= y0 / 1000 ? "Yesterday" : t.finished_at >= w0 / 1000 ? "Past 7 days" : "Earlier");
+    const day = (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+    const all = OLD.tasks.filter(t => t.finished_at < day0 && !shownIds.has(t.id));
+    const out = []; let last = "";
+    for (const t of all.slice(0, OLD.shown)) {
+      const p = pile(t);
+      if (p !== last) out.push(h("h3.laneday", last = p));
+      out.push(closedLine(t, p === "Yesterday" ? clock : day));
+    }
+    const left = all.length - OLD.shown;
+    if (left > 0) out.push(h("button.lanemore", { type: "button", onclick: () => { OLD.shown += OLD_STEP; drawBody(); } }, icon("down"), `Show ${Math.min(left, OLD_STEP)} more`));
+    else if (oldCapped()) out.push(h("p.lanequiet", "Only the latest 500 closed tasks are listed."));
+    return h("div.older", out, hide);
   }
 
   function board(rows, keepOpen) {
@@ -434,14 +499,17 @@
     const needIds = new Set(rows.map(r => r.task).filter(x => x != null));
     const needs = rows.slice().sort(newest(r => r.updated_at));  // the server's order (priority first) stays for q needs and Slack
     const running = tasks.filter(t => STUCK_ST.includes(t.status) || RUN_ST.includes(t.status)).sort(newest(runTime));
+    const nStuck = running.filter(isStuck).length;
     // Up next keeps the run line on purpose: the dispatcher's order, which Move up and a drop set; its numbers are places
     const next = tasks.filter(t => NEXT_ST.includes(t.status) && !needIds.has(t.id))
       .sort((a, b) => (!!a.held - !!b.held) || ((a.pick ?? 1e9) - (b.pick ?? 1e9)) || (a.id - b.id));
+    const inLane = new Set([...needIds, ...running.map(t => t.id), ...next.map(t => t.id)]);
+    const quietOnes = tasks.filter(t => !CLOSED_ST.includes(t.status) && !inLane.has(t.id)).sort(newest(t => t.updated_at));
     const away = S.away.items || [];
     const awayIds = new Set(away.map(i => i.id));
     const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-    const closed = tasks.filter(t => t.status === "done" && !awayIds.has(t.id) && (t.finished_at || 0) >= day0.getTime() / 1000)
-      .sort((a, b) => (b.finished_at || 0) - (a.finished_at || 0));
+    const closed = tasks.filter(t => CLOSED_ST.includes(t.status) && !awayIds.has(t.id) && closedAt(t) >= day0.getTime() / 1000)
+      .sort(newest(closedAt));
     const nClosed = away.length + closed.length;
 
     let seen = null;
@@ -453,15 +521,24 @@
         catch (e) { seen.disabled = false; toast(e.message); }
       });
     }
-    const more = (n, label) => (n > 0 ? h("a.lanemore", { href: "#/tasks" }, `and ${n} more ${label}`) : null);
+    // "and N more": the rest of the lane, opened in place (#35)
+    const more = (k, n, label) => (n > 0 ? h("button.lanemore", { type: "button", "aria-expanded": String(!!laneAll[k]), onclick: () => { laneAll[k] = !laneAll[k]; drawBody(); } },
+      laneAll[k] ? "Show fewer" : `and ${n} more ${label}`) : null);
+    const upTo = (k, max) => (laneAll[k] ? Infinity : max);
+    const doneMax = upTo("done", DONE_MAX);
+    const doneShown = new Map([...away, ...closed].map(i => [i.id, closedAt(i)]));
+    const older = olderBlock(day0.getTime() / 1000, doneShown);
     const quiet = (txt) => h("p.lanequiet", txt);
-    const counts = { needs: rows.length, run: running.length, next: next.length, done: nClosed };
+    const counts = { needs: rows.length, run: running.length, next: next.length + quietOnes.length, done: nClosed };
     const body = {
       needs: rows.length ? h("div.list.docket", needs.map(r => keepOpen.get(r.key) || docketRow(r))) : cleared(),
       run: running.length ? h("div.cards", running.map(runCard)) : quiet("Nothing is running."),
-      next: next.length ? h("div.cards", next.slice(0, NEXT_MAX).map(nextCard), more(next.length - NEXT_MAX, "in line")) : quiet("Nothing waits to start."),
-      done: nClosed ? h("div.list.closed", closedLines(away, closed), more(nClosed - DONE_MAX, "closed today")) : quiet("Nothing closed yet today."),
+      next: counts.next ? h("div.cards", next.slice(0, upTo("next", NEXT_MAX)).map(nextCard), more("next", next.length - NEXT_MAX, "in line"), quietOnes.map(quietCard))
+        : quiet("Nothing waits to start."),
+      done: h("div.list.closed", nClosed ? closedLines(away, closed, doneMax) : quiet("Nothing closed yet today."),
+        more("done", closed.length - Math.max(0, DONE_MAX - away.length), "closed today"), older),
     };
+    const extra = { done: seen, run: nStuck ? h("span.lanestuck", `${nStuck} stuck`) : null };
     const b = h("div.board", { "data-show": laneSel });
     const tabs = h("div.lanetabs", { role: "tablist", "aria-label": "Lanes" }, LANES.map(([k, label, short]) =>
       h("button.lanetab.lt-" + k, { type: "button", role: "tab", "aria-selected": String(k === laneSel), onclick: (e) => {
@@ -470,7 +547,7 @@
         tabs.querySelectorAll("[role=tab]").forEach(x => x.setAttribute("aria-selected", String(x === e.currentTarget)));
       } }, h("span.lanedot"), short || label, h("span.n", String(counts[k])))));
     b.append(...LANES.map(([k, label]) => h(`section.lane.lane-${k}`, { "aria-label": label },
-      laneHead(k, label, counts[k], k === "done" ? seen : null), body[k])));
+      laneHead(k, label, counts[k], extra[k]), body[k])));
     return [tabs, b];
   }
 
@@ -484,7 +561,7 @@
   let route = { page: "docket", arg: null };
   const pages = {};  // key -> { title, render(main, arg), state?(S) }: filled by page-*.js through V.page()
   // the retired pages' addresses (old notifications, bookmarks, /m#…): #task-12, #needs, #chat, #kb, #lists…
-  const OLDHASH = { call: "call", needs: "", queue: "tasks", kb: "people", docs: "people/docs", schedule: "settings/schedule", pins: "home/pins" };
+  const OLDHASH = { call: "call", needs: "", queue: "", tasks: "", kb: "people", docs: "people/docs", schedule: "settings/schedule", pins: "home/pins" };
   function legacy() {
     const m = location.hash.match(/^#(?!\/)([a-z]+)(?:-(\d+))?$/);
     if (!m) return;
@@ -493,12 +570,26 @@
   }
   function parseRoute() {
     legacy();
+    if (/^#\/tasks(\/|$)/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search + "#/");  // the Tasks page is the Docket now (#35)
     const [page, ...rest] = (location.hash.replace(/^#\/?/, "") || "docket").split("/");
     return { page: page || "docket", arg: rest.length ? decodeURIComponent(rest.join("/")) : null };
   }
   function go() {
+    const from = route.page;
     route = parseRoute();
+    closing = false;
     const main = $("#main");
+    if (paneRoute()) {  // a task opened from the board: beside it, the board stays as it is
+      if (!onBoard()) { main.className = "page"; main.removeAttribute("style"); main.replaceChildren(); }
+      document.title = "Task · Varys";
+      showPane(); render();
+      return;
+    }
+    const wasPane = hidePane();
+    if (route.page === "docket" && wasPane && onBoard()) {  // the panel closed: the board is where it was
+      document.title = "Varys"; render(); focusCard(wasPane);
+      return;
+    }
     main.className = "page"; main.removeAttribute("style");  // a page's own classes don't leak into the next
     renderNav();
     const pg = pages[route.page];
@@ -508,34 +599,160 @@
     else if (pg) { main.replaceChildren(); pg.render(main, route.arg); }
     else main.replaceChildren(h("div.pagehead", h("h1", cap(route.page))), h("p.loading", "There is no such page here."),
       h("a.btn", { href: "#/" }, "Back to the docket"));
-    $(".panel").scrollTop = 0; window.scrollTo(0, 0);
+    // back from a task opened off the board: the same lane, at the same place
+    const at = route.page === "docket" && from === "task" && boardAt ? boardAt : { panel: 0, win: 0 };
+    if (route.page !== "task") boardAt = null;
+    $(".panel").scrollTop = at.panel; window.scrollTo(0, at.win);
+  }
+
+  // ---- a task opened from the board (#35, option A): a panel over the board from 1000 px, the full page below that ----
+  // The history entry carries {board: true}. A link from Slack, chat or a notification has no mark and opens the full page.
+  // The panel lives outside #main, so a redraw of the board never touches it.
+  const WIDE = window.matchMedia("(min-width: 1000px)");
+  const PANE_PAGE = "task";
+  let boardAt = null, closing = false;
+  const fromBoard = () => !!(history.state && history.state.board);
+  const paneRoute = () => route.page === PANE_PAGE && fromBoard() && WIDE.matches;
+  const onBoard = () => !!(D && D.head.isConnected);
+  const pane = h("aside.taskpane", { hidden: true, tabindex: "-1" },
+    h("div.taskpane-bar", h("span.id"), h("span.grow"),
+      h("button.btn.text", { type: "button", onclick: () => { history.replaceState(null, "", location.href); go(); } }, "Open full page"),
+      h("button.btn.text", { type: "button", onclick: () => closePane() }, "Close", h("kbd", "Esc"))),
+    h("div.taskpane-body"));
+  const paneBody = pane.lastChild;
+  const paneOpen = () => !pane.hidden;
+  // words typed in the panel and not sent yet
+  const paneWords = () => paneOpen() && [...pane.querySelectorAll("textarea, input[type=text]")].some(x => x.value.trim());
+  function showPane() {
+    const id = String(parseInt(route.arg, 10)), fresh = !paneOpen() || pane.dataset.id !== id;
+    pane.dataset.id = id;
+    pane.setAttribute("aria-label", `Task #${id}`);
+    pane.querySelector(".id").textContent = `#${id}`;
+    pane.hidden = false;
+    pages[PANE_PAGE].render(paneBody, route.arg);
+    paneBody.scrollTop = 0;
+    if (fresh) pane.focus({ preventScroll: true });
+  }
+  // -> the id of the task it showed, or null when it was closed already
+  function hidePane() {
+    if (!paneOpen()) return null;
+    pane.hidden = true; paneBody.replaceChildren();
+    return pane.dataset.id;
+  }
+  function closePane() {
+    if (!paneOpen() || closing) return;  // a second Esc before the browser went back must not go back twice
+    closing = true; history.back();
+  }
+  function focusCard(id) {
+    const a = document.querySelector(`#main [data-task="${id}"]`);
+    const t = a && (a.matches("a") ? a : a.querySelector("a[href]"));
+    if (t) t.focus({ preventScroll: true });
+  }
+  const goBoard = (hash, replace) => { history[replace ? "replaceState" : "pushState"]({ board: true }, "", hash); go(); };
+  function openTask(id) {
+    const swap = paneOpen();
+    if (swap && pane.dataset.id === String(id)) return;
+    if (swap && paneWords()) { toast(`Your words on #${pane.dataset.id} aren't sent yet. Send or clear them first.`); return; }
+    keepRows();
+    if (!swap) boardAt = { panel: $(".panel").scrollTop, win: window.scrollY };
+    goBoard(`#/task/${id}`, swap);
+  }
+  // one handler for every card and line of the board: a tap anywhere opens its task, except on what does something else
+  let downAt = null;
+  const plainClick = (e) => !e.defaultPrevented && e.button === 0 && !(e.ctrlKey || e.metaKey || e.shiftKey || e.altKey);
+  document.addEventListener("pointerdown", e => { downAt = { x: e.clientX, y: e.clientY }; }, true);
+  $("#main").addEventListener("click", e => {
+    const card = e.target.closest("[data-task]");
+    if (!card || !onBoard() || !plainClick(e)) return;
+    if (e.target.closest("button, textarea, input, select, label, summary, .words, .detail")) return;
+    const a = e.target.closest("a[href]"), id = card.dataset.task;
+    if (a && a.getAttribute("href") !== `#/task/${id}`) return;
+    if (e.detail && downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) { if (a) e.preventDefault(); return; }  // a drag or a swipe
+    const sel = getSelection();
+    if (!a && sel && !sel.isCollapsed && sel.containsNode(card, true)) return;  // words were selected
+    e.preventDefault();
+    openTask(id);
+  });
+  // a link inside a task opened from the board (its tabs, its files) keeps the mark and adds no Back step
+  document.addEventListener("click", e => {
+    const a = e.target.closest && e.target.closest("a[href]");
+    if (!a || route.page !== PANE_PAGE || !fromBoard() || !plainClick(e) || !a.closest(".task-page")) return;
+    const m = a.getAttribute("href").match(/^#\/task\/(\d+)(\/|$)/);
+    if (!m || m[1] !== String(parseInt(route.arg, 10))) return;
+    e.preventDefault(); goBoard(a.getAttribute("href"), true);
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.defaultPrevented || !paneOpen()) return;
+    const el = document.activeElement;
+    if (paneWords() || (el && /^(TEXTAREA|INPUT)$/.test(el.tagName) && el.value.trim())) return;
+    closePane();
+  });
+  // the window crossed 1000 px with a task open from the board: the panel becomes the page, or the page the panel
+  WIDE.addEventListener("change", () => {
+    if (route.page === PANE_PAGE && fromBoard() && ![...document.querySelectorAll(".task-page textarea")].some(x => x.value.trim())) go();
+  });
+  $(".shell").append(pane);
+
+  // ---- the docket: the head, the tools (the search box is kept, so a redraw never takes the cursor out of it), the body ----
+  let D = null;       // { head, tools, input, body }
+  const FIND = { q: "" };
+  function mountDocket(main) {
+    const input = h("input.docket-q", { type: "search", placeholder: "Find a task, finished ones too", "aria-label": "Find a task, finished ones too", autocomplete: "off" });
+    input.value = FIND.q;
+    input.addEventListener("focus", readOld);
+    input.addEventListener("input", () => { FIND.q = input.value; drawBody(); readOld(); });
+    input.addEventListener("keydown", e => {
+      if (e.key === "Escape" && input.value) { e.preventDefault(); input.value = FIND.q = ""; drawBody(); }
+    });
+    D = { input, head: h("div.docket-head"), body: h("div.docket-body"), tools: h("div.docket-tools",
+      h("label.docket-find", icon("search"), input),
+      h("a.btn.docket-new", { href: "#/chat", title: "Tell Varys what you want done; it makes the task", "aria-label": "New task" }, icon("plus"), h("span", "New task"))) };
+    main.replaceChildren(D.head, D.tools, D.body);
+  }
+  // the rows whose words box or details are open: put back as they were when the lanes are drawn again, also after a search
+  // or a task's full page took their place, so half-typed words aren't lost
+  const KEPT = new Map();
+  function keepRows() {
+    if (onBoard()) D.body.querySelectorAll(".row").forEach(r => { if (r.querySelector(".words textarea, .detail")) KEPT.set(r.dataset.key, r); });
+  }
+  // the lanes, or the search's matches while the box holds words
+  function drawBody() {
+    if (!S || !onBoard()) return;
+    keepRows();
+    const words = FIND.q.trim();
+    if (words && window.V.findTasks) {
+      D.body.replaceChildren(...window.V.findTasks(S, OLD.tasks, words, { reading: !OLD.tasks && !OLD.err, err: OLD.err, capped: oldCapped() }));
+    } else {
+      D.body.replaceChildren(...board(S.needs_view.rows, KEPT));
+      KEPT.clear();
+    }
+    const id = paneOpen() ? pane.dataset.id : null;
+    D.body.querySelectorAll("[data-task]").forEach(c => c.classList.toggle("shown", c.dataset.task === id));
   }
 
   function render() {
     renderNav(); renderStatus();
-    if (route.page !== "docket") { const pg = pages[route.page]; if (pg && pg.state && S) pg.state(S); return; }
+    if (route.page !== "docket") { const pg = pages[route.page]; if (pg && pg.state && S) pg.state(S); if (!paneRoute()) return; }
     const main = $("#main");
     main.classList.add("docketpage");  // the board takes the panel's width
     if (!S) {
       main.replaceChildren(h("p.loading", offline ? "Can't reach Varys on this computer. Trying again…" : "Reading the docket…"));
       return;
     }
-    const rows = S.needs_view.rows;
-    // keep a row whose words box or details are open, while the rest redraws
-    const keepOpen = new Map();
-    main.querySelectorAll(".row").forEach(r => { if (r.querySelector(".words textarea, .detail")) keepOpen.set(r.dataset.key, r); });
+    if (!onBoard()) mountDocket(main);
+    if ((FIND.q.trim() || OLD.open) && !offline) readOld();
     const d = new Date();
     const date = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }) + ", " +
       d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-    main.replaceChildren(...[
+    D.head.replaceChildren(...[
       h("div.pagehead", h("h1", "Docket"), h("span.date", date)),
       offline ? h("div.banner", { role: "status" }, h("span.dot.bad"), h("span.grow", h("b", "This page can't reach Varys. "),
         `Last heard from at ${new Date(lastOk).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}. What you see is from then.`),
         h("button.btn", { type: "button", onclick: refresh }, "Try now")) : null,
       band(),
       window.V.phone ? window.V.phone.setupCard() : null,
-      S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null,
-      ...board(rows, keepOpen)].filter(Boolean));
+      S.credential_banner ? h("div.banner", h("span.dot.bad"), h("span.grow", String(S.credential_banner.text || S.credential_banner))) : null].filter(Boolean));
+    drawBody();
   }
 
   // ---- toast ----
@@ -562,7 +779,7 @@
 
   // ---- what page-*.js files use ----
   window.V = { h, icon, ICONS, api, b64u, unb64u, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
-    state: () => S, route: () => route,
+    state: () => S, route: () => route, deadAccount, waitingOn,
     page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
 
   window.addEventListener("hashchange", go);

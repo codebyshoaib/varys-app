@@ -1,5 +1,5 @@
-/* page-tasks.css: the tasks page (#/tasks) and a task's page (#/task/<id>). Tokens from tokens.css only, no hex values.
-   tasks-*: the list and what both share; task-*: one task. Signal yellow only where a decision waits on the operator. */
+/* page-tasks.css: the Docket's search results and a task's page (#/task/<id>). Tokens from tokens.css only, no hex values.
+   tasks-*: the results and what both share; task-*: one task. Signal yellow only where a decision waits on the operator. */
 
 /* ---------- shared: the state chip, quiet text ---------- */
 .tasks-state { display: inline-flex; align-items: center; gap: 7px; font: var(--type-meta); color: var(--ink-muted); white-space: nowrap; }
@@ -9,29 +9,7 @@
 .tasks-danger { color: var(--bad) !important; }
 .tasks-danger:hover { border-color: var(--bad) !important; }
 
-/* ---------- #/tasks ---------- */
-.tasks-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
-.tasks-intro { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.tasks-h { display: none; margin: 0; font: var(--type-morning); }
-.tasks-sum { margin: 0; font: var(--type-morning); }
-.tasks-tools { display: flex; align-items: center; gap: 8px; flex: 0 1 380px; min-width: 0; }
-.tasks-find { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: var(--control-h); padding: 0 8px;
-  border: 1px solid var(--hair-strong); border-radius: var(--radius-sm); color: var(--ink-faint); }
-.tasks-find:focus-within { border-color: var(--ink-muted); }
-.tasks-find svg.i { width: 13px; height: 13px; }
-.tasks-q { flex: 1; min-width: 0; border: 0; background: none; outline: none; font: var(--type-ui); color: var(--ink); padding: 0; }
-.tasks-q::placeholder { color: var(--ink-faint); }
-.tasks-q::-webkit-search-cancel-button { filter: grayscale(1); }
-.tasks-new svg.i { width: 13px; height: 13px; }
-
-.tasks-pills { display: flex; gap: 4px; flex-wrap: wrap; margin-top: -6px; }
-.tasks-pill { display: inline-flex; align-items: center; gap: 6px; height: var(--control-h); padding: 0 9px; border-radius: var(--radius-sm);
-  border: 1px solid var(--hair); background: none; color: var(--ink-muted); font: var(--type-ui); cursor: pointer; white-space: nowrap; }
-.tasks-pill .n { color: var(--ink-faint); font: var(--type-meta); }
-.tasks-pill:hover { background: var(--wash); color: var(--ink); }
-.tasks-pill[aria-pressed="true"] { background: var(--wash-strong); border-color: var(--hair-strong); color: var(--ink); font-weight: 600; }
-
-.tasks-body { display: flex; flex-direction: column; gap: 18px; }
+/* ---------- the Docket's search results ---------- */
 .tasks-group .sechead { min-height: 22px; }
 .tasks-gdot { width: 6px; height: 6px; border-radius: 50%; background: var(--done); flex: none; }
 .tasks-gdot.you { background: var(--signal); }
@@ -52,9 +30,7 @@
 .tasks-when { font: var(--type-meta); color: var(--ink-faint); text-align: right; white-space: nowrap; }
 .tasks-go { display: flex; color: var(--ink-faint); }
 .tasks-go svg.i { width: 13px; height: 13px; }
-.tasks-empty { padding: 14px 10px; border-bottom: 1px solid var(--hair); color: var(--ink-muted); font: var(--type-ui); }
 .tasks-foot { margin: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font: var(--type-meta); color: var(--ink-faint); }
-.tasks-foot .btn.text { color: var(--link); height: auto; padding: 2px 4px; }
 
 @media (max-width: 1100px) {
   .tasks-ln { grid-template-columns: 44px minmax(0, 1fr) 150px minmax(0, 160px) 48px 14px; }
@@ -65,11 +41,6 @@
   .tasks-dt { display: none; }
 }
 @media (max-width: 720px) {
-  .tasks-h { display: block; }
-  .tasks-sum { font: var(--type-meta); color: var(--ink-muted); }
-  .tasks-tools { flex: 1 1 100%; }
-  .tasks-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: -6px -14px 0; padding: 0 14px; }
-  .tasks-pills::-webkit-scrollbar { display: none; }
   .tasks-ln { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "id st when" "tt tt tt"; gap: 3px 10px; padding: 9px 14px; }
   .tasks-id { grid-area: id; } .tasks-st { grid-area: st; } .tasks-when { grid-area: when; } .tasks-tt { grid-area: tt; white-space: normal; }
   .tasks-go { display: none; }
@@ -298,8 +269,18 @@ a.task-chip:hover { border-color: var(--ink-faint); }
 .task-frame { display: block; width: 100%; height: 70vh; border: 0; background: var(--surface); }
 .task-img { display: block; max-width: 100%; height: auto; margin: 12px; }
 
+/* one column (the panel, a narrow window, a phone): what waits on you, then Sessions and Files, then the plan or the report,
+   then Details, Links and the Timeline. A long plan must not push Sessions and Files to the bottom (the operator, 23 Dec) */
+.task-main > * { order: 3; }
+.task-aside > .task-side { order: 4; }
+.task-main > :is(.task-dec, .task-stuck, .task-now), .task-aside > .task-side[data-side="what-happens-next"] { order: 1; }
+.task-aside > .task-side:is([data-side="sessions"], [data-side="files"]) { order: 2; }
+.taskpane .task-page[data-tab="overview"] .task-grid, .taskpane .task-page[data-tab="report"] .task-grid { display: flex; flex-direction: column; align-items: stretch; }
+.taskpane .task-page[data-tab="overview"] :is(.task-main, .task-aside), .taskpane .task-page[data-tab="report"] :is(.task-main, .task-aside) { display: contents; }
 @media (max-width: 1100px) {
   .task-grid { grid-template-columns: minmax(0, 1fr); }
+  .task-page[data-tab="overview"] .task-grid, .task-page[data-tab="report"] .task-grid { display: flex; flex-direction: column; align-items: stretch; }
+  .task-page[data-tab="overview"] :is(.task-main, .task-aside), .task-page[data-tab="report"] :is(.task-main, .task-aside) { display: contents; }
 }
 @media (max-width: 720px) {
   .task-headrow { flex-direction: column; }

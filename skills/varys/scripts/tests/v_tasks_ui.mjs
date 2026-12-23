@@ -2,9 +2,8 @@ import { realpathSync as _rp } from 'node:fs'; import { userInfo as _ui } from '
 { let h = process.env.HOME || '', sb = ''; try { h = _rp(h); } catch {} try { if (process.env.SANDBOX) sb = _rp(process.env.SANDBOX); } catch {}
   if (!sb || !(h + '/').startsWith(sb + '/') || h === _rp(_ui().homedir)) {
     console.error(`REFUSING to run ${process.argv[1]}: it writes fake logins under HOME (${h}). Run it in a sandbox: tests/sandbox.sh node ${process.argv[1]} (or tests/run-ui.sh <name>)`); process.exit(2); } }
-// v_tasks_ui.mjs — the new interface's Tasks page (/v#/tasks) and a task's page (/v#/task/<id>), desk and phone.
-// The list groups the sample's tasks by state (needs you, running, queued, finished), filters and searches them, and
-// each line opens its task. A task's page: a plan approved from its header, a question answered by one of its options,
+// v_tasks_ui.mjs — a task's page (/v#/task/<id>) and the Docket's search, desk and phone. #/tasks is gone (#35) and lands
+// on the Docket, whose search groups the matches by state (needs you, running, queued, closed). A task's page: a plan approved from its header, a question answered by one of its options,
 // a new task dropped (Drop asks twice), a finished task opened on its Report and approved as done, its Files tab showing
 // the task's page and its report with line numbers, and a running task's Session log (one header per session, the
 // brief folded, tool steps as rows) that grows while it is open; the box under it goes to Varys tagged with the task.
@@ -50,6 +49,9 @@ py(`con.execute("UPDATE tasks SET status='running', session='q12-photos', sessio
 con.commit()`);
 execFileSync('python3', [join(S, 'q'), 'park', 'Chrome is not connected in this session, so I cannot reach the upload page.', '--ask', 'How should I reach the upload page?',
   ...LONG_OPTS.flatMap(o => ['--option', o])], { env: { ...env, OPQ_ROLE: 'worker', OPQ_TASK: '12', OPQ_SESSION: 'q12-photos' }, encoding: 'utf8' });
+const pageDir = join(T, 'attendance-page');
+mkdirSync(pageDir); writeFileSync(join(pageDir, 'index.html'), '<!doctype html><title>Attendance</title><h1>Attendance</h1>');
+execFileSync('python3', [join(S, 'q'), 'page', pageDir, '--title', 'Attendance chart'], { env: { ...env, OPQ_ROLE: 'worker', OPQ_TASK: '10', OPQ_SESSION: 'q10-attend' }, encoding: 'utf8' });
 const WORK = '/srv/x/attendance';
 const iso = (agoMin) => new Date(Date.now() - agoMin * 60000).toISOString();
 const txDir = join(T, 'main', 'projects', WORK.replace(/[^A-Za-z0-9]/g, '-'));
@@ -106,20 +108,22 @@ try {
   p.on('pageerror', e => errors.push(String(e)));
   p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|EventSource|chat\/stream/.test(m.text())) errors.push(m.text()); });
   await p.goto(`http://localhost:${PORT}/v?theme=dark#/tasks`, { waitUntil: 'load' });
-  await p.waitForSelector('.tasks-ln');
+  await p.waitForSelector('.board');
 
-  // ---- the list ----
+  // ---- the Docket's search is the list of tasks now (#35): grouped by state, open and closed ----
   const groups = async () => p.$$eval('.tasks-group', gs => Object.fromEntries(gs.map(g => [g.dataset.group, [...g.querySelectorAll('.tasks-ln')].map(l => +l.dataset.id)])));
-  let g = await groups();
+  const find = async (words) => { await p.fill('.docket-q', words); await p.waitForTimeout(400); return groups(); };
+  check('the old address lands on the Docket', await p.evaluate(() => location.hash) === '#/', await p.evaluate(() => location.hash));
+  check('the nav marks Docket and has no Tasks', (await p.textContent('.navitem[aria-current="page"] .lbl')) === 'Docket' && !(await p.$('.navitem[href="#/tasks"]')));
+  let g = await find('#');  // every line has its #id, so this lists them all
   check('needs you holds the decisions', [1, 4, 5, 6].every(id => (g.needs || []).includes(id)), g);
   check('running holds #10', JSON.stringify(g.running) === '[10]', g.running);
   check('queued holds #11', (g.queued || []).includes(11), g.queued);
-  check('finished is one press away, not in All open', !g.finished, Object.keys(g));
+  check('closed holds #8', (g.finished || []).includes(8), g.finished);
   const l5 = await p.$eval('.tasks-ln[data-id="5"]', l => ({ href: l.getAttribute('href'), tag: (l.querySelector('.tag') || {}).textContent, title: l.querySelector('.tasks-tt').textContent }));
   check('a line links to its task', l5.href === '#/task/5', l5);
   check('a plan line says so on its tag', l5.tag === 'Plan to approve' && l5.title === 'Dashboard sidebar declutter', l5);
   check('a running line has a green state', await p.$eval('.tasks-ln[data-id="10"] .tasks-state', e => e.textContent === 'Running' && !!e.querySelector('.dot.run')));
-  check('the nav marks Tasks', (await p.textContent('.navitem[aria-current="page"] .lbl')) === 'Tasks');
   // Canvases: right after Lists, opens the Varys Canvas app in its own tab (the operator, 22 Dec, #23)
   const navOf = (pg) => pg.$$eval('.mainnav .navitem', as => as.map(a => ({ l: a.querySelector('.lbl').textContent, href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel') })));
   let nav = await navOf(p);
@@ -138,24 +142,17 @@ try {
     check('on the tailnet, Canvases opens /canvas/ in its own tab', tcv.href === '/canvas/' && tcv.target === '_blank', tcv);
     await tp.close();
   }
-  check('the summary counts open tasks', /^\d+ open/.test(await p.textContent('.tasks-sum')), await p.textContent('.tasks-sum'));
   await shot(p, 'desk-tasks-dark');
-  await p.fill('.tasks-q', 'urdu');
-  await until(async () => (await p.$$('.tasks-ln')).length === 1);
-  check('search finds by title', JSON.stringify(await p.$$eval('.tasks-ln', ls => ls.map(l => +l.dataset.id))) === '[9]', await p.$$eval('.tasks-ln', ls => ls.map(l => l.dataset.id)));
-  await p.fill('.tasks-q', 'zzz-nothing');
-  check('no match says so', /No task matches/.test(await p.textContent('.tasks-body')));
-  await p.fill('.tasks-q', '');
-  await p.click('.tasks-pill:has-text("Running")');
-  g = await groups();
-  check('the Running filter shows only running', JSON.stringify(g) === '{"running":[10]}', g);
-  await p.click('.tasks-pill:has-text("Finished")');
-  g = await groups();
-  check('the Finished filter shows #8', (g.finished || []).includes(8) && Object.keys(g).length === 1, g);
-  await p.click('.tasks-pill:has-text("All open")');
+  g = await find('urdu');
+  check('search finds by title', JSON.stringify(Object.values(g).flat()) === '[9]', g);
+  check('the foot counts the matches', /1 task matches/.test(await p.textContent('.tasks-foot')), await p.textContent('.tasks-foot'));
+  await find('zzz-nothing');
+  check('no match says so', /No task matches/.test(await p.textContent('.docket-body')));
+  await p.fill('.docket-q', '');
+  await p.waitForSelector('.board');
 
-  // ---- a plan: open it from its line, approve it from the header ----
-  await p.click('.tasks-ln[data-id="5"]');
+  // ---- a plan: its full page, approved from the header (the panel over the board: v_lanes_ui) ----
+  await p.goto(`http://localhost:${PORT}/v#/task/5`);
   await p.waitForSelector('.task-title');
   check('the task page has its title', (await p.textContent('.task-title')) === 'Dashboard sidebar declutter');
   check('the hash is #/task/5', await p.evaluate(() => location.hash) === '#/task/5');
@@ -289,6 +286,40 @@ try {
   appendFileSync(work, JSON.stringify(txRow('work-10', 99, ['said', 0, 'WORKER-NEW: the three primaries were closed for a local holiday.'])) + '\n');
   await until(async () => /WORKER-NEW/.test(await p.textContent('.task-log')), 10000);
   check('a new line arrives while it is open', /WORKER-NEW/.test(await p.textContent('.task-log')));
+  // the same log beside the board (#35): following the end scrolls the panel, not the board behind it
+  {
+    const b = await ctx.newPage();
+    b.on('pageerror', e => errors.push(String(e)));
+    await b.setViewportSize({ width: 1200, height: 420 });
+    await b.goto(`http://localhost:${PORT}/v#/`, { waitUntil: 'load' });
+    await b.click('.lane-run .card[data-task="10"] .cstep');
+    await b.click('.taskpane .task-tab:has-text("Session log")');
+    await b.waitForSelector('.taskpane .task-sesshd');
+    const at = () => b.evaluate(() => { const e = document.querySelector('.taskpane-body'); return { top: e.scrollTop, gap: e.scrollHeight - e.clientHeight - e.scrollTop, board: document.querySelector('.panel').scrollTop }; });
+    await until(async () => (await at()).gap < 3 && (await at()).top > 0);
+    const a0 = await at();
+    appendFileSync(work, JSON.stringify(txRow('work-10', 100, ['said', 0, 'WORKER-PANEL: a line that arrives in the panel. '.repeat(12)])) + '\n');
+    await until(async () => /WORKER-PANEL/.test(await b.textContent('.taskpane .task-log')), 10000);
+    await b.waitForTimeout(200);
+    const a1 = await at();
+    check('the log in the panel follows its end; the board stays put', a0.top > 0 && a1.top > a0.top && a1.gap < 3 && a1.board === a0.board, { a0, a1 });
+    await b.$eval('.taskpane-body', e => { e.scrollTop = 0; });
+    await until(async () => /Paused/.test(await b.textContent('.taskpane .task-follow')));
+    check('scrolling up in the panel pauses it', /Paused/.test(await b.textContent('.taskpane .task-follow')));
+    await b.reload({ waitUntil: 'load' });
+    await b.waitForSelector('.taskpane .task-sesshd');
+    await b.waitForSelector('.board');  // drawn once /api/state is read, after the panel perhaps
+    check('a reload keeps the panel over the board', await b.isVisible('.board') && await b.evaluate(() => location.hash) === '#/task/10/log');
+    await b.setViewportSize({ width: 900, height: 700 });
+    await b.waitForSelector('#main .task-sesshd');
+    check('under 1000 px the task takes the page', !(await b.isVisible('.taskpane')) && !(await b.$('.board')));
+    await b.setViewportSize({ width: 1200, height: 700 });
+    await b.waitForSelector('.taskpane .task-sesshd');
+    await b.goBack();
+    await b.waitForSelector('.taskpane', { state: 'hidden' });
+    check('… and back over 1000 px it is the panel again; Back closes it', await b.isVisible('.board'));
+    await b.close();
+  }
   await p.fill('.task-say textarea', 'Also cover Northvale, please.');
   await p.click('.task-say button[type="submit"]');
   await until(() => py(`print(any("Also cover Northvale" in (e["text"] or "") for e in con.execute("SELECT text FROM events WHERE task_id=10 AND kind='to-godfather'")))`) === 'True');
@@ -296,14 +327,36 @@ try {
   await p.click('.task-tab:has-text("Overview")');
   await p.waitForSelector('.task-now');
   check('Overview says what it is doing now', /checking holidays/.test(await p.textContent('.task-now')));
-  // the side: Sessions and Details first, then Links, the timeline last, newest step at the top (#17, the operator, 22 Dec)
+  // the side: Sessions and Files first, then Details and Links, the timeline last, newest step at the top (the operator, 22 and 23 Dec)
   const aside = await p.evaluate(async () => ({
     heads: [...document.querySelectorAll('.task-aside .task-sh')].map(h => h.textContent),
     shown: [...document.querySelectorAll('.task-aside .task-tl li .task-tlx > span:first-child')].map(s => s.textContent),
     api: ((await (await fetch('/api/task/10')).json()).timeline.entries).map(e => e.title),
   }));
-  check('the side reads Sessions, Details, Links, then Timeline', JSON.stringify(aside.heads.filter(x => x !== 'Links')) === '["Sessions","Details","Timeline"]'
-    && (!aside.heads.includes('Links') || aside.heads.indexOf('Links') === 2), aside.heads);
+  check('the side reads Sessions, Files, Details, Links, then Timeline', aside.heads.join() === ['Sessions', 'Files', 'Details', 'Links', 'Timeline'].filter(x => aside.heads.includes(x)).join()
+    && ['Sessions', 'Files', 'Details', 'Timeline'].every(x => aside.heads.includes(x)), aside.heads);
+  // the same order in the panel and in one column: Sessions and Files come before the long texts, by where they are on the screen
+  const flow = async (pg, root) => pg.evaluate((root) => [...document.querySelectorAll(`${root} .task-grid :is(.task-now, .task-dec, .task-side, .task-saywrap, .task-doc, .sec)`)]
+    .map(e => ({ n: e.matches('.task-side, .sec') ? e.querySelector('.task-sh, h2').textContent : e.className.split(' ')[0], y: e.getBoundingClientRect().top })).sort((a, b) => a.y - b.y).map(x => x.n), root);
+  const inOrder = (got, want) => want.every(x => got.includes(x)) && JSON.stringify(got.filter(x => want.includes(x))) === JSON.stringify(want);
+  {
+    const b = await ctx.newPage();
+    await b.goto(`http://localhost:${PORT}/v#/`, { waitUntil: 'load' });
+    await b.click('.lane-run .card[data-task="10"] .cstep');
+    await b.waitForSelector('.taskpane .task-side[data-side="sessions"]');
+    const f = await flow(b, '.taskpane');
+    check('the panel: now, Sessions, Files, the box, Details, Timeline', inOrder(f, ['task-now', 'Sessions', 'Files', 'task-saywrap', 'Details', 'Timeline']), f);
+    check('a long answer stays inside its card on the board', await b.$$eval('.lane-needs .row', rs => rs.every(r => [...r.querySelectorAll('.btn')].every(x => x.getBoundingClientRect().right <= r.getBoundingClientRect().right - 4))));
+    await shot(b, 'desk-panel-overview-dark');
+    await b.goto('about:blank');
+    await b.goto(`http://localhost:${PORT}/v#/task/6/report`, { waitUntil: 'load' });
+    await b.waitForSelector('.task-doc');
+    check('Files shows a page by its title', /Home mockups/.test(await b.textContent('.task-side[data-side="files"]')), await b.textContent('.task-side[data-side="files"]'));
+    await b.setViewportSize({ width: 390, height: 844 });
+    const r = await flow(b, '#main');
+    check('one column, a report: Files before the report, the Timeline last', inOrder(r, ['Files', 'task-doc', 'Timeline']), r);
+    await b.close();
+  }
   check('the timeline shows the newest step first', aside.shown.length >= 2 && JSON.stringify(aside.shown) === JSON.stringify(aside.api.slice().reverse()), aside);
   await shot(p, 'desk-task-overview-dark');
   check('a missing task says so', await (async () => { await p.goto(`http://localhost:${PORT}/v#/task/999`); return until(async () => /no task #999/i.test(await p.textContent('#main'))); })());
@@ -311,8 +364,8 @@ try {
   // light theme screenshots
   if (SHOTS) {
     const lp = await ctx.newPage();
-    await lp.goto(`http://localhost:${PORT}/v?theme=light#/tasks`, { waitUntil: 'load' }); await lp.waitForSelector('.tasks-ln');
-    await shot(lp, 'desk-tasks-light');
+    await lp.goto(`http://localhost:${PORT}/v?theme=light#/`, { waitUntil: 'load' }); await lp.waitForSelector('.board');
+    await shot(lp, 'desk-docket-light');
     await lp.goto(`http://localhost:${PORT}/v?theme=light#/task/10/log`); await lp.waitForSelector('.task-sesshd');
     await shot(lp, 'desk-task-log-light');
     await lp.goto(`http://localhost:${PORT}/v?theme=light#/task/2`); await lp.waitForSelector('.task-dec');
@@ -327,7 +380,7 @@ try {
   const m = await mctx.newPage();
   const merr = [];
   m.on('pageerror', e => merr.push(String(e)));
-  for (const [hash, sel, name] of [['#/tasks', '.tasks-ln', 'phone-tasks-dark'], ['#/task/2', '.task-dec', 'phone-task-parked-dark'],
+  for (const [hash, sel, name] of [['#/tasks', '.board', 'phone-docket-dark'], ['#/task/2', '.task-dec', 'phone-task-parked-dark'],
     ['#/task/10/log', '.task-sesshd', 'phone-task-log-dark'], ['#/task/6', '.task-doc', 'phone-task-report-dark'], ['#/task/6/files', '.task-fitem', 'phone-task-files-dark'], ['#/task/12', '.task-dec', 'phone-task-question-long-dark']]) {
     await m.goto(`http://localhost:${PORT}/v?theme=dark${hash}`, { waitUntil: 'load' });
     await m.waitForSelector(sel);
