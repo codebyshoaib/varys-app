@@ -277,7 +277,7 @@ def look(con, ts: float) -> list[str]:
     since, seen = st.get("since", ts), st.get("seen", {})
     st.update(start=start, since=since, seen=seen)
     opq.kv_set(con, "mail_state", json.dumps(st))  # before the read: an outage now must not move the starting point later
-    query = "{" + " ".join(f"from:{w}" for w in dict.fromkeys(w for _, w in watch)) + "}" + f" after:{int(since - OVERLAP)} -in:trash"
+    query = "{" + " ".join(f"from:{w}" for w in dict.fromkeys(w for _, w in watch)) + "}" + f" after:{int(since - OVERLAP)} -in:trash -in:sent -in:drafts"
     found, more = ids(query, PAGES * 100, spam=True)
     new = [v for v in heads([i for i in found if i not in seen], watch)]
     log, lines = [], 0

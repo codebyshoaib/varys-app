@@ -99,6 +99,7 @@ class Google(http.server.BaseHTTPRequestHandler):
             after = int((re.search(r"after:(\d+)", q["q"]) or [0, 0])[1])
             hits = [m for m in G["mail"].values() if (not froms or any(f in m["from"] for f in froms)) and int(m["internalDate"]) / 1000 > after
                     and ("SPAM" not in m["labelIds"] or q.get("includeSpamTrash") == "true")
+                    and not ("-in:sent" in q["q"] and "SENT" in m["labelIds"]) and not ("-in:drafts" in q["q"] and "DRAFT" in m["labelIds"])
                     and ("is:unread" not in q["q"] or "UNREAD" in m["labelIds"])]
             hits.sort(key=lambda m: -int(m["internalDate"]))
             at, n = int(q.get("pageToken") or 0), int(q["maxResults"])
@@ -311,8 +312,10 @@ f = front()
 check("a new mail: one line with the name, the time and the id", len(f) == 1 and "1 new mail from EXAM" in f[0]["text"] and "abc101" in f[0]["text"]
       and opq_mail.when(t0 + 60, t0 + 660) in f[0]["text"] and f[0]["ref"] == "abc101", (f, log))
 check("… Spam is looked in", any(c[2].get("includeSpamTrash") == "true" for c in G["log"] if c[1] == "/mail/messages"))
+mail("abc106", f"Op <op@{EXAM}>", "Sent by the operator", t0 + 700, labels=("SENT",))
+mail("abc107", f"Op <op@{EXAM}>", "Being written", t0 + 710, labels=("DRAFT",))
 opq_mail.tick(con, t0 + 1320)
-check("… once, though the next look reaches back over it", len(front()) == 1)
+check("… once, and never the operator's own sent mail or drafts, though the next look reaches back over it", len(front()) == 1)
 mail("abc102", f"Air <hr@jobs.{AIR}>", "Another subject", t0 + 1400, labels=("SPAM", "UNREAD"))
 mail("abc103", f"Exam <notice@{EXAM}>", "Forged", t0 + 1450, auth=["mx.google.com; dmarc=fail (p=NONE) header.from=exam.example.org"])
 mail("abc104", f'"notice@{EXAM}" <x@{EVIL}>', "Look-alike", t0 + 1460)
