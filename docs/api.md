@@ -346,6 +346,19 @@ Errors: `400 {"error": "which tasks?"}`, `400 {"error": "bad json"}`.
 
 ### Chat
 
+#### `GET /api/sheet-edit/<n>`
+
+The cells of one Google Sheet edit (#51), read from its private file; a card in `needs_view` that is a sheet edit carries only its number,
+`sheet_edit`. Made-up values:
+
+```json
+{"n": 4, "status": "waiting", "kind": "write", "own": false, "total": 1, "undo_of": null, "why": null,
+ "link": "https://docs.google.com/spreadsheets/d/<id>/edit", "title": "Visit plan", "tab": "January",
+ "cells": [{"at": "C4", "old": "Tuesday", "new": "Thursday"}]}
+```
+
+At most 2,000 cells; `total` has the count. `gone` is set, and `cells` empty, when they are no longer kept. 404: no such edit.
+
 #### `GET /api/chat[?since=<iso time>]`
 
 Varys's conversation, the last 150 rows, and what goes with it.

@@ -247,6 +247,9 @@ DEFAULTS = {
     "GATE_PRECIOUS_DIRS": "",
     # Database clients whose writes need the operator (comma separated; a client name or a two-word command).
     "GATE_DB_CLIENTS": "psql,pgcli,mysql,mariadb,mongosh,sqlcmd,cockroach sql,supabase db execute",
+    # claude.ai connectors to Google the unattended sessions may use (google_drive,google_sheets): none until the operator has
+    # checked whose account they are on (#51). Gmail's can't be named here: Varys never uses it.
+    "GATE_CONNECTORS_OK": "",
     # Monitors and Home (#125): a monitor is a source, a query, how often, what normal is and where it shows; the tick
     # runs it as a plain query (no model). Credentials come from MONITOR_ENV by key name, never stored. One plain
     # morning line at MONITOR_MORNING (HH:MM, or off). Red readings get one line of why from a small model, at most
@@ -6806,6 +6809,8 @@ SETTINGS = [
        ["GATE_PRECIOUS_DIRS"], ro=True, how=f"Not from here: {_BY_HAND}."),
     _r("gate_db", "file", "Gate: database clients", "Clients whose writes need you.", ["GATE_DB_CLIENTS"], ro=True,
        how=f"Not from here: {_BY_HAND}."),
+    _r("gate_connectors", "file", "Gate: Google connectors", "The claude.ai Google connectors a session may use; none until you know whose account they are on.",
+       ["GATE_CONNECTORS_OK"], ro=True, how=f"Not from here: {_BY_HAND}."),
     _r("monitor_env", "file", "Monitors' keys", "The env file monitors read their keys from, by name (never stored in the queue).",
        ["MONITOR_ENV"], ro=True, how="In the settings file; keep the file mode 600."),
     _r("ui_port", "file", "Dashboard port", "Where this page is served.", ["UI_PORT"], ro=True,

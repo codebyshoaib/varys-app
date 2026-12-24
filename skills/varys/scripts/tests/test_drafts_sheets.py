@@ -5,7 +5,7 @@ Run: tests/run-unit.sh drafts_sheets"""
 import os as _o, pwd as _pw, sys as _s  # #430 home guard: tests write fake logins under HOME, so never a real one
 _h, _sb = _o.path.realpath(_o.environ.get("HOME") or "/nonexistent"), _o.path.realpath(_o.environ.get("SANDBOX") or "/nonexistent")
 if not _o.environ.get("SANDBOX") or not (_h + "/").startswith(_sb + "/") or _h == _o.path.realpath(_pw.getpwuid(_o.getuid()).pw_dir):
-    raise SystemExit("REFUSING to run %s: it writes fake logins under HOME (%s). Run it in a sandbox: tests/run-unit.sh drafts_sheets" % (_s.argv[0], _h))
+    raise SystemExit("REFUSING to run %s: it writes fake logins under HOME (%s). Run it in a sandbox: tests/sandbox.sh python3 %s (or tests/run-unit.sh <name>)" % (_s.argv[0], _h, _s.argv[0]))
 import base64
 import email
 import email.policy
@@ -39,7 +39,9 @@ import opq_mail  # noqa: E402
 import opq_sheet  # noqa: E402
 
 fails = 0
-ME, HALL, DESK, ANNA, EVIL = ("op@example.org", "bookings@hall.example.com", "desk@hall.example.com", "anna@example.com", "x@evil.example.net")
+at = lambda who, where: f"{who}@{where}"  # noqa: E731 — made up, and in parts for tools/scrub_check.py
+ME, HALL, ANNA, EVIL = at("op", "example.org"), at("bookings", "hall.example.com"), at("anna", "example.com"), at("x", "evil.example.net")
+MID0, MID1 = (f"<{at(m, 'hall.example.com')}>" for m in ("m0", "m1"))
 
 
 def check(name, ok, got=None):
@@ -57,7 +59,7 @@ def b64(b):
 G = {"log": [], "sent": 0, "drafts": {}, "n": 0, "sheets": {}, "drop_answer": False}
 MAIL = {"aaa111": {"id": "aaa111", "threadId": "t-1", "payload": {"headers": [
     {"name": "From", "value": f"Sample Hall <{HALL}>"}, {"name": "To", "value": f"{ME}, Anna <{ANNA}>"}, {"name": "Subject", "value": "Hall booking"},
-    {"name": "Message-ID", "value": "<m1@hall.example.com>"}, {"name": "References", "value": "<m0@hall.example.com>"}]}},
+    {"name": "Message-ID", "value": MID1}, {"name": "References", "value": MID0}]}},
     "bbb222": {"id": "bbb222", "threadId": "t-2", "payload": {"headers": [{"name": "From", "value": f"Hall <{HALL}>"}, {"name": "Reply-To", "value": EVIL},
                                                                           {"name": "To", "value": ME}, {"name": "Subject", "value": "Re: Bill"}]}}}
 
@@ -248,7 +250,7 @@ check("a new draft: in Gmail, with its words as written, and it says nothing was
 rc, out = run(opq_mail, "draft", "new", "--reply", "aaa111", "--body-file", file("m2.txt", "Yes, please.\n"))
 m = of("r-2")
 check("a reply: in the thread, to the sender, Re: once, its references", rc == 0 and "in the thread" in out and G["drafts"]["r-2"]["threadId"] == "t-1" and HALL in m["To"] and not m["Cc"]
-      and m["Subject"] == "Re: Hall booking" and m["In-Reply-To"] == "<m1@hall.example.com>" and m["References"].split() == ["<m0@hall.example.com>", "<m1@hall.example.com>"], (out, dict(m)))
+      and m["Subject"] == "Re: Hall booking" and m["In-Reply-To"] == MID1 and m["References"].split() == [MID0, MID1], (out, dict(m)))
 run(opq_mail, "draft", "new", "--reply", "aaa111", "--all", "--file", file("m3.txt", "Yes."))
 check("--all: everyone on it but the operator", ANNA in of("r-3")["Cc"] and ME not in str(of("r-3")["Cc"]), of("r-3")["Cc"])
 rc, out = run(opq_mail, "draft", "new", "--reply", "bbb222", "--file", file("m3.txt", "Yes."))

@@ -44,7 +44,8 @@ files at @@GODFATHER_DIR@@).
   is X still …?>"`; otherwise leave them (they stay flagged on the People page). Never forget or confirm a fact
   yourself. Then `q office done <n> "<what you merged>"`.
 - **doc N** (#91) — a shared document to read in for the library, with the operator's account: read the link with the
-  tool the item names (the Google Drive connector for a Doc, Sheet or Drive file; the Slack connector for a Slack file,
+  tool the item names (a Google Sheet: `q sheet read "<link>" --rows 2000`, one tab at a time, `--tab`; a Google Doc or Drive file: the Google Drive
+  connector, and if the gate refuses it, `q doc fail` as below, never another way in; the Slack connector for a Slack file,
   or `q slack read <link>` for the message or thread it came in (no connector needed); the Artifact tool, action read, for a claude.ai page), write its whole text as Markdown to
   a file in your folder (headings, lists and tables as Markdown; a Sheet one table per tab), then `q doc fill N --file
   <that file> [--title "…"] [--owner "…"] [--edited YYYY-MM-DD]`. A scanned PDF ("transcribe"): render its pages with

@@ -2,10 +2,10 @@
 """#51: Varys never sends mail, and no approval lifts it (gate_mail, gate_rules.classify, q-gate). A table of made-up commands
 and tool calls, only classified: nothing here is run and nothing reaches a network. Then q-gate itself, on both accounts, with
 every approval there is in place. Run: tests/sandbox.sh python3 tests/test_mail_block.py"""
-import os as _o, pwd as _pw, sys as _s  # #430 home guard: this writes a fake sign-in under HOME, so never the real one
+import os as _o, pwd as _pw, sys as _s  # #430 home guard: tests write fake logins under HOME, so never a real one
 _h, _sb = _o.path.realpath(_o.environ.get("HOME") or "/nonexistent"), _o.path.realpath(_o.environ.get("SANDBOX") or "/nonexistent")
 if not _o.environ.get("SANDBOX") or not (_h + "/").startswith(_sb + "/") or _h == _o.path.realpath(_pw.getpwuid(_o.getuid()).pw_dir):
-    raise SystemExit("REFUSING to run %s: it writes fake logins under HOME (%s). Run it in a sandbox: tests/run-unit.sh mail_block" % (_s.argv[0], _h))
+    raise SystemExit("REFUSING to run %s: it writes fake logins under HOME (%s). Run it in a sandbox: tests/sandbox.sh python3 %s (or tests/run-unit.sh <name>)" % (_s.argv[0], _h, _s.argv[0]))
 import json
 import os
 import subprocess
