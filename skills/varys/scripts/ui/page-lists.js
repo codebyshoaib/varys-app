@@ -207,7 +207,7 @@
   }
   function moreBox(it, l) {
     const more = h("div.lists-more");
-    if (it.detail) more.append(h("div.detail", { dir: "auto" }, it.detail));
+    if (it.detail) more.append(h("div.detail", { dir: "auto" }, V.md(it.detail, { breaks: true, refs: true })));
     const hist = (it.history || []).map(e => h("div", `${when(e.at)}  ${[e.who === "its task" ? "" : e.who, HIST[e.action] ?? e.action,
       e.action === "add" ? (e.text && e.text !== it.text ? `(${e.text})` : "") : e.text].filter(Boolean).join(" ")}`));
     if (hist.length) more.append(h("div.lists-hist", hist));

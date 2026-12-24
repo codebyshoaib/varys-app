@@ -108,7 +108,7 @@
     if (!m) return h("p.home-morning.none", `One line about the monitors comes at ${d.morning_at}.`);
     const isToday = new Date(m.at * 1000).toDateString() === new Date().toDateString();
     return h("section.home-morning", { "aria-label": "This morning" },
-      h("span.home-mk", isToday ? `${V.clock(m.at)}, this morning` : timeTxt(m.at)), h("p", m.text));
+      h("span.home-mk", isToday ? `${V.clock(m.at)}, this morning` : timeTxt(m.at)), h("p", V.mdInline(m.text, { refs: true })));
   }
 
   // a sparkline: the readings scaled into the box, the last one marked

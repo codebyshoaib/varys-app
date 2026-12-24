@@ -269,7 +269,9 @@ try {
   await p.waitForSelector('.task-fitem');
   const files = await p.$$eval('.task-fitem b', bs => bs.map(b => b.textContent));
   check('Files lists the report and the page', files.includes('report.md') && files.includes('index.html'), files);
-  check('report.md shows with line numbers', (await p.$$('.task-cl')).length > 3 && (await p.textContent('.task-cl .task-cn')) === '1');
+  check('report.md reads as a page (#55)', !!(await p.$('.task-mdfile')));
+  await p.click('.task-fbar button:has-text("Source")');
+  check('… and Source shows it with line numbers', (await p.$$('.task-cl')).length > 3 && (await p.textContent('.task-cl .task-cn')) === '1');
   await shot(p, 'desk-task-files-dark');
   await p.click('.task-fitem:has-text("index.html")');
   await p.waitForSelector('iframe.task-frame');

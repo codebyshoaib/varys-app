@@ -54,6 +54,7 @@ h=$(command -v herdr 2>/dev/null) && ln -s "$h" "$SANDBOX/fakebin/herdr"
 # The caller's PATH without anything under the real home (its ~/.local/bin holds a live install's commands).
 clean_path=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v "^$REAL_HOME" | paste -sd: -)
 env_keep=(PATH="$SANDBOX/fakebin:$clean_path" LANG="${LANG:-C.UTF-8}" TERM="${TERM:-xterm-256color}")
+[ -n "${SHOTS:-}" ] && env_keep+=(SHOTS="$SHOTS")   # a folder a browser test keeps its screenshots in
 [ -n "${PLAYWRIGHT_CORE:-}" ] && env_keep+=(PLAYWRIGHT_CORE="$PLAYWRIGHT_CORE")
 [ -n "${VCANVAS_BIN:-}" ] && env_keep+=(VCANVAS_BIN="$VCANVAS_BIN")   # a built Varys Canvas, for v_goal_note_ui.mjs
 [ -n "${NODE_PATH:-}" ] && env_keep+=(NODE_PATH="$NODE_PATH")

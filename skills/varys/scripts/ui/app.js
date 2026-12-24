@@ -306,7 +306,7 @@
       if (open) { open.remove(); btn.setAttribute("aria-expanded", "false"); return; }
       btn.setAttribute("aria-expanded", "true");
       const ev = r.card && r.card.evidence ? h("div.evidence", r.card.evidence.map(x => h("a", { href: x.url, target: "_blank", rel: "noopener" }, x.label))) : null;
-      more.prepend(h("div.detail", r.text || "No details were written for this."), ev || "");
+      more.prepend(h("div.detail", window.V.md(r.text || "No details were written for this.", { breaks: true, refs: true })), ev || "");
     };
 
     // the buttons: one primary, then the others
@@ -349,7 +349,7 @@
     if (edit) more.append(sheetEdit(edit));  // every cell, before the yes
     row.append(
       h("span.tag", kindLabel),
-      h("div.lead", h("h3", isNeed ? title : h("a", { href: `#/task/${tid}` }, title)), why && why !== title ? h("span.why", why) : null),
+      h("div.lead", h("h3", isNeed ? title : h("a", { href: `#/task/${tid}` }, title)), why && why !== title ? h("span.why", window.V.mdInline(why, { nolink: true })) : null),
       h("span.aux", r.risk === "wide" ? h("span.risk-wide", RISK.wide) : null, isNeed ? null : h("span.id", `#${tid}`),
         h("span.when", r.updated_at ? ago(r.updated_at) : "")),
       h("div.actions", btns),
@@ -493,7 +493,7 @@
     const items = [...away, ...closed.slice(0, Math.max(0, max - away.length))].sort(newest(closedAt));
     return items.map(i => awayIds.has(i.id)
       ? h("div.line", { "data-task": String(i.id) }, h("span.mark.done"), h("span.id", `#${i.id}`),
-        h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title), i.outcome ? h("span.o", i.outcome) : null),
+        h("span.t", h("a.tt", { href: `#/task/${i.id}` }, i.title), i.outcome ? h("span.o", window.V.mdInline(i.outcome, { nolink: true })) : null),
         h("span.when", i.finished_at ? clock(i.finished_at) : ""))
       : closedLine(i, clock));
   }

@@ -3,7 +3,7 @@
 // one saved doc (#/people/docs/<slug>, GET /api/docs/<slug>) and one search over all of it (/api/kb/search and
 // /api/docs/search). It writes only what the API lets it: Confirm, Forget and Undo on a fact (POST /api/kb/fact) and
 // Fetch again on a doc (POST /api/docs/<n>/refresh). Anything else goes through Varys in the chat.
-// Builds DOM nodes, never HTML strings: a doc's Markdown is turned into nodes here, links only when they are http(s).
+// Builds DOM nodes, never HTML strings: a doc's Markdown is drawn by md.js.
 "use strict";
 (function () {
   const { h, icon, api, ago, cap, plural, toast } = window.V;
@@ -88,77 +88,6 @@
     return find.toLowerCase().split(/\s+/).filter(Boolean).every(w => hay.includes(w));
   }
 
-  // ---- Markdown to DOM nodes, built one by one ----
-  function link(url, text) {
-    return /^https?:\/\//i.test(url) ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, text) : text;
-  }
-  function inline(s) {
-    const out = [];
-    const rx = /(`[^`]+`)|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)\)|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|(?<![\w_])_([^_\s][^_]*?)_(?![\w_])|(https?:\/\/[^\s)<>]+)/g;
-    let i = 0, m;
-    while ((m = rx.exec(s))) {
-      out.push(s.slice(i, m.index));
-      if (m[1]) out.push(h("code", m[1].slice(1, -1)));
-      else if (m[2] != null) out.push(h("strong", inline(m[2])));
-      else if (m[3] != null) out.push(link(m[4], m[3]));
-      else if (m[5] != null) out.push(h("em", m[5]));
-      else if (m[6] != null) out.push(h("em", m[6]));
-      else out.push(link(m[7], m[7]));
-      i = rx.lastIndex;
-    }
-    out.push(s.slice(i));
-    return out.filter(x => x !== "");
-  }
-  const cells = (line) => line.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
-  function markdown(text) {
-    const root = h("div.people-md");
-    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
-    let para = [];
-    const flush = () => { if (para.length) { root.append(h("p", { dir: "auto" }, inline(para.join(" ")))); para = []; } };
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      let m;
-      if (/^\s*```/.test(l)) {
-        flush();
-        const code = [];
-        for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
-        root.append(h("pre", h("code", code.join("\n"))));
-      } else if ((m = l.match(/^(#{1,6})\s+(.*)$/))) {
-        flush();
-        root.append(h("h" + Math.min(6, m[1].length + 2), { dir: "auto" }, inline(m[2].replace(/\s+#+\s*$/, ""))));
-      } else if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(l)) {
-        flush(); root.append(h("hr"));
-      } else if (/^\s*>/.test(l)) {
-        flush();
-        const q = [];
-        for (; i < lines.length && /^\s*>/.test(lines[i]); i++) q.push(lines[i].replace(/^\s*>\s?/, ""));
-        i--;
-        root.append(h("blockquote", { dir: "auto" }, inline(q.join(" "))));
-      } else if (/^\s*\|.*\|\s*$/.test(l) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) {
-        flush();
-        const head = cells(l), body = [];
-        for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) body.push(cells(lines[i]));
-        i--;
-        root.append(h("div.people-tbl", h("table", h("thead", h("tr", head.map(c => h("th", inline(c))))),
-          h("tbody", body.map(r => h("tr", r.map(c => h("td", { dir: "auto" }, inline(c)))))))));
-      } else if ((m = l.match(/^\s*([-*+]|\d+[.)])\s+(.*)$/))) {
-        flush();
-        const ordered = /\d/.test(m[1]);
-        const items = [];
-        for (; i < lines.length; i++) {
-          const n = lines[i].match(/^\s*([-*+]|\d+[.)])\s+(.*)$/);
-          if (n && /\d/.test(n[1]) === ordered) items.push(n[2]);
-          else if (items.length && /^\s{2,}\S/.test(lines[i])) items[items.length - 1] += " " + lines[i].trim();
-          else break;
-        }
-        i--;
-        root.append(h(ordered ? "ol" : "ul", items.map(t => h("li", { dir: "auto" }, inline(t.replace(/^\[( |x)\]\s+/i, (_, x) => x === " " ? "☐ " : "☑ "))))));
-      } else if (!l.trim()) flush();
-      else para.push(l.trim());
-    }
-    flush();
-    return root;
-  }
   // marks the search's words in the reader; returns the first mark
   function markIn(root, words) {
     const ws = words.split(/\s+/).filter(w => w.length >= 2).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -364,7 +293,7 @@
     }
     right.push(h("button.btn.text", { type: "button", title: "Hide it from this page, Varys and the sessions", onclick: (e) => set("forget", e.currentTarget) }, "Forget"));
     row.append(
-      h("div.tx", h("span.ft", { dir: "auto" }, f.text),
+      h("div.tx", h("span.ft", { dir: "auto" }, V.mdInline(f.text)),
         f.said ? h("span.said", { dir: "auto" }, `“${f.said}”, you said`) : null,
         h("span.fm", from.length ? [/^from /i.test(src.label || "") ? "" : "from ", ...from.flatMap((x, i) => i ? [", ", x] : [x]), `, ${f.day}`] : f.day,
           f.by && f.by !== "the operator" ? ` · by ${f.by}` : "")),
@@ -388,11 +317,11 @@
       out.push(h("div.people-ph", h("div.who", h("h2", v.name),
         h("p.sm", `You decided this, ${v.day}` + (v.recorded && v.recorded !== "the operator" ? `. Recorded by ${v.recorded}.` : ".")))));
       if (v.said) out.push(h("blockquote.people-said", { dir: "auto" }, `“${v.said}”`));
-      if (v.text && v.text !== v.name) out.push(sec("As recorded", null, h("p.people-text", { dir: "auto" }, v.text)));
+      if (v.text && v.text !== v.name) out.push(sec("As recorded", null, V.md(v.text, { cls: "people-text", breaks: true, refs: true })));
     } else {
       out.push(h("div.people-ph", h("span.people-av.big", { "aria-hidden": "true" }, initials(v.name)),
         h("div.who", h("h2", v.name), h("p.sm", (v.summary ? v.summary.replace(/([^.!?])$/, "$1.") : v.kind === "person" ? "A person." : "A project.") + aka))));
-      if (v.now) out.push(h("p.people-now", h("span.k", v.kind === "project" ? "State" : "Now"), h("span", v.now.line), h("span.fm", `${v.now.by}, ${v.now.day}`)));
+      if (v.now) out.push(h("p.people-now", h("span.k", v.kind === "project" ? "State" : "Now"), h("span", V.mdInline(v.now.line)), h("span.fm", `${v.now.by}, ${v.now.day}`)));
       out.push(sec("What Varys knows", v.facts.length || null, h("div.people-facts",
         v.facts.length ? v.facts.map(f => factRow(f, again)) : empty("Nothing yet. Sessions add what they learn, or tell Varys in the chat."),
         v.forgotten ? h("p.people-note", `${v.forgotten} forgotten ${plural(v.forgotten, "fact is", "facts are")} hidden.`) : null)));
@@ -457,7 +386,7 @@
       let body = String(v.text).replace(/^\s*<!--[\s\S]*?-->\s*$/gm, "");
       const t1 = body.match(/^\s*#\s+(.+)\n/);  // its own title line repeats the heading above
       if (t1 && t1[1].trim() === v.title) body = body.slice(t1[0].length);
-      text = markdown(body);
+      text = V.md(body, { cls: "people-md" });
       out.push(text);
     }
     return { out, text };

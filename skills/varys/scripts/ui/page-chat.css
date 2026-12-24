@@ -34,16 +34,6 @@
 .chat-av { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; margin-top: 4px; }
 .chat-meta { font: var(--type-meta); color: var(--ink-faint); margin-top: 4px; }
 .chat-mid { color: var(--ink-muted); }
-.chat-md > :first-child { margin-top: 0; }
-.chat-md > :last-child { margin-bottom: 0; }
-.chat-md p { margin: 0 0 8px; white-space: pre-wrap; }
-.chat-md ul, .chat-md ol { margin: 0 0 8px; padding-left: 20px; }
-.chat-md li { margin: 1px 0; }
-.chat-md code { font: var(--type-code); background: var(--wash-strong); padding: 0 4px; border-radius: 3px; }
-.chat-md pre { margin: 0 0 8px; padding: 8px 10px; background: var(--wash); border-radius: var(--radius-sm); overflow-x: auto; font: var(--type-code);
-  white-space: pre; }
-.chat-md a { color: var(--link); }
-.chat-ref { text-decoration: none; border-bottom: 1px solid var(--hair-strong); }
 .chat-quote { font: var(--type-meta); color: var(--ink-muted); border-left: 2px solid var(--hair-strong); padding-left: 8px; margin-bottom: 6px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-pic { display: block; width: fit-content; margin-top: 6px; }

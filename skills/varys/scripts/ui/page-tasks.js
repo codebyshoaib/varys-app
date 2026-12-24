@@ -44,57 +44,11 @@
   const firstLine = (s) => String(s || "").split("\n").map(x => x.replace(/^#+\s*/, "").trim()).find(Boolean) || "";
   const byNewest = (a, b) => (b.updated_at || 0) - (a.updated_at || 0);
 
-  // ---- a little Markdown, as DOM: headings, lists, code, quotes, paragraphs; links and `code` inline ----
-  const INLINE = /(`[^`\n]+`)|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
-  function inline(text) {
-    const out = []; let last = 0, m;
-    INLINE.lastIndex = 0;
-    while ((m = INLINE.exec(text))) {
-      if (m.index > last) out.push(text.slice(last, m.index));
-      if (m[1]) out.push(h("code", m[1].slice(1, -1)));
-      else if (m[2]) out.push(h("b", m[2]));
-      else if (m[3]) out.push(h("a", { href: m[4], target: "_blank", rel: "noopener" }, m[3]));
-      else out.push(h("a", { href: m[5], target: "_blank", rel: "noopener" }, m[5]));
-      last = INLINE.lastIndex;
-    }
-    if (last < text.length) out.push(text.slice(last));
-    return out;
-  }
-  function md(text, cls) {
-    const box = h("div.tasks-md" + (cls ? "." + cls : ""));
-    const lines = String(text || "").replace(/\r/g, "").split("\n");
-    let para = [], list = null, listKind = "";
-    const flush = () => {
-      if (para.length) { box.append(h("p", inline(para.join(" ")))); para = []; }
-      list = null; listKind = "";
-    };
-    for (let i = 0; i < lines.length; i++) {
-      const ln = lines[i];
-      if (/^\s*```/.test(ln)) {
-        flush();
-        const code = [];
-        for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
-        box.append(h("pre", h("code", code.join("\n"))));
-        continue;
-      }
-      let m;
-      if (!ln.trim()) { flush(); continue; }
-      if ((m = ln.match(/^(#{1,6})\s+(.*)$/))) { flush(); box.append(h(m[1].length <= 1 ? "h3" : "h4", inline(m[2]))); continue; }
-      if ((m = ln.match(/^\s*>\s?(.*)$/))) { flush(); box.append(h("blockquote", inline(m[1]))); continue; }
-      if ((m = ln.match(/^\s*[-*+]\s+(.*)$/)) || (m = ln.match(/^\s*\d+[.)]\s+(.*)$/))) {
-        const kind = /^\s*\d/.test(ln) ? "ol" : "ul";
-        if (para.length) { box.append(h("p", inline(para.join(" ")))); para = []; }
-        if (!list || listKind !== kind) { list = h(kind); listKind = kind; box.append(list); }
-        list.append(h("li", inline(m[1])));
-        continue;
-      }
-      if (list && /^\s{2,}\S/.test(ln)) { list.lastChild.append(" ", ...inline(ln.trim())); continue; }
-      list = null; listKind = "";
-      para.push(ln.trim());
-    }
-    flush();
-    return box;
-  }
+  // ---- Markdown: the shared renderer (md.js), #N to its task. Files and reports are often hard-wrapped, so there a line's
+  // end isn't kept; in what a session or you said, it is (says) ----
+  const md = (text, cls) => V.md(text, { cls: "tasks-md" + (cls ? "." + cls : ""), refs: true });
+  const says = (text, cls) => V.md(text, { cls: "tasks-md" + (cls ? "." + cls : ""), refs: true, breaks: true, pics: true });
+  const line = (text) => V.mdInline(text, { refs: true });
 
   // ---- what state a task is in, for the list and the page ----
   const NEEDS = ["plan_ready", "parked", "done_check"];
@@ -418,9 +372,9 @@
     return h("div.task-need",
       h("div.task-needhd", h("span.task-kind", V.KIND[c.kind] || V.cap(c.category || c.kind || "step")),
         c.risk === "wide" ? h("span.risk-wide", V.RISK.wide) : c.risk && V.RISK[c.risk] ? h("span.task-quiet", V.RISK[c.risk]) : null),
-      h("p.task-ask", c.ask || firstLine(c.text)),
-      c.text && c.text !== c.ask ? h("p.task-why", c.text) : null,
-      facts.length ? h("dl.task-facts", facts.map(([k, v]) => [h("dt", k), h("dd", String(v))])) : null,
+      h("p.task-ask", line(c.ask || firstLine(c.text))),
+      c.text && c.text !== c.ask ? says(c.text, "task-why") : null,
+      facts.length ? h("dl.task-facts", facts.map(([k, v]) => [h("dt", k), h("dd", line(v))])) : null,
       c.sheet_edit ? V.sheetEdit(c.sheet_edit) : null,
       c.sheet_edit ? V.editAnswers(c.id, c.primary) : null,
       c.draft ? h("div.task-draft", h("span.task-quiet", "The draft"), h("p", c.draft)) : null,
@@ -446,25 +400,25 @@
     kids.push(h("div.task-dechd", h("span.tag", kindLabel(r)), h("span.task-quiet", r.updated_at ? `waiting since ${hm(r.updated_at)}` : "")));
     if (r.status === "plan_ready") {
       const c = (t.cards && t.cards.plan) || r.card || {};
-      kids.push(h("p.task-ask", c.what || t.plan_summary || t.title));
-      if (c.why) kids.push(h("p.task-why", c.why));
-      if ((c.needs || []).length) kids.push(h("div.task-needsyou", h("span.task-quiet", "Needs you"), h("ul", c.needs.map(n => h("li", n)))));
+      kids.push(h("p.task-ask", line(c.what || t.plan_summary || t.title)));
+      if (c.why) kids.push(h("p.task-why", line(c.why)));
+      if ((c.needs || []).length) kids.push(h("div.task-needsyou", h("span.task-quiet", "Needs you"), h("ul", c.needs.map(n => h("li", line(n))))));
     } else if (r.status === "done_check" && t.done_check) {
       const d = t.done_check;
-      kids.push(h("p.task-ask", d.outcome || t.title));
+      kids.push(h("p.task-ask", line(d.outcome || t.title)));
       kids.push(stagesTrack(d.stages, d.where));
       if (d.prod_missing) kids.push(h("p.task-bad", `Not on ${d.missing} yet.`));
       if ((d.left || []).length) kids.push(h("div.task-needsyou", h("span.task-quiet", "Left"),
-        h("ul", d.left.map(x => h("li", x.text, x.kind === "step" ? h("span.task-quiet", ` (${x.category || "step"} step ${x.status || "open"}${x.by ? `, by ${x.by.replace(/#\d+$/, "")}` : ""})`) : h("span.task-quiet", " (follow-up)"))))));
+        h("ul", d.left.map(x => h("li", line(x.text), x.kind === "step" ? h("span.task-quiet", ` (${x.category || "step"} step ${x.status || "open"}${x.by ? `, by ${x.by.replace(/#\d+$/, "")}` : ""})`) : h("span.task-quiet", " (follow-up)"))))));
       kids.push(h("p.task-quiet", d.checked ? `Checked by ${d.checked.by === "backoffice" ? "the back office" : d.checked.by}${d.checked.text ? `: ${d.checked.text}` : ""}` : "Not checked by anyone yet."));
     } else {
       const q = t.cards && t.cards.question;
       if (q || r.kind === "question") {
-        kids.push(h("p.task-ask", (q && q.ask) || r.ask || t.ask || t.title));
+        kids.push(h("p.task-ask", line((q && q.ask) || r.ask || t.ask || t.title)));
         const reason = String(t.park_reason || "").trim();
-        if (reason && !/^Waiting on the operator to approve:/.test(reason)) kids.push(md(reason, "task-why"));
+        if (reason && !/^Waiting on the operator to approve:/.test(reason)) kids.push(says(reason, "task-why"));
         if (q && (q.evidence || []).length) kids.push(h("div.task-ev", q.evidence.map(evChip)));
-      } else if (why) kids.push(h("p.task-why", why));
+      } else if (why) kids.push(h("p.task-why", line(why)));
       const needs = (t.needs || []).filter(n => n.status === "open");
       if (needs.length) {
         if (needs.length > 1) kids.push(h("p.task-quiet", `${needs.length} steps wait; Approve okays all of them.`));
@@ -487,7 +441,7 @@
     const head = t.status === "plan_ready" ? "The plan" : t.status === "planning" ? "The plan so far" : "Plan you approved";
     const c = (t.cards && t.cards.plan) || null;
     const body = t.plan && !/^\(the plan file is missing\)$/.test(t.plan) ? md(t.plan, "task-plan")
-      : h("p.task-why", t.plan_summary || (c && c.what) || "The plan file is missing.");
+      : h("p.task-why", line(t.plan_summary || (c && c.what) || "The plan file is missing."));
     return h("section.sec.task-plansec", h("div.sechead", h("h2", head), c && t.status !== "plan_ready" && c.what ? h("span.n", c.what) : null), body);
   }
   function renderOverview(p, S) {
@@ -498,14 +452,14 @@
     if (stuck) main.push(stuck);
     if (isLive(t) && t.progress) main.push(h("section.task-now", h("span.dot.run"), h("span", h("b", t.status === "planning" ? "Planning: " : "Now: "), t.progress),
       t.progress_at ? h("span.task-quiet", hm(t.progress_at)) : null));
-    if (t.status === "parked" && !r && t.park_reason) main.push(h("section.task-dec", md(t.park_reason, "task-why")));
+    if (t.status === "parked" && !r && t.park_reason) main.push(h("section.task-dec", says(t.park_reason, "task-why")));
     const plan = planBlock(t);
     if (plan) main.push(plan);
-    if (t.body && t.body.trim() !== t.title.trim()) main.push(h("section.sec", h("div.sechead", h("h2", "What you asked")), md(t.body, "task-body")));
+    if (t.body && t.body.trim() !== t.title.trim()) main.push(h("section.sec", h("div.sechead", h("h2", "What you asked")), says(t.body, "task-body")));
     if (!r && hasReport(t)) {
       const c = (t.cards && t.cards.report) || {};
       main.push(h("section.sec", h("div.sechead", h("h2", "How it ended"), h("span.sub"), h("a.btn.text", { href: `#/task/${t.id}/report` }, "Read the report")),
-        h("p.task-why", c.outcome || firstLine(t.report))));
+        h("p.task-why", line(c.outcome || firstLine(t.report)))));
     }
     if (!main.length) main.push(h("p.task-quiet", t.status === "inbox" ? "Nothing planned yet. Varys plans it when there's room, or press Just do it." : "Nothing more to show yet."));
     main.push(sayBox(t, isLive(t) ? `Tell the ${t.status === "planning" ? "planner" : "worker"} something; Varys passes it on at its next step.` : `Tell Varys about this task, like "also check the other region"`));
@@ -547,14 +501,14 @@
       if (l.role === "brief") {
         const open = p.openBriefs.has(l.id);
         const d = h("details.task-brief", { open: open || null, ontoggle: () => (d.open ? p.openBriefs.add(l.id) : p.openBriefs.delete(l.id)) },
-          h("summary", `Varys briefed the ${who.toLowerCase()}`), h("div.task-briefx", l.text));
+          h("summary", `Varys briefed the ${who.toLowerCase()}`), h("div.task-briefx", md(l.text || "")));
         ent(l.at, "q", d);
         continue;
       }
-      if (l.role === "queue" || l.role === "user") { ent(l.at, "q", h("div.task-who", "Varys"), h("p.task-qtx", l.text)); continue; }
+      if (l.role === "queue" || l.role === "user") { ent(l.at, "q", h("div.task-who", "Varys"), says(l.text || "", "task-qtx")); continue; }
       if (l.role === "tool") { ent(l.at, "tool", toolRow(l.text || "")); continue; }
       if (l.role === "command") { ent(l.at, "tool", h("div.task-tool", icon("tterm"), h("b", l.text || "/"), h("span.task-toolw", l.args || ""), l.result ? h("span.task-toolr", l.result) : null)); continue; }
-      ent(l.at, "say", h("div.task-who", l.who || who), md(l.text || ""));
+      ent(l.at, "say", h("div.task-who", l.who || who), says(l.text || ""));
     }
     return out;
   }
@@ -584,7 +538,7 @@
     if (isLive(p.t) && p.chat.activity && p.chat.activity.label) es.push(h("div.task-ent", h("span.task-entt", ""), h("span.task-entd.live"),
       h("div.task-entb", h("div.task-working", h("span.task-spin", icon("spin")), p.chat.activity.label, p.chat.activity.secs ? h("span.task-quiet", ` ${Math.round(p.chat.activity.secs)} s`) : null))));
     else if (isLive(p.t) && p.chat.state === "busy") es.push(h("div.task-ent", h("span.task-entt", ""), h("span.task-entd.live"), h("div.task-entb", h("div.task-working", h("span.task-spin", icon("spin")), "Working"))));
-    p.logBox.replaceChildren(...es);
+    V.mdKeep(p.logBox, () => p.logBox.replaceChildren(...es));
   }
   // the page scrolls in .panel at the desk, the window on the phone; beside the board, in the panel's own body (#35)
   const inPane = (p) => !!p.main.closest(".taskpane");
@@ -601,10 +555,10 @@
     } }, "Copy") : null;
     doc.push(h("div.task-dochd", h("span.task-quiet", `Report on #${t.id}${c && c.report_words ? `, ${c.report_words} words` : ""}.`), h("span.sub"), copy));
     const outcome = (c && c.outcome) || (t.done_check && t.done_check.outcome);
-    if (outcome) doc.push(h("h2.task-doct", outcome));
+    if (outcome) doc.push(h("h2.task-doct", line(outcome)));
     if (c) {
       doc.push(stagesTrack(c.stages, c.where));
-      const list = (label, xs) => ((xs || []).length ? h("div.task-docl", h("h4", label), h("ul", xs.map(x => h("li", x)))) : null);
+      const list = (label, xs) => ((xs || []).length ? h("div.task-docl", h("h4", label), h("ul", xs.map(x => h("li", line(x))))) : null);
       doc.push(list("What changed", c.changed), list("Worth knowing", c.note));
       if ((c.next || []).length) doc.push(h("div.task-docl", h("h4", "What could come next"), h("ul.task-next", c.next.map((x, i) => {
         const b = h("button.btn.text", { type: "button", onclick: async () => {
@@ -612,7 +566,7 @@
           try { const r = await api("/api/act", { action: "queue-next", id: String(t.id), text: String(i) }); V.toast((r && r.out) || "Queued."); b.textContent = "Queued"; V.soon(); }
           catch (e) { b.disabled = false; V.toast(e.message); }
         } }, "Queue it");
-        return h("li", h("span", x), b);
+        return h("li", h("span", line(x)), b);
       }))));
       if ((c.evidence || []).length) doc.push(h("div.task-docl", h("h4", "Evidence"), h("div.task-ev", c.evidence.map(e => (e.url && /^page:/.test(e.url)
         ? h("a.task-chip", { href: `#/task/${t.id}/files/${encodeURIComponent(e.url)}` }, e.label || e.url.slice(5)) : evChip(e))))));
@@ -630,6 +584,7 @@
   }
 
   // ---- Files ----
+  const rawFiles = new Set();  // the .md files shown as source, by key
   function renderFiles(p, which) {
     const t = p.t, fs = p.files;
     if (!fs.length) return [h("div.task-main", h("p.task-quiet.task-nolog", "This task hasn't made any files Varys can show here."))];
@@ -639,11 +594,26 @@
       h("p.task-quiet.task-fwhere", "Pages are served from this task's work folder."));
     const view = h("div.task-fbody");
     const bar = h("div.task-fbar", h("b", cur.name), h("span.sub"));
+    // a .md file reads as a page; "Source" shows its lines as they are
+    const isMd = /\.(md|markdown)$/i.test(cur.name);
+    let text = null;
+    const paint = () => view.replaceChildren(isMd && !rawFiles.has(cur.key)
+      ? V.md(text, { cls: "tasks-md.task-report.task-mdfile", refs: true, base: cur.src || null }) : numbered(text));
+    const showText = (tx) => { text = tx; paint(); };
+    if (isMd) {
+      const tg = h("button.btn.text", { type: "button", "aria-pressed": String(rawFiles.has(cur.key)), onclick: () => {
+        if (rawFiles.has(cur.key)) rawFiles.delete(cur.key); else rawFiles.add(cur.key);
+        tg.setAttribute("aria-pressed", String(rawFiles.has(cur.key)));
+        if (text != null) paint();
+      } }, "Source");
+      bar.append(tg);
+    }
     if (cur.text != null) {
       bar.append(h("button.btn.text", { type: "button", onclick: async () => { try { await navigator.clipboard.writeText(cur.text); V.toast("Copied."); } catch (e) { V.toast("Couldn't copy here."); } } }, "Copy"));
-      view.append(numbered(cur.text));
+      showText(cur.text);
     } else if (cur.src) {
-      bar.append(h("a.btn", { href: cur.src, target: "_blank", rel: "noopener" }, "Open in a tab"));
+      // a .md file on its own would be raw text in the browser: its tab is this page, which draws it
+      bar.append(h("a.btn", { href: isMd ? `/#/task/${t.id}/files/${encodeURIComponent(cur.key)}` : cur.src, target: "_blank", rel: "noopener" }, "Open in a tab"));
       if (/\.html?$/i.test(cur.name) || /\.svg$/i.test(cur.name)) {
         view.append(h("iframe.task-frame", { src: cur.src, title: cur.kind, sandbox: "allow-scripts", referrerpolicy: "no-referrer", loading: "lazy" }));
       } else if (/\.(png|jpe?g|gif|webp)$/i.test(cur.name)) {
@@ -651,7 +621,7 @@
       } else {
         view.append(h("p.loading", "Reading the file…"));
         fetch(cur.src, { credentials: "same-origin" }).then(r => { if (!r.ok) throw new Error(`${r.status}`); return r.text(); })
-          .then(tx => view.replaceChildren(numbered(tx))).catch(e => view.replaceChildren(h("p.err", `Couldn't read it (${e.message}).`)));
+          .then(showText).catch(e => view.replaceChildren(h("p.err", `Couldn't read it (${e.message}).`)));
       }
     }
     return [h("div.task-files", list, h("section.task-fview", bar, view))];
@@ -703,7 +673,7 @@
     else body = renderOverview(p, S);
     p.ask = h("section.task-prompt", { "aria-label": "Waiting on you", hidden: true });
     p.askKey = null; paintAsk(p);
-    main.replaceChildren(h("div.task-page", { "data-tab": tab, "data-status": t.status }, head, p.ask, tabs, h("div.task-grid" + (tab === "files" ? ".wide" : ""), body)));
+    V.mdKeep(main, () => main.replaceChildren(h("div.task-page", { "data-tab": tab, "data-status": t.status }, head, p.ask, tabs, h("div.task-grid" + (tab === "files" ? ".wide" : ""), body))));
     if (tab === "log" && isLive(t) && p.pinned) requestAnimationFrame(scrollEnd);
   }
   // #43: the prompt this task's session is on, over every tab; drawn by itself, so it also shows while someone types below

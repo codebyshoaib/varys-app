@@ -38,75 +38,16 @@
     return { key: d.toDateString(), label };
   }
 
-  // ---- words with links: bare URLs, [words](url), #N to its task, `code`, **bold**, and our pictures ----
-  const IMG_MARK = /\[image: ([^\]\n]+)\]/g;
-  const IMG_NAME = /^\d{8}-\d{6}-[0-9a-f]{12}\.(png|jpg)$/;
-  function inline(s) {
-    const out = [];
-    const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()"']+[^\s<>()"'.,;:!?])|(^|[^\w&/#])#(\d{1,6})\b/g;
-    let i = 0, m;
-    while ((m = re.exec(s))) {
-      const lead = m[6] || "";
-      out.push(s.slice(i, m.index) + lead);
-      if (m[1]) out.push(h("code", m[1].slice(1, -1)));
-      else if (m[2]) out.push(h("b", m[2].slice(2, -2)));
-      else if (m[3]) out.push(h("a", { href: m[4], target: "_blank", rel: "noopener" }, m[3]));
-      else if (m[5]) out.push(h("a", { href: m[5], target: "_blank", rel: "noopener" }, m[5]));
-      else out.push(h("a.chat-ref", { href: `#/task/${m[7]}` }, `#${m[7]}`));
-      i = m.index + m[0].length;
-    }
-    out.push(s.slice(i));
-    return out.filter(x => x !== "");
-  }
-  function pictures(s) {
-    const out = []; let i = 0, m;
-    IMG_MARK.lastIndex = 0;
-    while ((m = IMG_MARK.exec(s))) {
-      const name = m[1].trim().split("/").pop();
-      if (!IMG_NAME.test(name)) continue;
-      out.push(...inline(s.slice(i, m.index).replace(/\n$/, "")),
-        h("a.chat-pic", { href: "/api/image/" + name, target: "_blank", rel: "noopener", title: "A picture you attached" },
-          h("img", { src: "/api/image/" + name, alt: "a picture you attached", loading: "lazy" })));
-      i = m.index + m[0].length;
-    }
-    out.push(...inline(s.slice(i)));
-    return out;
-  }
-  // a little markdown: paragraphs, lists, code blocks, headings as bold lines
-  function md(text) {
-    const root = h("div.chat-md");
-    const lines = String(text || "").replace(/\r/g, "").split("\n");
-    let para = [], list = null;
-    const endPara = () => { if (para.length) { root.append(h("p", pictures(para.join("\n")))); para = []; } };
-    const endList = () => { list = null; };
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      if (/^```/.test(l)) {
-        endPara(); endList();
-        const code = [];
-        for (i++; i < lines.length && !/^```/.test(lines[i]); i++) code.push(lines[i]);
-        root.append(h("pre", code.join("\n")));
-        continue;
-      }
-      const ul = /^\s*[-*+]\s+(.*)$/.exec(l), ol = /^\s*(\d+)[.)]\s+(.*)$/.exec(l), hd = /^#{1,6}\s+(.*)$/.exec(l);
-      if (ul || ol) {
-        endPara();
-        const tag = ul ? "ul" : "ol";
-        if (!list || list.tagName.toLowerCase() !== tag) { list = h(tag, ol && ol[1] !== "1" ? { start: ol[1] } : null); root.append(list); }
-        list.append(h("li", inline(ul ? ul[1] : ol[2])));
-      } else if (hd) { endPara(); endList(); root.append(h("p", h("b", inline(hd[1])))); }
-      else if (!l.trim()) { endPara(); endList(); }
-      else { endList(); para.push(l); }
-    }
-    endPara();
-    return root;
-  }
+  // ---- words: the shared renderer (md.js), with a line's end kept, #N to its task and our pictures ----
+  const SAYS = { cls: "chat-md", breaks: true, refs: true, pics: true };
+  const md = (text) => V.md(text, SAYS);
+  const inline = (text) => V.mdInline(text, SAYS);
   // "[replying to Varys 08:14: "…"]" before your words: a quiet quote
   const REPLY = /^\[replying to ([^\n":[\]]+?)(?: ([^:\n]+))?: "([^\n]*?)"\](?:\s+|$)/;
   function yourWords(text) {
     const m = REPLY.exec(text);
     const words = m ? text.slice(m[0].length) : text;
-    return [m ? h("div.chat-quote", `${m[1]}: ${m[3]}`) : null, h("div.chat-md", h("p", pictures(words.replace(/<\/?pasted_content[^>]*>/g, ""))))];
+    return [m ? h("div.chat-quote", `${m[1]}: ${m[3]}`) : null, V.md(words.replace(/<\/?pasted_content[^>]*>/g, ""), { ...SAYS, mine: true })];
   }
 
   // ---- the terminal's words for a run of steps: "Ran 2 shell commands, read 1 file" ----
@@ -293,10 +234,10 @@
       kids.push(h("div.chat-msg.you.chat-pending", { "data-k": "o:" + m.id, "data-outbox": String(m.id) }, h("div.chat-bubble", yourWords(m.text),
         h("div.chat-meta", "waiting to send"), h("div.chat-wait", why + " ", h("button.btn.text", { type: "button", onclick: () => cancel(m.id) }, "Cancel")))));
     }
-    if (live) { el.liveNode = liveBubble(); kids.push(el.liveNode); } else el.liveNode = null;
+    if (live) { el.liveNode = el.liveNode ? V.mdMorph(el.liveNode, liveBubble()) : liveBubble(); kids.push(el.liveNode); } else el.liveNode = null;
     if (!kids.length) kids.push(h("div.chat-empty", C ? "No conversation yet. Tell Varys what you need." : "Reading the conversation…"));
     selfAt = Date.now();
-    log.replaceChildren(...kids);
+    V.mdKeep(log, () => log.replaceChildren(...kids));
     if (stick) toEnd();
     else if (hold) {
       const n = [...log.children].find(c => c.dataset.k === hold.key);
@@ -307,16 +248,15 @@
     paintAside();
   }
   function liveBubble() {
-    const n = h("div.chat-msg.varys.chat-live", { "data-k": "live:" + live.mid }, avatar(),
-      h("div.chat-bubble", md(live.text.replace(/\s+$/, "")), h("div.chat-meta", live.final ? `Varys, ${hm(new Date())}` : "Varys, writing…")));
-    if (!live.final) { const ps = n.querySelectorAll(".chat-md > *"); const last = ps[ps.length - 1]; if (last) (last.lastElementChild && last.tagName.match(/^[OU]L$/) ? last.lastElementChild : last).append(h("span.chat-caret")); }
-    return n;
+    return h("div.chat-msg.varys.chat-live", { "data-k": "live:" + live.mid }, avatar(),
+      h("div.chat-bubble", V.md(live.text, { ...SAYS, live: !live.final }), h("div.chat-meta", live.final ? `Varys, ${hm(new Date())}` : "Varys, writing…")));
   }
   function paintLive() {
     if (!el || !live) return;
     const n = liveBubble();
-    if (el.liveNode && el.liveNode.isConnected) el.liveNode.replaceWith(n); else { el.log.querySelector(".chat-empty")?.remove(); el.log.append(n); }
-    el.liveNode = n;
+    // only what changed is touched, so a long reply doesn't flash and a wide table stays where it was scrolled
+    if (el.liveNode && el.liveNode.isConnected) el.liveNode = V.mdMorph(el.liveNode, n);
+    else { el.log.querySelector(".chat-empty")?.remove(); el.log.append(n); el.liveNode = n; }
     paintNow();
     if (pinned) toEnd(); else paintPill();
   }

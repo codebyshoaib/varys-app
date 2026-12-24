@@ -11,7 +11,7 @@ and on the phone.
   varys-ui --state    print the JSON the page reads, once, and exit
 
   / · /v/<file>           the Varys interface (varys-eyf.6; ui/): one page for desk and phone, on this same /api. Its
-                          files are ui/<name> (tokens.css, app.css, app.js, page-*.js, phone.js, call.js, fonts/…), by a
+                          files are ui/<name> (tokens.css, app.css, app.js, md.js, page-*.js, phone.js, call.js, fonts/…), by a
                           checked name. The old pages are retired: /text, /3d, /2d, /v and the old phone app (/m) send
                           you to /
   /api/misses[?since=3d]  what went wrong (q misses --json)   /api/perf[/<id>]  how tasks went (q perf --json)
