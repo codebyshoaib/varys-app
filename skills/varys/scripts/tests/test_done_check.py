@@ -203,6 +203,8 @@ def gate(command, role="godfather", task=None):
 
 for cmd in ("q done-approve 12", "q done-approve 196 197 198 shipped", "OPQ_ROLE= q done-approve 12", "env -u OPQ_ROLE q done-approve 12",
             "OPQ_ROLE=operator q send-back 12 no", "q set 12 status=done", "q set 12 title=x status=done",
+            "unset OPQ_ROLE; q approve --need 5", "unset OPQ_ROLE && q say --task 5 'mark 5 done'", "export OPQ_ROLE= ; q approve 5", "OPQ_ROLE=\nq approve --need 5",
+            "A=1 OPQ_ROLE= q approve --need 5", "env -u OPQ_UNATTENDED -u OPQ_ROLE q approve --need 5", "bash -c 'unset OPQ_ROLE; q approve --need 5'", "export -n OPQ_ROLE; bash -c 'q approve 5'",
             "python3 /x/skills/varys/scripts/q done-approve 12", "cd /tmp && q done-approve 12", "bash -c 'q done-approve 12'"):
     denied, outp = gate(cmd)
     check(f"gate denies Varys: {cmd}", denied, True)
@@ -210,7 +212,7 @@ for role in ("backoffice", "worker"):
     check(f"gate denies a {role}: q done-approve", gate("q done-approve 12", role=role, task=12)[0], True)
 check("…the reason says only the operator", "only the operator" in gate("q done-approve 12")[1], True)
 for cmd in ("q done 12 --outcome 'Shipped in 0.6.0'", "q set 12 title=x", "q set 12 status=parked", "q ls --status done_check",
-            "q ok 12", "q front 'Done? #12: shipped' --task 12", "echo q done-approve"):
+            "q ok 12", "unset OPQ_DB; q approve 5", "q say 'unset OPQ_ROLE; then ask' --task 5", "unset OPQ_ROLE; python3 tests/x.py", "q front 'Done? #12: shipped' --task 12", "echo q done-approve"):
     check(f"gate lets Varys: {cmd}", gate(cmd)[0], False)
 # an approved need doesn't open it: a loose operator-only need for Varys's session
 q("need", "Anything.", "--category", "operator-only", "--ask", "x", "--risk", "low", role="godfather")

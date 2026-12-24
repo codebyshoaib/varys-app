@@ -984,7 +984,7 @@ def segment_rule(w: list[str], cwd: str, seg: str) -> Verdict:
     if exe == "q" and w[1:2] == ["gate"]:  # #263: break-glass for a broken gate is the operator's, never a worker's
         return op("machine", "q gate opens the overnight gate")
     qa = q_args(w)
-    if qa is not None and re.match(r"\s*(OPQ_ROLE=|env\s+(?:\S+\s+)*?(?:-i\b|-u\s*OPQ_ROLE\b|OPQ_ROLE=))", seg) and qa[:1] in (["say"], ["front"], ["done-approve"], ["send-back"], ["approve"]):
+    if qa is not None and re.match(r"\s*(?:\w+=\S*\s+)*(OPQ_(?:ROLE|UNATTENDED)=|env\s+(?:\S+\s+)*?(?:-i\b|-u\s*OPQ_(?:ROLE|UNATTENDED)\b|OPQ_(?:ROLE|UNATTENDED)=))", seg) and qa[:1] in (["say"], ["front"], ["done-approve"], ["send-back"], ["approve"]):
         # #440: Varys's "done on their word" reads what the queue recorded of the operator's own messages; a session that
         # clears or changes its role to type as the operator (`OPQ_ROLE= q say --task 5 "mark 5 done"`) would forge it
         return op(DONE_CATEGORY, f"q {qa[0]} with OPQ_ROLE changed: only the operator speaks as the operator")
@@ -1067,6 +1067,11 @@ def segment_rule(w: list[str], cwd: str, seg: str) -> Verdict:
     return ALLOW
 
 
+# a step of its own that drops or changes who the session is, for the commands after it (#51): `unset OPQ_ROLE; q approve 5`
+ROLE_OFF = re.compile(r"\s*(?:(?:unset|export|declare|typeset|readonly|local)\s[^\n]*\bOPQ_(?:ROLE|UNATTENDED)\b|(?:\w+=\S*\s+)*OPQ_(?:ROLE|UNATTENDED)=\S*\s*$)")
+SPEAKS = re.compile(r"\bq['\"]?\s+(?:say|front|done-approve|send-back|approve)\b")
+
+
 def bash_rule(cmd: str, cwd: str, depth: int = 0) -> Verdict:
     if depth > 3:
         return Verdict("unsure", "shell", "deeply nested shell")
@@ -1086,8 +1091,11 @@ def bash_rule(cmd: str, cwd: str, depth: int = 0) -> Verdict:
     docs = heredocs(cmd)
     d = cwd
     verdicts = []
-    db = False
+    db = role_off = False
     for seg in segments(body):
+        if role_off and SPEAKS.search(seg):
+            return op(DONE_CATEGORY, "q with OPQ_ROLE changed: only the operator speaks as the operator")
+        role_off = role_off or bool(ROLE_OFF.match(seg))
         w = words(seg)
         uw = unwrap(w)
         if uw[:1] == ["cd"] and len(uw) > 1 and not has_var(uw[1]):

@@ -356,6 +356,7 @@ for cat in ("sheet-edit", "operator-only", "data"):
 check("an approval of that kind of step isn't a yes to this edit", run(opq_sheet, "apply", str(n))[0] == 1 and P == before)
 for role in ("worker", "planner", "backoffice", "publisher"):
     check(f"a {role} can't approve it", q("approve", "--need", nd["id"], OPQ_ROLE=role)[0] != 0 and need_of(n)["status"] == "open")
+check("… nor a session that dropped its role", q("approve", "--need", nd["id"], OPQ_UNATTENDED="1")[0] != 0 and need_of(n)["status"] == "open")
 rc, out = q("approve", "--need", nd["id"], OPQ_ROLE="godfather", OPQ_SESSION="varys")
 check("Varys can't either, without a yes of theirs", rc != 0 and "no yes of theirs" in out and need_of(n)["status"] == "open", out)
 opq_doneword.record(con, "what is the weather", "chat")

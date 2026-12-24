@@ -470,7 +470,7 @@ def may_approve(con, needs) -> str:
     their terminal; Varys only passes on a yes they typed after the card was made (the queue's record of their words, opq_doneword)."""
     mine = [n for n in needs if (n["category"] or "") == CATEGORY]
     role = os.environ.get("OPQ_ROLE") or ""
-    if not mine or not role:
+    if not mine or not (role or os.environ.get("OPQ_UNATTENDED")):
         return ""
     if role != "godfather":
         return "a change to a sheet Varys didn't make needs the operator's own yes, on its card"
