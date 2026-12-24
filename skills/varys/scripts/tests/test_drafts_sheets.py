@@ -449,6 +449,45 @@ rc, out = q("approve", "5")
 check("… the operator's Approve there is that edit's yes, and opens no kind of step", rc == 0 and need_of(n)["status"] == "approved" and con.execute("SELECT count(*) FROM approvals").fetchone()[0] == k, out)
 check("… and it goes in", run(opq_sheet, "apply", str(n))[0] == 0 and P[(0, 9)] == {"stringValue": "Thursday"})
 
+# ── an edit among a task's other steps: its yes is its own (#51, live: one Approve took the install and the edit together) ──
+def tstat():
+    return con.execute("SELECT status, resume_prompt FROM tasks WHERE id=5").fetchone()
+
+
+con.execute("UPDATE tasks SET status='parked', resume_prompt=NULL WHERE id=5")
+con.execute("INSERT INTO needs(task_id, session, category, action, created_at, ask, kind, risk) VALUES (5,'q5-x','operator-only','install it',?,'Install it','to-do','low')", (time.time(),))
+inst = con.execute("SELECT max(id) FROM needs").fetchone()[0]
+os.environ.update(OPQ_TASK="5", OPQ_SESSION="q5-x")
+(n1, _), (n3, _) = edit_("write", PL, "--at", "K1", "--values-file", new), edit_("write", PL, "--at", "M1", "--values-file", new)
+del os.environ["OPQ_TASK"], os.environ["OPQ_SESSION"]
+st = lambda i: con.execute("SELECT status FROM needs WHERE id=?", (i,)).fetchone()[0]  # noqa: E731
+rows = opq.needs_view(con)["rows"]
+mine = {r["need"]: r for r in rows if r["need"]}
+check("each edit is a row of its own, with its own button", all(mine.get(need_of(k)["id"], {}).get("primary") == {"label": "Yes, change 3 cells", "action": "need-approve"} for k in (n1, n3)), list(mine))
+check("… and the task's row holds only its other step", [len(r["cards"]) for r in rows if r["task"] == 5] == [1] and not any(c.get("sheet_edit") for r in rows if r["task"] == 5 for c in r["cards"]))
+rc, out = q("approve", "--need", need_of(n1)["id"], OPQ_ROLE="worker", OPQ_TASK="5")
+check("a worker can't approve it that way either", rc != 0 and st(need_of(n1)["id"]) == "open")
+opq_doneword.record(con, f"yes to edit {n1}", "chat")
+rc, out = q("approve", "5", OPQ_ROLE="godfather")
+check("their yes to an edit, passed on for the whole task, approves no edit", st(need_of(n1)["id"]) == st(need_of(n3)["id"]) == "open", out)
+con.execute("UPDATE needs SET status='open' WHERE id=?", (inst,))
+con.execute("UPDATE tasks SET status='parked', resume_prompt=NULL WHERE id=5")
+rc, out = q("approve", "--need", need_of(n1)["id"])
+check("a yes to one edit: that edit, not the install, not the other edit", rc == 0 and st(need_of(n1)["id"]) == "approved" and st(inst) == "open" and st(need_of(n3)["id"]) == "open", out)
+check("… and the task goes on, told the one command and nothing more", tstat()[0] == "ready" and f"q sheet apply {n1}" in tstat()[1] and "install it" not in tstat()[1], tuple(tstat()))
+con.execute("UPDATE tasks SET status='parked', resume_prompt=NULL WHERE id=5")
+rc, out = q("approve", "5")
+check("the task's Approve: its other step, never the edit", rc == 0 and st(inst) == "approved" and st(need_of(n3)["id"]) == "open" and f"edit {n3}" in out, out)
+con.execute("UPDATE tasks SET status='parked', resume_prompt=NULL WHERE id=5")
+rc, out = q("decline", "--need", need_of(n3)["id"])
+check("No to the last one: the task goes on without it", rc == 0 and st(need_of(n3)["id"]) == "declined" and tstat()[0] == "ready" and "said no" in tstat()[1], (out, tuple(tstat())))
+con.execute("UPDATE tasks SET status='parked', resume_prompt=NULL WHERE id=5")
+os.environ.update(OPQ_TASK="5", OPQ_SESSION="q5-x")
+(n1, _), (n3, _) = edit_("write", PL, "--at", "O1", "--values-file", new), edit_("write", PL, "--at", "Q1", "--values-file", new)
+del os.environ["OPQ_TASK"], os.environ["OPQ_SESSION"]
+rc, out = q("approve", "5")
+check("two edits and nothing else: the task's Approve asks which", rc != 0 and "one at a time" in out and st(need_of(n1)["id"]) == st(need_of(n3)["id"]) == "open", out)
+
 # ── what is kept where, and a sign-in from before ─────────────────────────────────────────────
 dump = "\n".join(con.iterdump())
 leaks = [w for w in ("zebra", "giraffe", "panda", "Thursday", "walrus", "Confirmed", "Garden", "Visit plan", "January", HALL, ANNA, "Hall booking", "Rake") if w in dump]

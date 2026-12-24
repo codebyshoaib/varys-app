@@ -4657,6 +4657,16 @@ def credential_cards(con, cfg: dict | None = None, usage_by_acct: dict | None = 
     return out
 
 
+def need_row(n) -> dict:
+    """One need as a row of its own: a loose one, or a task's sheet edit (#51)."""
+    return {"key": f"n{n['id']}", "task": None, "need": n["id"], "title": n["session"] or "a session", "status": "open",
+            "prio": 2, "updated_at": n["created_at"], "kind": need_kind(n),
+            "ask": n["ask"] or ask_line(n["action"]), "risk": n["risk"] if n["risk"] in RISK_RANK else None,
+            "meta": [f"from {n['session'] or 'a session'}"], "primary": {"label": get_card(n).get("yes_label") or "Approve", "action": "need-approve"},
+            "steps": 1, "touches": n["touches"], "yes_does": n["yes_does"], "undo": n["undo"],
+            "preview": [n["preview"]] if n["preview"] else [], "cards": [need_card(n)], "text": f"{n['category']}: {n['action']}"}
+
+
 def needs_view(con) -> dict:
     """{rows, waiting, kept, low_risk, accounts}: what waits on the operator, one row per task (and per loose need), and
     #163's credential cards."""
@@ -4687,6 +4697,9 @@ def needs_view(con) -> dict:
                          "card": pc, "size": t["size"], "text": (t["plan_summary"] or "").strip()})
             continue
         ns = open_needs.get(t["id"], [])
+        edits = [n for n in ns if n["category"] == "sheet-edit"]  # #51: each its own row and its own yes, never the task's Approve
+        ns = [n for n in ns if n["category"] != "sheet-edit"]
+        rows += [{**need_row(n), "title": t["title"], "ws": base["ws"], "prio": base["prio"], "meta": [f"for #{t['id']}"]} for n in edits]
         mine = [n for n in ns if not scratch_cleanup(n)]
         scratch = [n for n in ns if scratch_cleanup(n)]
         if scratch:
@@ -4696,6 +4709,8 @@ def needs_view(con) -> dict:
         reason = (t["park_reason"] or "").strip()
         if reason.startswith("Waiting on the operator to approve:"):
             reason = ""
+        if edits and not ns and not reason:
+            continue
         question = bool(reason) or not ns
         steps_text = "\n\n".join(f"{n['category']}: {n['action']}" for n in mine)
         if question:
@@ -4730,14 +4745,7 @@ def needs_view(con) -> dict:
                      "touches": pick("touches"), "yes_does": pick("yes_does"), "undo": pick("undo"),
                      "preview": list(dict.fromkeys(n["preview"] for n in mine if n["preview"])),
                      "cards": [need_card(n) for n in mine], "text": steps_text})
-    for n in open_needs.get(None, []):
-        kind = need_kind(n)
-        rows.append({"key": f"n{n['id']}", "task": None, "need": n["id"], "title": n["session"] or "a session", "status": "open",
-                     "prio": 2, "updated_at": n["created_at"], "kind": kind,
-                     "ask": n["ask"] or ask_line(n["action"]), "risk": n["risk"] if n["risk"] in RISK_RANK else None,
-                     "meta": [f"from {n['session'] or 'a session'}"], "primary": {"label": get_card(n).get("yes_label") or "Approve", "action": "need-approve"},
-                     "steps": 1, "touches": n["touches"], "yes_does": n["yes_does"], "undo": n["undo"],
-                     "preview": [n["preview"]] if n["preview"] else [], "cards": [need_card(n)], "text": f"{n['category']}: {n['action']}"})
+    rows += [need_row(n) for n in open_needs.get(None, [])]
     rows.sort(key=lambda r: (r["prio"], NEED_GROUP.get(r["kind"], 1), -RISK_RANK.get(r["risk"], -1), r["updated_at"] or 0))
     week = now() - 7 * 86400
     closed = con.execute("SELECT n.*, t.title FROM needs n LEFT JOIN tasks t ON t.id=n.task_id WHERE n.status IN ('closed','replaced') "

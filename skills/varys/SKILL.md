@@ -264,7 +264,7 @@ domain (DMARC), so it may be forged. Gmail unreadable is said once: at once for 
 text) and go in as text, numbers or yes/no: `=…` stays text. Nothing deletes a sheet or tab, or shares one.
 - A sheet Varys made: written at once; a filled cell needs `--over`.
 - Any other sheet: nothing is written. The edit gets a number and a card with every cell, now and after. Only the operator's yes
-  to that card lets `q sheet apply <n>` write it, once; no 3-hour approval or approval of a kind of step counts. The cells are read
+  to that card lets `q sheet apply <n>` write it, once; no 3-hour approval or approval of a kind of step counts, and a task's Approve leaves its edits waiting (`q approve --need <id>`). The cells are read
   again first: changed since, and it asks again. Unanswered, it ends after 24 hours.
 - Undo: 30 days, only cells that still hold what was written, formulas back as formulas; on a sheet Varys didn't make it asks too.
   An added tab can't be undone.

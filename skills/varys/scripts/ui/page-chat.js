@@ -163,18 +163,8 @@
   function editCard(n) {
     const S = V.state(), r = S ? S.needs_view.rows.find(x => V.editOf(x) === n) : null;
     if (!r) return null;
-    const loose = r.task == null, id = loose ? r.need : r.task, err = h("p.err", { role: "alert" });
-    const press = (label, action, cls) => {
-      const b = h("button.btn" + cls, { type: "button" }, label);
-      b.addEventListener("click", async () => {
-        b.disabled = true; err.textContent = "";
-        try { await V.api("/api/act", { action, id: String(id), text: "" }); V.toast(action.endsWith("approve") ? "Approved." : "Nothing changes."); V.refresh(); }
-        catch (e) { b.disabled = false; err.textContent = e.message; }
-      });
-      return b;
-    };
     return h("div.chat-card.chat-edit", { "data-edit-card": String(n) }, h("div.chat-card-t", h("span.tag", "Sheet edit, not made by Varys"), V.sheetEdit(n)),
-      h("div.actions", press(r.primary.label, loose ? "need-approve" : "approve", ".primary"), press("No", loose ? "need-close" : "decline", "")), err);
+      V.editAnswers(r.need, r.primary.label));
   }
 
   // ---- the conversation as pieces ----

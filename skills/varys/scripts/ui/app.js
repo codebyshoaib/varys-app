@@ -220,6 +220,21 @@
   // a sheet edit's cells, now and after (#51), read from its private file when the card is drawn; an edit never changes, so once
   const edits = new Map();
   const editOf = (r) => { const c = (r && r.cards || []).filter(x => x.sheet_edit); return c.length === 1 && r.cards.length === 1 ? c[0].sheet_edit : null; };
+  // its own two answers, wherever it shows: a yes here is to this edit, never to the task's other steps
+  function editAnswers(need, label) {
+    const err = h("p.err", { role: "alert" }), btns = [];
+    const press = (text, action, cls) => {
+      const b = h("button.btn" + cls, { type: "button" }, text);
+      b.addEventListener("click", async () => {
+        btns.forEach(x => (x.disabled = true)); err.textContent = "";
+        try { await api("/api/act", { action, id: String(need), text: "" }); toast(action === "need-approve" ? "Approved." : "Nothing changes."); refresh(); }
+        catch (e) { btns.forEach(x => (x.disabled = false)); err.textContent = e.message; }
+      });
+      btns.push(b);
+      return b;
+    };
+    return h("div.sheet-edit-a", h("div.actions", press(label, "need-approve", ".primary"), press("No", "need-close", "")), err);
+  }
   function sheetEdit(n) {
     const box = h("div.sheet-edit", { "data-edit": String(n) }, h("p.sheet-edit-t", "Reading the change…"));
     const draw = (v, all) => {
@@ -822,7 +837,7 @@
 
   // ---- what page-*.js files use ----
   window.V = { h, icon, ICONS, api, b64u, unb64u, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
-    sheetEdit, editOf, state: () => S, route: () => route, deadAccount, waitingOn, promptOf,
+    sheetEdit, editOf, editAnswers, state: () => S, route: () => route, deadAccount, waitingOn, promptOf,
     page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
 
   window.addEventListener("hashchange", go);

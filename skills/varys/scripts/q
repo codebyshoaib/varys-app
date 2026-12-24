@@ -2283,6 +2283,30 @@ def sheet_yes(con, needs):
             raise SystemExit(f"q approve: {why}")
 
 
+def approve_edit(con, n, note):
+    """#51: a sheet edit a task asked for, by its own yes: this edit, and none of the task's other steps."""
+    sheet_yes(con, [n])
+    num, t = opq.get_card(n).get("sheet_edit"), opq.get_task(con, n["task_id"])
+    con.execute("UPDATE needs SET status='approved', decided_at=? WHERE id=?", (opq.now(), n["id"]))
+    opq.event(con, t["id"], "need-approved", f"need {n['id']} sheet-edit: edit {num}" + (f" — {note}" if note else ""))
+    if t["status"] != "parked":
+        return print(f"need {n['id']} approved: edit {num}, this one edit only; #{t['id']} is {t['status']} and writes it with q sheet apply {num}")
+    go_on(con, t, f"The operator approved edit {num} of a Google Sheet: that one edit, no other step. Run it now: q sheet apply {num} . Check it went in.\n", note, "approved")
+    print(f"need {n['id']} approved: edit {num}, this one edit only; {starts(con, t['id'])}")
+
+
+def go_on(con, t, prompt, note, kind):
+    """A parked task goes on after an answer to one of its sheet edits; what else it waits for still waits, and it is told so."""
+    left = con.execute("SELECT ask FROM needs WHERE task_id=? AND status='open' ORDER BY id", (t["id"],)).fetchall()
+    reason = (t["park_reason"] or "").strip()
+    if left:
+        prompt += "Not approved, still waiting: " + "; ".join(x["ask"] or "a step" for x in left) + ".\n"
+    if reason and not reason.startswith("Waiting on the operator to approve:"):
+        prompt += f"Your question has no answer yet: {(t['ask'] or reason)[:300]}\n"
+    resume(con, t["id"], prompt + (f"Note from the operator: {note}\n" if note else "") +
+           "Then finish with q done and a report, or q park again if something still waits.", kind, note or "a sheet edit")
+
+
 def approve_need(a, con):
     """A loose need (no task: Varys's, or the operator's own session while they were away): the session
     that asked may do that kind of step for 3 hours (q-gate checks session_approvals). Varys is told."""
@@ -2290,6 +2314,8 @@ def approve_need(a, con):
     if os.environ.get("OPQ_ROLE") in ("worker", "planner", "backoffice"):  # only the operator (or Varys on their word) approves
         raise SystemExit("q approve --need: only the operator approves a need; record yours with q need and carry on")
     n, note = need_args(a, "approve")
+    if n["category"] == "sheet-edit" and n["task_id"] is not None:
+        return approve_edit(con, n, note)
     if n["task_id"] is not None:
         raise SystemExit(f"q approve: need {n['id']} belongs to #{n['task_id']}; approve it with q approve {n['task_id']} "
                          "(that resumes the task to do it)")
@@ -2330,6 +2356,13 @@ def decline_need(a, con):
     con.execute("UPDATE needs SET status='declined', decided_at=? WHERE id=?", (opq.now(), n["id"]))
     opq.event(con, n["task_id"], "need-declined", f"need {n['id']} [{n['session'] or '-'}] {n['category']}: "
               f"{n['action'][:200]}" + (f" — {note}" if note else ""))
+    if n["category"] == "sheet-edit" and n["task_id"] is not None:  # #51: with nothing else to wait for, the task goes on
+        t = opq.get_task(con, n["task_id"])
+        reason = (t["park_reason"] or "").strip()
+        if t["status"] == "parked" and (not reason or reason.startswith("Waiting on the operator to approve:")) and not con.execute(
+                "SELECT 1 FROM needs WHERE task_id=? AND status='open'", (t["id"],)).fetchone():
+            go_on(con, t, f"The operator said no to edit {opq.get_card(n).get('sheet_edit')} of a Google Sheet. Don't write it, and don't ask for it again.\n", note, "declined")
+            return print(f"need {n['id']} closed; {starts(con, t['id'])}")
     print(f"need {n['id']} closed" + (f" ({note})" if note else "") + (f"; #{n['task_id']} stays as it is" if n["task_id"] else ""))
 
 
@@ -2348,6 +2381,13 @@ def cmd_approve(a, con):
     needs = con.execute("SELECT * FROM needs WHERE task_id=? AND status='open'", (t["id"],)).fetchall()
     if not needs:
         raise SystemExit(f"q approve: #{t['id']} isn't waiting on an approval (it's {t['status']})")
+    edits = [n for n in needs if n["category"] == "sheet-edit"]  # #51: a yes to the task is never a yes to an edit among its steps
+    if len(edits) == len(needs) > 1:
+        raise SystemExit(f"q approve: {len(edits)} sheet edits wait on #{t['id']}; approve them one at a time: "
+                         + " · ".join(f"q approve --need {n['id']} (edit {opq.get_card(n).get('sheet_edit')})" for n in edits))
+    if edits and len(edits) < len(needs):
+        needs = [n for n in needs if n["category"] != "sheet-edit"]
+        print("Not approved, each needs its own yes: " + ", ".join(f"edit {opq.get_card(n).get('sheet_edit')} (need {n['id']})" for n in edits))
     sheet_yes(con, needs)
     for n in needs:
         con.execute("UPDATE needs SET status='approved', decided_at=? WHERE id=?", (opq.now(), n["id"]))

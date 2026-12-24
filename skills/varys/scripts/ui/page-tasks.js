@@ -422,6 +422,7 @@
       c.text && c.text !== c.ask ? h("p.task-why", c.text) : null,
       facts.length ? h("dl.task-facts", facts.map(([k, v]) => [h("dt", k), h("dd", String(v))])) : null,
       c.sheet_edit ? V.sheetEdit(c.sheet_edit) : null,
+      c.sheet_edit ? V.editAnswers(c.id, c.primary) : null,
       c.draft ? h("div.task-draft", h("span.task-quiet", "The draft"), h("p", c.draft)) : null,
       c.cmd ? h("pre.task-cmd", h("code", c.cmd)) : null,
       (c.evidence || []).length ? h("div.task-ev", c.evidence.map(evChip)) : null,

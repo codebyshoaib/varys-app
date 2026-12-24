@@ -77,6 +77,12 @@ try {
   await t.locator(`.sheet-edit[data-edit="${C}"] tbody tr`).first().waitFor();
   check('the task\'s page shows them too', /Thursday 15 January/.test(await t.locator(`.sheet-edit[data-edit="${C}"]`).first().textContent()));
 
+  check('… with its own Yes and No', JSON.stringify(await t.locator('.sheet-edit-a button').allTextContents()) === JSON.stringify(['Yes, change 1 cell', 'No']), await t.locator('.sheet-edit-a button').allTextContents());
+  const others = py('print(con.execute("SELECT count(*) FROM needs WHERE task_id=9 AND status=\'open\'").fetchone()[0])');
+  check('#9 has another step waiting beside its edit', Number(others) >= 2, others);
+  await t.locator('.sheet-edit-a .btn.primary').click();
+  check('Yes there: that edit, not the task\'s other step', await until(() => st(C) === 'approved') && py('print(con.execute("SELECT count(*) FROM needs WHERE task_id=9 AND status=\'open\'").fetchone()[0])') === String(others - 1), [st(C), others]);
+
   const m = await open('', { viewport: { width: 390, height: 844 } }, 'dark');
   await row(m, A).locator('tbody tr').first().waitFor();
   check('nothing is wider than a phone', await m.evaluate(() => document.documentElement.scrollWidth <= 390) && await row(m, A).locator('.sheet-edit-w').evaluate(e => e.scrollWidth <= e.clientWidth + 1), await m.evaluate(() => document.documentElement.scrollWidth));
@@ -88,7 +94,7 @@ try {
   check('the chat shows the edit Varys names', await card.locator('tbody tr').count() === 3 && JSON.stringify(await card.locator('.actions button').allTextContents()) === JSON.stringify(['Yes, change 3 cells', 'No']), await card.textContent());
   await shot(card, 'chat');
   await card.locator('.btn.primary').click();
-  check('Yes there approves that edit', await until(() => st(A) === 'approved') && st(C) === 'open', [st(A), st(C)]);
+  check('Yes there approves that edit', await until(() => st(A) === 'approved'), st(A));
   check('… and Varys is told the one command', py('print(con.execute("SELECT text FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0])').includes(`q sheet apply ${A}`));
   check('no page errors', errors.length === 0, errors);
 } finally {
