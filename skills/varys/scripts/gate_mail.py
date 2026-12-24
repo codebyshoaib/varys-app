@@ -204,10 +204,34 @@ def _own(path: str) -> bool:
     return os.path.basename(path) in OWN and any(os.path.exists(os.path.join(d, *x, "opq_google.py")) for x in ((), ("skills", "varys", "scripts")))
 
 
+CODE_EXT = (".py", ".sh", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".php")
+_NEW: dict[str, str] = {}  # files this very command writes (a heredoc, echo, printf): not on disk yet when the gate looks
+
+
+def _writes(cmd: str, cwd: str) -> dict[str, str]:
+    """{path: text} of the files a command writes with words of its own, so running one in the same command is seen (#51)."""
+    dirs, out, body = [cwd], {}, g.strip_heredocs(cmd)
+    for seg in g.segments(body):
+        uw = g.unwrap(g.words(seg))
+        if uw[:1] == ["cd"] and len(uw) > 1:
+            dirs.append(g.resolve(re.sub(r"^\$\{?HOME\}?", lambda m: g.HOME, uw[1]), dirs[-1]))
+    said = [seg for seg in g.segments(body) if g.unwrap(g.words(seg))[:1] in (["echo"], ["printf"])]
+    for head, text in g.heredocs(cmd) + [(s, " ".join(g.unwrap(g.words(s))[1:]).replace("\\n", "\n")) for s in said]:
+        for f in re.findall(r"(?:>>?\|?|\btee\b(?:\s+-\w+)*)\s*[\"']?([^\s\"'<>|;&]+)", head):
+            for d in dirs:
+                k = g.resolve(re.sub(r"^\$\{?HOME\}?", lambda m: g.HOME, f), d)
+                out[k] = out.get(k, "") + text + "\n"
+    return out
+
+
 def script_hit(path: str, cwd: str, depth: int, sandboxed: bool = False) -> str:
     """The same of a script file a command runs. A test of Varys's own run in its sandbox (a fake home, a stand-in for Google) passes."""
     if _own(path) or sandboxed and re.search(r"/tests/(?:unit/)?(?:test_\w+\.(?:py|sh)|\w+\.mjs)$", path):
         return ""
+    if path in _NEW and depth <= 4:
+        why = _text_hit(path, _NEW[path], cwd, depth)
+        if why:
+            return why
     try:
         if not os.path.isfile(path) or os.path.getsize(path) > SCRIPT_MAX:
             return ""
@@ -217,7 +241,10 @@ def script_hit(path: str, cwd: str, depth: int, sandboxed: bool = False) -> str:
         return ""
     if b"\0" in raw[:4096]:
         return ""
-    text = raw.decode("utf-8", "replace")
+    return _text_hit(path, raw.decode("utf-8", "replace"), cwd, depth)
+
+
+def _text_hit(path: str, text: str, cwd: str, depth: int) -> str:
     first = text.split("\n", 1)[0]
     if path.endswith((".sh", ".bash", ".zsh")) or re.match(r"#!.*\b(?:ba|z|da)?sh\b", first):
         return shell_hit(text, cwd, depth + 1)
@@ -290,7 +317,7 @@ def run_hit(uw: list[str], seg: str, cwd: str, depth: int, sandboxed: bool = Fal
         return "php's mail() sends mail"
     if _interpreter(exe):
         if "-m" not in args and not any(a in ("-c", "-e", "--eval", "-r") for a in args):
-            f = next((p for p in (g.resolve(a, cwd) for a in g.strip_redirects(args) if not a.startswith("-") and not g.has_var(a)) if os.path.isfile(p)), None)
+            f = next((p for p in (g.resolve(a, cwd) for a in g.strip_redirects(args) if not a.startswith("-") and not g.has_var(a)) if p in _NEW or p.endswith(CODE_EXT) or os.path.isfile(p)), None)
             why = script_hit(f, cwd, depth, sandboxed) if f else ""
             if why or f and (sandboxed or _own(f)):
                 return why
@@ -311,6 +338,9 @@ def shell_hit(cmd: str, cwd: str, depth: int = 0) -> str:
     """Why this shell command could send mail (or hand over a sign-in that can); '' when it doesn't."""
     if depth > 4 or not cmd:
         return ""
+    if depth == 0:
+        _NEW.clear()
+        _NEW.update(_writes(cmd, cwd))
     body = g.strip_heredocs(cmd)
     d = cwd
     for line in g.segments(body, "\n;&()"):  # one pipeline at a time
