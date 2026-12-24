@@ -4076,14 +4076,14 @@ def need_card(n) -> dict:
     return {"id": _get(n, "id"), "kind": kind, "ask": mask(_get(n, "ask") or ""), "risk": _get(n, "risk") if _get(n, "risk") in RISK_RANK else None,
             "touches": mask(_get(n, "touches") or "") or None, "yes_does": mask(_get(n, "yes_does") or "") or None,
             "undo": mask(_get(n, "undo") or "") or None, "preview": _get(n, "preview"), "category": _get(n, "category"),
-            "primary": NEED_PRIMARY_KIND.get(kind, "Approve"), **need_view(n)}
+            "primary": get_card(n).get("yes_label") or NEED_PRIMARY_KIND.get(kind, "Approve"), **need_view(n)}
 
 
 def need_view(n) -> dict:
     """A need's card fields for the views: its text (30 words), after, evidence, the command and details folded
     (their length only, and the command itself: the operator copies it), to and draft, can and where it goes, what."""
     c = get_card(n)
-    out = {k: c[k] for k in ("after", "to", "draft", "can", "goes_in", "what", "evidence", "cmd") if c.get(k)}
+    out = {k: c[k] for k in ("after", "to", "draft", "can", "goes_in", "what", "evidence", "cmd", "sheet_edit") if c.get(k)}
     if isinstance(c.get("covered_by"), dict) and c["covered_by"].get("words"):  # #337: his words that cover the step
         out["covered_by"] = {k: v for k, v in c["covered_by"].items() if k in ("words", "source", "scope", "said_at", "by")}
     if c.get("details"):
@@ -4562,7 +4562,7 @@ NEED_KINDS = ("question", "plan", "production", "data", "delete", "credential", 
 RISKS = ("none", "low", "contained", "wide")
 RISK_RANK = {"wide": 3, "contained": 2, "low": 1, "none": 0}
 CATEGORY_KIND = {"production": "production", "send": "send", "delete": "delete", "credentials": "credential",
-                 "credential": "credential", "money": "payment", "payment": "payment", "machine": "machine", "data": "data"}
+                 "credential": "credential", "money": "payment", "payment": "payment", "machine": "machine", "data": "data", "sheet-edit": "data"}
 NEED_PRIMARY = {"question": "Answer…", "plan": "Approve", "send": "Send", "share": "Share", "to-do": "Done"}
 NEED_GROUP = {"question": 0, "send": 2, "share": 2, "to-do": 3}  # the rest (production, plans …) are 1
 ASK_WORDS = 10
@@ -4718,7 +4718,7 @@ def needs_view(con) -> dict:
         rows.append({**base, "kind": kind, "ask": head["ask"] or ask_line(action),
                      "risk": max(risks, key=RISK_RANK.get) if risks else None,
                      "meta": [f"{len(mine)} steps inside"] if len(mine) > 1 else [],
-                     "primary": {"label": NEED_PRIMARY.get(kind, "Approve"), "action": "approve"}, "steps": len(mine),
+                     "primary": {"label": (len(mine) == 1 and get_card(head).get("yes_label")) or NEED_PRIMARY.get(kind, "Approve"), "action": "approve"}, "steps": len(mine),
                      "touches": pick("touches"), "yes_does": pick("yes_does"), "undo": pick("undo"),
                      "preview": list(dict.fromkeys(n["preview"] for n in mine if n["preview"])),
                      "cards": [need_card(n) for n in mine], "text": steps_text})
@@ -4727,7 +4727,7 @@ def needs_view(con) -> dict:
         rows.append({"key": f"n{n['id']}", "task": None, "need": n["id"], "title": n["session"] or "a session", "status": "open",
                      "prio": 2, "updated_at": n["created_at"], "kind": kind,
                      "ask": n["ask"] or ask_line(n["action"]), "risk": n["risk"] if n["risk"] in RISK_RANK else None,
-                     "meta": [f"from {n['session'] or 'a session'}"], "primary": {"label": "Approve", "action": "need-approve"},
+                     "meta": [f"from {n['session'] or 'a session'}"], "primary": {"label": get_card(n).get("yes_label") or "Approve", "action": "need-approve"},
                      "steps": 1, "touches": n["touches"], "yes_does": n["yes_does"], "undo": n["undo"],
                      "preview": [n["preview"]] if n["preview"] else [], "cards": [need_card(n)], "text": f"{n['category']}: {n['action']}"})
     rows.sort(key=lambda r: (r["prio"], NEED_GROUP.get(r["kind"], 1), -RISK_RANK.get(r["risk"], -1), r["updated_at"] or 0))

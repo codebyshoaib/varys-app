@@ -38,7 +38,7 @@ RISK_OK = ("none", "low", "contained")      # a "wide" step is never pointed at 
 STAGE_WORDS = re.compile(r"\b(staging|sandbox)\b", re.I)
 STAGE_ACTION = re.compile(r"\b(merge|push|cherry-pick|deploy|promote)\b", re.I)   # a staging step that acts, not one that reads
 RELEASE_ACTION = re.compile(r"git\s+push|setup\.sh|\binstall\b|\brelease\b", re.I)
-NEVER_CATEGORIES = ("send", "share", "payment", "money", "credential", "credentials", "data", "question", "plan")
+NEVER_CATEGORIES = ("send", "share", "payment", "money", "credential", "credentials", "data", "question", "plan", "sheet-edit")
 # the operator's whatever the category: going public, or a step that asks them to read, check or decide
 OWN_WORDS = re.compile(r"go[- ]?public|going public|open[- ]?source|oss[- ]ready|make (?:it|the repo) public", re.I)
 OWN_ASK = re.compile(r"^\s*(read|review|look|check|decide|choose|pick|confirm|sign|answer|tell|approve the copy)\b", re.I)
@@ -131,7 +131,7 @@ def needs_for_godfather(con, cfg=None) -> list[dict]:
 # operator's words approve that exact step: its card (`q need … --covered`), its task's brief, notes, answers or approved
 # plan, or an OPERATOR.md scoped exception naming the task or the person. `q needs --triage` lists each open need with the
 # words found and a verdict (mine | his | unclear); the heartbeat names the covered ones at once.
-NO_COVER_CATEGORIES = ("payment", "money", "credential", "credentials")   # never covered by words found, or set
+NO_COVER_CATEGORIES = ("payment", "money", "credential", "credentials", "sheet-edit")   # never covered by words found, or set (#51: an edit is approved on its own card)
 _SAYS = r"(?:varys|godfather|the\s+orchestrator|gf)"  # Varys: its own name, and upstream's
 APPROVAL_RES = [re.compile(x, re.I) for x in (
     _SAYS + r"\s+(?:may|can|could|will|should|is\s+allowed\s+to|is\s+to)\s+(?:also\s+)?approv\w*",

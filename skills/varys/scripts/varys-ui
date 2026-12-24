@@ -62,6 +62,7 @@ and on the phone.
   /pages/<id>/<name>/<file>       a task's own page (#134, q page; opq_pages): only files under work/<id>/pages/<name>/, by a
                                   checked path; HTML and SVG with CSP "sandbox allow-scripts" (no same-origin: no token, no
                                   state, no actions). The task pane frames it the same way
+  /api/sheet-edit/<n>             a sheet edit's cells, old and new (#51), from its private file: never in /api/state
   /api/task/<id>/need/<n>         a need's details file (#134), read when its card's fold opens. POST /api/act also takes
                                   queue-next {id, text: which --next line} and page-share {id, text: the page's name}
   /api/devices                    the phone link and the phones that opened it (#197); POST {action: unpair, id}: forget one
@@ -1723,6 +1724,13 @@ class Handler(BaseHTTPRequestHandler):
             if not n:
                 return self._json(404, {"error": "no such need"})
             return self._json(200, {"details": opq.mask(opq.get_card(n).get("details") or "")})
+        m = re.match(r"^/api/sheet-edit/(\d+)$", self.path)
+        if m:  # #51: the cells of one sheet edit, old and new, read from its private file when the card is drawn
+            import opq_edit
+            try:
+                return self._json(200, opq_edit.view(opq.db(), m.group(1)))
+            except ValueError as e:
+                return self._json(404, {"error": str(e)})
         m = re.match(r"^/api/task/(\d+)/chat$", self.path)
         if m:
             try:

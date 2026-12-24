@@ -1,13 +1,16 @@
-"""opq_mail — the operator's Gmail, read-only (#45), and one line when a sender they chose writes.
+"""opq_mail — reading the operator's Gmail (#45), and one line when a sender they chose writes. Drafts are opq_draft's (#51).
 
 The Gmail API with
-Varys's one Google sign-in (opq_google: q google login), scope gmail.readonly. Every call here is a GET: nothing can send,
-draft, label, delete or mark as read. No model.
+Varys's one Google sign-in (opq_google: q google login). Every call here is a GET: nothing labels, deletes or marks as read,
+and Varys never sends mail: it writes a draft, and the operator sends it from Gmail. No model.
 
   q mail search "<query>" [--max 10]          Gmail's own search words: from:, subject:, after:2026/12/01, has:attachment …
   q mail unread [--from <name>] [--max 10]    unread in the inbox; --from: from one sender (a name in MAIL_ALERTS, an address
                                               or a domain), Spam included
   q mail read <id> [--chars 8000]             one mail as plain text; its attachments are listed, never downloaded
+  q mail draft new --file mail.txt            a draft in their Gmail (opq_draft): To:, Cc:, Subject: lines, a blank line, the text
+               new --reply <id> --file f      … as a reply in that mail's thread (To and Subject come from it; --all: everyone on it)
+               edit <draft> --file f · ls · show <draft>      only drafts Varys made; one changed in Gmail since is left alone
   q mail doctor                               the sign-in, one read, the senders watched and the last look
   --json on the first three
 
@@ -430,7 +433,7 @@ def cmd_doctor(con) -> int:
     if t:
         try:
             get("/profile")
-            print("Gmail         read OK, read-only")
+            print("Gmail         read OK; drafts only, never a send")
         except GoogleError as e:
             print(f"Gmail         {e}")
             ok = False
@@ -457,9 +460,15 @@ def main(argv: list[str], con=None) -> int:
     try:
         if act == "doctor":
             return cmd_doctor(con or opq.db())
+        if act == "send" or argv[:2] == ["draft", "send"]:
+            print("q mail: Varys never sends mail. The draft is in Gmail: open Drafts and press Send there", file=sys.stderr)
+            return 2
+        if act == "draft":
+            import opq_draft
+            return opq_draft.main(argv[1:], con or opq.db())
         fn = {"search": cmd_search, "unread": cmd_unread, "read": cmd_read}.get(act)
         if not fn:
-            print(f"q mail: unknown '{act}' (search | unread | read | doctor; it only reads)", file=sys.stderr)
+            print(f"q mail: unknown '{act}' (search | unread | read | draft | doctor)", file=sys.stderr)
             return 2
         return fn(argv[1:])
     except ValueError as e:

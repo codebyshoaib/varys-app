@@ -39,8 +39,8 @@ SERVICE_HOST = re.compile(r"\bapi(?:\.eu)?\.(?:resend|sendgrid|mailgun|postmarka
                           r"|\bemail\.[\w-]+\.amazonaws\.com\b", re.I)
 SERVICE_CALL = re.compile(r"\bemails\.send\s*\(|\bsgMail\.send\b|\bSendGridAPIClient\b|\b(?:boto3|ses|SESClient)\b[\s\S]{0,400}\b(?:send_email|send_raw_email|SendEmailCommand)\b", re.I)
 POSTS = re.compile(r"\.post\s*\(|\bmethod\W{1,6}POST\b|\bdata\s*=|\s-T\s", re.I)
-OURS = re.compile(r"\b(?:import|from)\s+(?:[\w, ]+,\s*)?opq_(?:google|mail|sheet)\b|\bopq_cal\b[^\n]*\b(?:access_token|read_token|signin|call)\b"
-                  r"|\b(?:import_module|__import__)\(\W*opq_(?:google|mail|sheet|cal)\b")
+OURS = re.compile(r"\b(?:import|from)\s+(?:[\w, ]+,\s*)?opq_(?:google|mail|sheet|draft|edit)\b|\bopq_cal\b[^\n]*\b(?:access_token|read_token|signin|call)\b"
+                  r"|\b(?:import_module|__import__)\(\W*opq_(?:google|mail|sheet|draft|edit|cal)\b")
 _TOKEN = r"(?:google|gcal)(?:-(?!client)[\w-]+)?\.json"
 TOKEN_IN_CODE = re.compile(r"varys[\W_]{1,12}" + _TOKEN + r"|secrets[\W_]{1,12}google\b[\s\S]{0,200}\btoken[\w-]*\.json", re.I)
 OLDER = os.path.join(".config", "secrets", "google")  # where a sign-in made before Varys's own is kept (its token*.json)
@@ -152,7 +152,7 @@ def code_hit(text: str) -> str:
 
 
 MAIL_MODULES = {"smtplib", "aiosmtplib", "yagmail"}
-OUR_MODULES = {"opq_google", "opq_mail", "opq_sheet"}
+OUR_MODULES = {"opq_google", "opq_mail", "opq_sheet", "opq_draft", "opq_edit"}
 RUNS_TEXT = re.compile(r"(?<![\w.])(?:exec|eval)\s*\(|\bos\.(?:system|popen|exec\w+|spawn\w+)\b|\bsubprocess\b")
 
 

@@ -1551,6 +1551,12 @@ def main():
                 log(line)
         except Exception as e:  # noqa: BLE001 — mail never stops a tick
             log(f"mail: {type(e).__name__}: {e}")
+        try:  # #51: a sheet edit nobody answered ends after 24 hours; kept old values go after 30 days (no request to Google)
+            import opq_edit
+            for line in opq_edit.tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — a sheet never stops a tick
+            log(f"sheet edits: {type(e).__name__}: {e}")
         try:  # #263: a computer quiet 2 hours in off-hours: one card
             import opq_nodes
             for name in opq_nodes.tick(con, cfg):

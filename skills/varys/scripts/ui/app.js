@@ -217,13 +217,37 @@
         m.queued ? count(m.queued, "queued") : null));
   }
 
+  // a sheet edit's cells, now and after (#51), read from its private file when the card is drawn; an edit never changes, so once
+  const edits = new Map();
+  const editOf = (r) => { const c = (r && r.cards || []).filter(x => x.sheet_edit); return c.length === 1 && r.cards.length === 1 ? c[0].sheet_edit : null; };
+  function sheetEdit(n) {
+    const box = h("div.sheet-edit", { "data-edit": String(n) }, h("p.sheet-edit-t", "Reading the change…"));
+    const draw = (v, all) => {
+      if (v.gone) return box.replaceChildren(h("p.sheet-edit-t", "This edit's cells are no longer kept."));
+      const cut = v.cells.slice(0, all ? v.cells.length : 10);
+      const cell = (t) => h("td", t || h("span.sheet-edit-0", "(empty)"));
+      box.replaceChildren(
+        h("p.sheet-edit-t", h("a", { href: v.link, target: "_blank", rel: "noopener" }, v.title || "The sheet"),
+          v.kind === "add-tab" ? `, a new tab: ${v.new_tab}` : `, tab ${v.tab}, ${v.total.toLocaleString()} cell${v.total === 1 ? "" : "s"}${v.undo_of ? `, undo of edit ${v.undo_of}` : ""}`),
+        cut.length ? h("div.sheet-edit-w", h("table", h("thead", h("tr", h("th", "Cell"), h("th", "Now"), h("th", "After"))),
+          h("tbody", cut.map(c => h("tr", h("th", { scope: "row" }, c.at), cell(c.old), cell(c.new)))))) : "",
+        cut.length < v.cells.length ? h("button.btn.text", { type: "button", onclick: () => draw(v, true) }, `Show all ${v.total.toLocaleString()}`)
+          : v.cells.length < v.total ? h("p.sheet-edit-t", `The first ${v.cells.length.toLocaleString()} of ${v.total.toLocaleString()}; q sheet show ${n} has the rest`) : "",
+        h("p.sheet-edit-t", v.kind === "add-tab" ? "Others who open this sheet will see it." : "Others who open this sheet will see it. The old values are kept for 30 days."));
+    };
+    if (!edits.has(n)) edits.set(n, api(`/api/sheet-edit/${n}`).catch(e => { edits.delete(n); throw e; }));
+    edits.get(n).then(v => draw(v, false), e => box.replaceChildren(h("p.err", `Can't show the change (${e.message}). Don't approve what you can't see.`)));
+    return box;
+  }
+
   // one docket row: a decision to settle in place
   function docketRow(r) {
     if (r.kind === "prompt") return window.V.promptRow(r);
     const tid = r.task, isNeed = tid == null;
     const id = isNeed ? r.need : tid;
     const key = r.key;
-    const kindLabel = r.status === "plan_ready" ? KIND.plan : KIND[r.kind] || "Step to approve";
+    const edit = editOf(r);
+    const kindLabel = r.status === "plan_ready" ? KIND.plan : edit ? "Sheet edit" : KIND[r.kind] || "Step to approve";
     // the kind is on the tag: a Done? row's title doesn't say it again (#22)
     const title = String(r.ask || r.title || "").replace(/^Done\?\s*/, "");
     const why = r.card && r.card.why ? r.card.why : (r.ask && r.title && r.ask !== r.title ? r.title : null);
@@ -301,11 +325,13 @@
     if (r.status === "plan_ready") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("revise") }, "Send back"));
     else if (r.status === "done_check") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("send-back") }, "Send back"));
     else if (pa === "approve") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => act("decline") }, "Skip this step"));
+    else if (edit) btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => act("decline") }, "No"));
     const dbtn = h("button.btn.text", { type: "button", "aria-expanded": isNeed ? "false" : null, onclick: () => (isNeed ? details(dbtn) : openTask(tid)) },
       r.status === "plan_ready" ? "Read plan" : "Details");
     btns.push(dbtn);
 
     if (btns.length > 4) row.classList.add("stack");
+    if (edit) more.append(sheetEdit(edit));  // every cell, before the yes
     row.append(
       h("span.tag", kindLabel),
       h("div.lead", h("h3", isNeed ? title : h("a", { href: `#/task/${tid}` }, title)), why && why !== title ? h("span.why", why) : null),
@@ -796,7 +822,7 @@
 
   // ---- what page-*.js files use ----
   window.V = { h, icon, ICONS, api, b64u, unb64u, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
-    state: () => S, route: () => route, deadAccount, waitingOn, promptOf,
+    sheetEdit, editOf, state: () => S, route: () => route, deadAccount, waitingOn, promptOf,
     page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
 
   window.addEventListener("hashchange", go);

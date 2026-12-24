@@ -167,7 +167,7 @@ check("… and after the environment's", str(opq_google.client_path()) == f"{T}/
 del os.environ["OPQ_GCAL_CLIENT"]
 NEW.unlink()
 
-# ── the sign-in: four scopes at once, and nothing saved unless all four came back ─────────────
+# ── the sign-in: every scope at once, and nothing saved unless all came back ─────────────
 seen = {}
 
 
@@ -187,9 +187,9 @@ e = err_of(opq_google.shared().login, on_url=browser, timeout=20)
 check("an unticked permission: named, and nothing saved", e and e.code == "scopes" and "read mail" in str(e) and not TOKEN.exists(), str(e))
 G["granted"] = " ".join(reversed(opq_google.SCOPES))
 info = opq_google.shared().login(on_url=browser, timeout=20)
-check("the four scopes asked for, nothing wider", set(seen["scope"].split()) == {opq_google.AUTH + x for x in (
-    "calendar.events", "calendar.freebusy", "gmail.readonly", "spreadsheets.readonly")}, seen.get("scope"))
-check("no scope of any module can send mail", not re.search(r"gmail\.(compose|send|modify|insert)|mail\.google\.com|auth/drive", " ".join(
+check("the five scopes asked for, nothing wider", set(seen["scope"].split()) == {opq_google.AUTH + x for x in (
+    "calendar.events", "calendar.freebusy", "gmail.readonly", "gmail.compose", "spreadsheets")}, seen.get("scope"))
+check("no scope wider than drafts and sheets in any module", not re.search(r"gmail\.(send|modify|insert)|auth/drive|https://mail\.google\.com/", " ".join(
     p.read_text() for p in HERE.glob("opq_*.py"))))
 check("Google shows the account picker, with PKCE on a loopback address", "select_account" in seen["prompt"] and seen["code_challenge_method"] == "S256"
       and seen["redirect_uri"].startswith("http://127.0.0.1:"), seen)
@@ -395,7 +395,7 @@ check("a row cap, and it says there are more", "there are more" in out and "Form
 rc, out = run(opq_sheet, "read", URL, "--json")
 check("--json has the cells whole", json.loads(out)["rows"][2][1] == "x" * 200)
 for bad in (("read", "https://example.org/x"), ("read", URL, "--tab", "nope"), ("read", URL, "--range", "First!A1"), ("read", URL + "#gid=5"),
-            ("read", URL + "#gid=9"), ("read", f"https://docs.google.com/spreadsheets/d/e/2PACX-{SID}/pubhtml"), ("write", URL)):
+            ("read", URL + "#gid=9"), ("delete", URL), ("share", URL), ("read", f"https://docs.google.com/spreadsheets/d/e/2PACX-{SID}/pubhtml"), ("write", URL)):
     rc, out = run(opq_sheet, *bad)
     check(f"refused in one line: {bad[1:]}", rc == 2 and out.count("\n") == 1, out)
 rc, out = run(opq_sheet, "read", "https://docs.google.com/spreadsheets/d/" + "Other" * 8 + "/edit")

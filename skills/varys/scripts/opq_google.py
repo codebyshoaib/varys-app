@@ -1,14 +1,19 @@
-"""opq_google — one Google sign-in for Varys (#45): the operator's own OAuth client, one token, four scopes, and the HTTP
-call that the calendar (opq_cal), mail (opq_mail) and sheets (opq_sheet) share. Stdlib and urllib, no model, no connector.
+"""opq_google — one Google sign-in for Varys (#45): the operator's own OAuth client, one token, five scopes, and the HTTP
+call that the calendar (opq_cal), mail (opq_mail, opq_draft) and sheets (opq_sheet, opq_edit) share. Stdlib, no model, no connector.
 
   Files    the OAuth client (a Desktop-app client), read in place, the first of these that is there:
              $OPQ_GOOGLE_CLIENT · ~/.config/varys/gcal-client.json · ~/.config/secrets/google/client.json
            ~/.config/varys/google.json   the sign-in, mode 600, refused if anyone else can read it ($OPQ_GOOGLE_TOKEN)
-  Scopes   calendar.events, calendar.freebusy, gmail.readonly, spreadsheets.readonly. Nothing here can send mail, and
-           only the calendar can be written to.
+  Scopes   calendar.events, calendar.freebusy, gmail.readonly, gmail.compose, spreadsheets.
+           Google has no draft-only permission: gmail.compose is "Manage drafts and send emails" (#51). Varys never sends: every
+           request goes through one door (SignIn.call), which lets a short list through (reads, a draft made or changed, a sheet
+           made, cells written, a tab added, the calendar's own calls) and refuses the rest: a send, a delete, a share. The gate
+           (gate_mail) refuses every way around it.
+  Accounts each sign-in has a name; "work" is the only one today. Another would be google-<name>.json, with a client file of
+           its own if it needs one (google-client-<name>.json).
 
   q google login      the sign-in, once, for all three (the operator's step: a browser, their Google account)
-  q google doctor     the client, the sign-in, its four permissions, a refresh, and one read of each service
+  q google doctor     the client, the sign-in, its permissions, a refresh, and one read of each service
 
 A calendar-only sign-in made before #45 (~/.config/varys/gcal.json) keeps working for q cal until q google login is done.
 """
@@ -20,6 +25,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -32,9 +38,12 @@ from pathlib import Path
 AUTH = "https://www.googleapis.com/auth/"
 CAL_SCOPES = (AUTH + "calendar.events", AUTH + "calendar.freebusy")
 MAIL_SCOPE = AUTH + "gmail.readonly"
-SHEET_SCOPE = AUTH + "spreadsheets.readonly"
-SCOPES = (*CAL_SCOPES, MAIL_SCOPE, SHEET_SCOPE)
-SCOPE_WORDS = {CAL_SCOPES[0]: "calendar events", CAL_SCOPES[1]: "calendar free/busy", MAIL_SCOPE: "read mail", SHEET_SCOPE: "read sheets"}
+DRAFT_SCOPE = AUTH + "gmail.compose"
+SHEET_SCOPE = AUTH + "spreadsheets"
+SCOPES = (*CAL_SCOPES, MAIL_SCOPE, DRAFT_SCOPE, SHEET_SCOPE)
+SCOPE_WORDS = {CAL_SCOPES[0]: "calendar events", CAL_SCOPES[1]: "calendar free/busy", MAIL_SCOPE: "read mail", DRAFT_SCOPE: "write drafts",
+               SHEET_SCOPE: "make and edit sheets"}
+ACCOUNT = "work"  # the one sign-in there is today
 DEFAULT_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 CAL_API = "https://www.googleapis.com/calendar/v3"
@@ -49,7 +58,7 @@ STEPS = """Connect Google (the operator's steps, once; about 10 minutes):
      says "Testing", Google ends the sign-in after 7 days).
   3. "Clients" → Create client → Application type "Desktop app" → Create → Download JSON.
   4. Save that file as {client} (chmod 600).
-  5. Run: q google login   (a browser opens; pick the account, allow all four permissions)
+  5. Run: q google login   (a browser opens; pick the account, tick every permission)
   6. Check: q google doctor"""
 
 
@@ -68,17 +77,83 @@ def _env(name: str) -> str:
     return os.environ.get("OPQ_GOOGLE_" + name) or os.environ.get("OPQ_GCAL_" + name) or ""
 
 
-def client_path() -> Path:
+def client_path(account: str = ACCOUNT) -> Path:
+    if account != ACCOUNT:  # its own client file when it has one, else the shared one
+        own = _home(f"~/.config/varys/google-client-{_name(account)}.json")
+        if own.is_file():
+            return own
     own = _env("CLIENT")
     if own:
         return _home(own)
     return next((p for p in map(_home, CLIENTS) if p.is_file()), _home(CLIENTS[0]))
 
 
+def _name(account: str) -> str:
+    if not re.fullmatch(r"[a-z][a-z0-9]{0,23}", account) or account == "client":
+        raise ValueError(f"'{plain(account, 30)}' isn't an account name (small letters and digits)")
+    return account
+
+
+# ── the door ──────────────────────────────────────────────────────────────────────────────────
+# What Varys may ask Google for. A request that isn't on this list never leaves this computer.
+_CAL_EVENT = r"/calendars/primary/events(?:/[\w%.@-]+)?"
+_SHEET_ID = r"/[\w-]{20,}"
+_FIELDS = {"updateCells": r"userEnteredValue", "updateSheetProperties": r"gridProperties\.frozen(?:Row|Column)Count",
+           "updateDimensionProperties": r"pixelSize", "repeatCell": r"userEnteredFormat\.(?:textFormat\.bold|wrapStrategy|verticalAlignment)"}
+_REQUESTS = {"addSheet", "appendDimension", "setDataValidation", *_FIELDS}
+
+
+def _keys(v):
+    if isinstance(v, dict):
+        for k, x in v.items():
+            yield k
+            yield from _keys(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _keys(x)
+
+
+def _sheet_ok(path: str, body: dict, formulas: bool) -> bool:
+    if "formulaValue" in _keys(body) and not formulas:
+        return False
+    if path == "":
+        return set(body) <= {"properties", "sheets"}
+    if not re.fullmatch(_SHEET_ID + ":batchUpdate", path) or set(body) != {"requests"}:
+        return False
+    for req in body["requests"]:
+        if len(req) != 1 or not set(req) <= _REQUESTS:
+            return False
+        kind, what = next(iter(req.items()))
+        if kind in _FIELDS and not all(re.fullmatch(_FIELDS[kind], f.strip()) for f in str(what.get("fields") or "?").split(",")):
+            return False
+        if kind == "setDataValidation" and ((what.get("rule") or {}).get("condition") or {}).get("type") != "ONE_OF_LIST":
+            return False
+    return bool(body["requests"])
+
+
+def allowed(method: str, url: str, body: dict | None = None, formulas: bool = False) -> bool:
+    """Is this request on Varys's list? formulas: cells put back as they were (undo) may hold a formula; nothing else may."""
+    if re.search(r"[?#\\\s]|/\.{1,2}(?:/|$)|//", url.partition("://")[2]):
+        return False
+    base, path = next(((b, url[len(b):]) for b in (mail_api(), sheet_api(), cal_api()) if url == b or url.startswith((b + "/", b + ":"))), ("", ""))
+    if not base:
+        return False
+    if method == "GET":
+        return body is None
+    if base == mail_api():  # a draft made, or one changed: a message in it, and nothing that says send
+        ok = method == "POST" and path == "/drafts" or method == "PUT" and bool(re.fullmatch(r"/drafts/(?!send$)[\w-]+", path))
+        return ok and set(body or {}) == {"message"} and set(body["message"]) <= {"raw", "threadId"}
+    if base == sheet_api():
+        return method == "POST" and _sheet_ok(path, body or {}, formulas)
+    return (method == "POST" and path in ("/freeBusy", "/calendars/primary/events")
+            or method in ("PATCH", "DELETE") and bool(re.fullmatch(_CAL_EVENT, path)) and path.count("/") == 4)
+
+
 class SignIn:
     """One sign-in: where its token is, what it asks for, and the command that renews it."""
 
-    def __init__(self, token: Path, scopes=SCOPES, cmd: str = "q google login", what: str = "Google", steps: str = STEPS, strict: bool = True):
+    def __init__(self, token: Path, scopes=SCOPES, cmd: str = "q google login", what: str = "Google", steps: str = STEPS, strict: bool = True, account: str = ACCOUNT):
+        self.account = account
         self.path, self.scopes, self.cmd, self.what, self.steps, self.strict = token, tuple(scopes), cmd, what, steps, strict
 
     # ── files ──
@@ -90,7 +165,7 @@ class SignIn:
             return False
 
     def client(self) -> dict:
-        p = client_path()
+        p = client_path(self.account)
         if not p.is_file():
             raise GoogleError(f"no OAuth client file at {p}.\n" + self.steps.format(client=p), "no_client")
         try:
@@ -149,8 +224,17 @@ class SignIn:
         self.write(t)
         return t["access_token"]
 
-    # ── the REST call ──
-    def call(self, method: str, url: str, params: dict | None = None, body: dict | None = None, service: str = "Google", _retry: bool = True):
+    def need(self, scope: str) -> None:
+        """This sign-in has that permission, or a plain line on how to give it (a sign-in from before #51 lacks two)."""
+        if scope not in (self.read().get("scope") or "").split():
+            raise GoogleError(f"the sign-in doesn't have the permission to {SCOPE_WORDS[scope]} yet: {self.cmd} (the operator's step)", "scopes")
+
+    # ── the REST call: the one door to Google ──
+    def call(self, method: str, url: str, params: dict | None = None, body: dict | None = None, service: str = "Google", _retry: bool = True,
+             formulas: bool = False):
+        if not allowed(method, url, body, formulas):
+            raise GoogleError(f"refused here, nothing was asked of Google: {method} isn't on Varys's list for that address (it never sends mail, "
+                              "deletes a sheet or tab, or shares one)", "refused")
         full = url + ("?" + urllib.parse.urlencode(params, doseq=True) if params else "")
         req = urllib.request.Request(full, method=method, data=json.dumps(body).encode() if body is not None else None,
                                      headers={"Authorization": "Bearer " + self.access_token(), "Content-Type": "application/json",
@@ -161,7 +245,7 @@ class SignIn:
         except urllib.error.HTTPError as e:
             if e.code == 401 and _retry:  # the access token went stale under us: one forced refresh
                 self.access_token(fresh=True)
-                return self.call(method, url, params, body, service, False)
+                return self.call(method, url, params, body, service, False, formulas)
             try:
                 msg = (json.loads(e.read() or b"{}").get("error") or {}).get("message") or ""
             except (ValueError, AttributeError):
@@ -250,13 +334,15 @@ class SignIn:
         return {"email": r.get("summary") or "", "tz": r.get("timeZone") or ""}
 
 
-def token_path() -> Path:
+def token_path(account: str = ACCOUNT) -> Path:
+    if account != ACCOUNT:
+        return _home(f"~/.config/varys/google-{_name(account)}.json")
     return _home(os.environ.get("OPQ_GOOGLE_TOKEN") or "~/.config/varys/google.json")
 
 
-def shared() -> SignIn:
-    """The one sign-in for calendar, mail and sheets."""
-    return SignIn(token_path())
+def shared(account: str = ACCOUNT) -> SignIn:
+    """The one sign-in for calendar, mail and sheets (an account's, by its name)."""
+    return SignIn(token_path(account), account=account)
 
 
 def cal_api() -> str:
@@ -356,7 +442,7 @@ def check_sign_in(s: SignIn) -> tuple[bool, dict]:
         t = s.read()
         print(f"Sign-in       {s.path}: mode 600" + (f", {t['email']}" if t.get("email") else ""))
         gone = missing(t.get("scope"))
-        print("Permissions   " + ("all four" if not gone else f"MISSING {', '.join(gone)}: {s.cmd}"))
+        print("Permissions   " + (f"all {len(SCOPES)}" if not gone else f"MISSING {', '.join(gone)}: {s.cmd}"))
         s.access_token(fresh=True)
         print("Refresh       works")
         if t.get("ends_at"):
@@ -382,14 +468,14 @@ def cmd_doctor() -> int:
     if t:
         def mail():
             s.call("GET", mail_api() + "/profile", service="Gmail")
-            return "read OK, read-only"
+            return "read OK; drafts only, never a send"
 
         def cal():
             return f"read OK, time zone {s.who()['tz'] or '(not said)'}"
 
         def sheets():
             sheets_on(s)
-            return "answers, read-only"
+            return "answers"
         for name, fn in (("Gmail", mail), ("Calendar", cal), ("Sheets", sheets)):
             try:
                 print(f"{name:<14}{fn()}")
@@ -403,7 +489,8 @@ def cmd_doctor() -> int:
 def run_login(s: SignIn) -> int:
     def say(url):
         print("Your browser opens Google's sign-in. If it doesn't, open this address in it:\n  " + url
-              + ("\nPick the account Varys should read, and tick every permission." if s.strict else "")
+              + ("\nPick the account Varys should use, and tick every permission. Google's words for drafts are \"Manage drafts and send "
+                 "emails\": it has no draft-only permission. Varys never sends; you do, from Gmail." if s.strict else "")
               + "\n(waiting up to 5 minutes for the answer on 127.0.0.1)", flush=True)
         open_browser(url)
     info = s.login(on_url=say)

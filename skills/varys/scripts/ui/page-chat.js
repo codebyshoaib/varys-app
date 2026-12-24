@@ -158,6 +158,25 @@
       h("div.actions", acts), err);
   }
 
+  // ---- a sheet edit a message names, waiting for a yes (#51): its cells, and the two answers ----
+  const editsIn = (text) => [...new Set([...String(text || "").matchAll(/\bedit #?(\d{1,6})\b/gi)].map(m => Number(m[1])))];
+  function editCard(n) {
+    const S = V.state(), r = S ? S.needs_view.rows.find(x => V.editOf(x) === n) : null;
+    if (!r) return null;
+    const loose = r.task == null, id = loose ? r.need : r.task, err = h("p.err", { role: "alert" });
+    const press = (label, action, cls) => {
+      const b = h("button.btn" + cls, { type: "button" }, label);
+      b.addEventListener("click", async () => {
+        b.disabled = true; err.textContent = "";
+        try { await V.api("/api/act", { action, id: String(id), text: "" }); V.toast(action.endsWith("approve") ? "Approved." : "Nothing changes."); V.refresh(); }
+        catch (e) { b.disabled = false; err.textContent = e.message; }
+      });
+      return b;
+    };
+    return h("div.chat-card.chat-edit", { "data-edit-card": String(n) }, h("div.chat-card-t", h("span.tag", "Sheet edit, not made by Varys"), V.sheetEdit(n)),
+      h("div.actions", press(r.primary.label, loose ? "need-approve" : "approve", ".primary"), press("No", loose ? "need-close" : "decline", "")), err);
+  }
+
   // ---- the conversation as pieces ----
   function pieces() {
     const lines = (C && C.lines) || [];
@@ -193,7 +212,7 @@
         h("div.chat-meta", b.mid_turn ? h("span.chat-mid", { title: "Sent while Varys was working; it read this between two steps" }, "read while working, ") : null, hm(b.at))));
     }
     if (b.kind === "godfather") {
-      const cards = refsIn(b.text).slice(0, 3).map(taskCard).filter(Boolean);
+      const cards = editsIn(b.text).slice(0, 3).map(editCard).concat(refsIn(b.text).slice(0, 3).map(taskCard)).filter(Boolean);
       return varysBubble(b.text, `${b.who || "Varys"}, ${hm(b.at)}`, cards.length ? h("div.chat-cards", cards) : null);
     }
     if (b.kind === "steps") return h("div.chat-sys.chat-steps", { title: b.details.join("\n") }, h("span.chat-sys-t", stepsText(b.names)), h("time", hm(b.at)));
