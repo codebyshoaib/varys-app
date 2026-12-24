@@ -831,6 +831,8 @@ def strip_redirects(qa: list[str]) -> list[str]:
 
 Q_SLACK_READS = {"doctor", "search", "read", "dms", "who", "watch", "look", "tell-owner"}  # #222: q slack, no send to people
 Q_CAL_OK = {"", "doctor", "today", "free", "ls", "add", "hold", "rm", "help", "-h", "--help"}  # #346
+Q_GOOGLE_READS = {"google": {"", "doctor", "help", "-h", "--help"}, "mail": {"", "search", "unread", "read", "doctor", "help", "-h", "--help"},
+                  "sheet": {"", "read", "help", "-h", "--help"}}  # #45: GET calls only
 OWNER_OK = re.compile(r"slack-watch\.py\s+(tell-owner|check|doctor)\b|(^|\s|/)q\s+tell\b")
 
 
@@ -1002,6 +1004,11 @@ def segment_rule(w: list[str], cwd: str, seg: str) -> Verdict:
         if act == "rm" and "--force" in w:
             return op("delete", "q cal rm --force deletes a calendar event Varys didn't make")
         if act in Q_CAL_OK:  # a hold never sends: no guests are on it until the operator's yes (q cal invite)
+            return ALLOW
+    if qa is not None and qa[:1] and qa[0] in Q_GOOGLE_READS:  # #45: Gmail and Sheets are read-only; signing in is the operator's
+        if "login" in qa[1:2] or qa[0] == "google" and "login" in qa:
+            return op("credentials", "q google login signs a Google account in to Varys")
+        if (qa[1:2] or [""])[0] in Q_GOOGLE_READS[qa[0]]:
             return ALLOW
     if exe == "q" and w[1:2] == ["slack"]:  # #222: reads (and a DM to the owner) pass; a send to people is the operator's
         act = next((x for x in w[2:] if not x.startswith("-")), "doctor")

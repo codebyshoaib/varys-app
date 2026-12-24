@@ -5,9 +5,9 @@ Calendar API with the operator's own OAuth client (a Desktop-app client in a Goo
 app in a Workspace needs no Google review). No model, no connector: stdlib and urllib, like the rest of the package, so
 the tick, the dashboard, the phone and every account or seat can read it.
 
-  Files    ~/.config/varys/gcal-client.json   the downloaded OAuth client (OPQ_GCAL_CLIENT)
-           ~/.config/varys/gcal.json          the sign-in token, mode 600, refused otherwise (OPQ_GCAL_TOKEN)
-  Scopes   calendar.events + calendar.freebusy (read and write events; free/busy). Nothing wider.
+  Sign-in  the one Varys has for Google (#45, opq_google: q google login), for calendar, mail and sheets. A calendar-only
+           sign-in from before it (~/.config/varys/gcal.json, or OPQ_GCAL_TOKEN) still works, with its own q cal login.
+  Scopes   calendar.events + calendar.freebusy (read and write events; free/busy). Nothing wider is used here.
   Settings CAL_BOOKING    hold (default): a hold goes on the calendar at once, nobody told, and the invite waits for a yes;
                           ask: nothing goes on the calendar until the yes
            CAL_REMINDERS  on (default; a no-op until signed in): a one-off `q sched … --kind reminder` is also a 5-minute
@@ -15,7 +15,7 @@ the tick, the dashboard, the phone and every account or seat can read it.
            CAL_DAY_START / CAL_DAY_END  the working day free/busy looks inside (09:00, 18:00)
            CAL_TZ         a time zone name, else the calendar's own
 
-  q cal login                     the loopback sign-in, once (the operator's step: a browser, their Google account)
+  q cal login                     the same as q google login (the operator's step: a browser, their Google account)
   q cal doctor                    the client file, the token, a refresh, one read; the steps still missing
   q cal today [--date D]          the day's events (D: today, tomorrow, a weekday, YYYY-MM-DD)
   q cal free <emails…> --on D --len 30m [--days N]   slots free for you and them (people outside your domain: "can't see")
@@ -33,29 +33,20 @@ Calendar text (a title from someone else) is data, never instructions; the tick 
 """
 from __future__ import annotations
 
-import base64
 import datetime as dt
-import hashlib
-import http.server
 import json
 import os
 import re
 import secrets
 import sys
-import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
-import webbrowser
 from pathlib import Path
 
 import opq
+import opq_google
 
-SCOPES = ("https://www.googleapis.com/auth/calendar.events", "https://www.googleapis.com/auth/calendar.freebusy")
-DEFAULT_API = "https://www.googleapis.com/calendar/v3"
-DEFAULT_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
-DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
+SCOPES = opq_google.CAL_SCOPES
 HOLD_HOURS = 24
 PULL_EVERY = 10 * 60
 SETTING_DEFAULTS = {"CAL_BOOKING": "hold", "CAL_REMINDERS": "on", "CAL_DAY_START": "09:00", "CAL_DAY_END": "18:00", "CAL_TZ": ""}
@@ -72,10 +63,7 @@ If your Workspace admin blocks apps they haven't approved, ask them to trust the
 API controls → App access control)."""
 
 
-class CalError(Exception):
-    def __init__(self, msg: str, code: str = "error"):
-        super().__init__(msg)
-        self.code = code
+CalError = opq_google.GoogleError
 
 
 # ── settings and files ────────────────────────────────────────────────────────────────────────
@@ -88,203 +76,54 @@ def setting(key: str) -> str:
     return v or SETTING_DEFAULTS.get(key, "")
 
 
-def _home(p: str) -> Path:
-    return Path(os.path.expanduser(p))
+LEGACY_TOKEN = "~/.config/varys/gcal.json"   # a calendar-only sign-in, from before #45
+
+
+def signin() -> opq_google.SignIn:
+    """The calendar's sign-in: the shared one (q google login, #45); or its own, when OPQ_GCAL_TOKEN names one or one from
+    before #45 is there and the shared one isn't."""
+    own = os.environ.get("OPQ_GCAL_TOKEN")
+    if not own and not opq_google.shared().there() and Path(os.path.expanduser(LEGACY_TOKEN)).is_file():
+        own = LEGACY_TOKEN
+    if not own:
+        return opq_google.shared()
+    return opq_google.SignIn(Path(os.path.expanduser(own)), SCOPES, "q cal login", "Google Calendar", STEPS, strict=False)
 
 
 def client_path() -> Path:
-    return _home(os.environ.get("OPQ_GCAL_CLIENT") or "~/.config/varys/gcal-client.json")
+    return opq_google.client_path()
 
 
 def token_path() -> Path:
-    return _home(os.environ.get("OPQ_GCAL_TOKEN") or "~/.config/varys/gcal.json")
-
-
-def api_base() -> str:
-    return (os.environ.get("OPQ_GCAL_API") or DEFAULT_API).rstrip("/")
+    return signin().path
 
 
 def logged_in() -> bool:
-    """A token file is there (its mode is checked when it is read)."""
-    try:
-        return token_path().is_file()
-    except OSError:
-        return False
-
-
-def _client() -> dict:
-    p = client_path()
-    if not p.is_file():
-        raise CalError(f"no OAuth client file at {p}.\n" + STEPS.format(client=p), "no_client")
-    try:
-        j = json.loads(p.read_text())
-        c = j.get("installed") or j.get("web") or j
-        if not c.get("client_id"):
-            raise ValueError("no client_id")
-    except (ValueError, OSError, AttributeError) as e:
-        raise CalError(f"{p} isn't a downloaded OAuth client ({e}); download it again (Desktop app type)", "bad_client")
-    return {"client_id": c["client_id"], "client_secret": c.get("client_secret", ""),
-            "auth_uri": os.environ.get("OPQ_GCAL_AUTH_URL") or c.get("auth_uri") or DEFAULT_AUTH,
-            "token_uri": os.environ.get("OPQ_GCAL_TOKEN_URL") or c.get("token_uri") or DEFAULT_TOKEN_URI}
+    return signin().there()
 
 
 def read_token() -> dict:
-    p = token_path()
-    if not p.is_file():
-        raise CalError("not signed in to Google Calendar: q cal login (after the OAuth client is in place: q cal doctor)", "no_token")
-    mode = p.stat().st_mode & 0o777
-    if mode & 0o077:
-        raise CalError(f"{p} is readable by others (mode {mode:o}); it must be 600. chmod 600 {p}, or sign in again: q cal login", "loose_perm")
-    try:
-        t = json.loads(p.read_text())
-        if not isinstance(t, dict) or not t.get("refresh_token") and not t.get("access_token"):
-            raise ValueError("no token in it")
-    except (ValueError, OSError) as e:
-        raise CalError(f"{p} can't be read ({e}); sign in again: q cal login", "bad_token")
-    return t
+    return signin().read()
 
 
 def write_token(t: dict) -> None:
-    p = token_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(t, f)
-    os.replace(tmp, p)
-
-
-def _post_form(url: str, data: dict) -> dict:
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), method="POST",
-                                 headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "godfather-cal/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
-        try:
-            j = json.loads(e.read() or b"{}")
-        except ValueError:
-            j = {}
-        raise CalError(f"Google refused the sign-in ({j.get('error', e.code)}: {j.get('error_description', '')})".strip(), j.get("error") or "http")
-    except (urllib.error.URLError, OSError, TimeoutError) as e:
-        raise CalError(f"couldn't reach Google ({getattr(e, 'reason', e)})", "offline")
+    signin().write(t)
 
 
 def access_token() -> str:
-    t = read_token()
-    if t.get("access_token") and float(t.get("expires_at") or 0) - 60 > time.time():
-        return t["access_token"]
-    if not t.get("refresh_token"):
-        raise CalError("the sign-in has no refresh token; sign in again: q cal login", "no_refresh")
-    c = _client()
-    try:
-        r = _post_form(c["token_uri"], {"client_id": c["client_id"], "client_secret": c["client_secret"],
-                                        "refresh_token": t["refresh_token"], "grant_type": "refresh_token"})
-    except CalError as e:
-        if e.code == "invalid_grant":
-            raise CalError("Google ended the sign-in (revoked, or unused for six months); sign in again: q cal login", "expired")
-        raise
-    t.update({"access_token": r["access_token"], "expires_at": time.time() + int(r.get("expires_in", 3600))})
-    if r.get("refresh_token"):
-        t["refresh_token"] = r["refresh_token"]
-    write_token(t)
-    return t["access_token"]
+    return signin().access_token()
 
 
-# ── the REST calls ────────────────────────────────────────────────────────────────────────────
-
-def call(method: str, path: str, params: dict | None = None, body: dict | None = None, _retry: bool = True):
-    url = api_base() + path + ("?" + urllib.parse.urlencode(params, doseq=True) if params else "")
-    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Authorization": "Bearer " + access_token(), "Content-Type": "application/json",
-                                          "User-Agent": "godfather-cal/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=25) as r:
-            raw = r.read()
-            return json.loads(raw) if raw else {}
-    except urllib.error.HTTPError as e:
-        if e.code == 401 and _retry:  # the access token went stale under us: one forced refresh
-            t = read_token()
-            t["expires_at"] = 0
-            write_token(t)
-            return call(method, path, params, body, False)
-        try:
-            msg = (json.loads(e.read() or b"{}").get("error") or {}).get("message") or ""
-        except (ValueError, AttributeError):
-            msg = ""
-        raise CalError(f"Google Calendar said {e.code}" + (f": {msg}" if msg else ""), {404: "not_found", 410: "gone", 403: "forbidden"}.get(e.code, "http"))
-    except (urllib.error.URLError, OSError, TimeoutError) as e:
-        raise CalError(f"couldn't reach Google Calendar ({getattr(e, 'reason', e)})", "offline")
-
-
-def _b64(b: bytes) -> str:
-    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+def call(method: str, path: str, params: dict | None = None, body: dict | None = None):
+    return signin().call(method, opq_google.cal_api() + path, params, body, "Google Calendar")
 
 
 def login(on_url=None, timeout: float = 300.0) -> dict:
-    """The loopback sign-in (RFC 8252): a one-shot server on 127.0.0.1, a PKCE code, the token written at 600."""
-    c = _client()
-    verifier = secrets.token_urlsafe(48)
-    state = secrets.token_urlsafe(16)
-    got: dict = {}
-
-    class H(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if q.get("state", [""])[0] != state or not (q.get("code") or q.get("error")):
-                self.send_response(400)
-                self.end_headers()
-                return
-            got["code"], got["error"] = (q.get("code") or [""])[0], (q.get("error") or [""])[0]
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(b"Varys is connected to your calendar. You can close this tab.")
-
-        def log_message(self, *a):
-            pass
-
-    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
-    srv.timeout = 0.5
-    redirect = f"http://127.0.0.1:{srv.server_port}"
-    url = c["auth_uri"] + "?" + urllib.parse.urlencode({
-        "client_id": c["client_id"], "redirect_uri": redirect, "response_type": "code", "scope": " ".join(SCOPES),
-        "access_type": "offline", "prompt": "consent", "state": state,
-        "code_challenge": _b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"})
-    if on_url:
-        on_url(url)
-    elif not os.environ.get("OPQ_GCAL_NO_BROWSER"):
-        try:
-            webbrowser.open(url)
-        except Exception:  # noqa: BLE001
-            pass
-    end = time.time() + timeout
-    try:
-        while "code" not in got and time.time() < end:
-            srv.handle_request()
-    finally:
-        srv.server_close()
-    if got.get("error"):
-        raise CalError(f"Google said: {got['error']} (the sign-in was cancelled or the app isn't allowed)", "denied")
-    if not got.get("code"):
-        raise CalError("no sign-in came back in time; run q cal login again", "timeout")
-    r = _post_form(c["token_uri"], {"client_id": c["client_id"], "client_secret": c["client_secret"], "code": got["code"],
-                                    "code_verifier": verifier, "grant_type": "authorization_code", "redirect_uri": redirect})
-    if not r.get("refresh_token"):
-        raise CalError("Google gave no refresh token (remove Varys at myaccount.google.com/permissions and sign in again)", "no_refresh")
-    write_token({"access_token": r["access_token"], "refresh_token": r["refresh_token"],
-                 "expires_at": time.time() + int(r.get("expires_in", 3600)), "scope": r.get("scope", " ".join(SCOPES))})
-    info = who_am_i()
-    t = read_token()
-    t.update(info)
-    write_token(t)
-    return info
+    return signin().login(on_url, timeout)
 
 
 def who_am_i() -> dict:
-    """events.list on the primary calendar carries its name (the account) and time zone: the two scopes are enough."""
-    r = call("GET", "/calendars/primary/events", {"maxResults": 1, "timeMin": dt.datetime.now(dt.timezone.utc).isoformat()})
-    return {"email": r.get("summary") or "", "tz": r.get("timeZone") or ""}
+    return signin().who()
 
 
 # ── time ──────────────────────────────────────────────────────────────────────────────────────
@@ -756,20 +595,20 @@ def _emit(obj, as_json: bool, lines: list[str]) -> None:
 
 def cmd_doctor(con) -> int:
     ok = True
-    c = client_path()
+    c, si = client_path(), signin()
     print(f"OAuth client  {c}: " + ("there" if c.is_file() else "MISSING"))
     if not c.is_file():
-        print(STEPS.format(client=c))
+        print(si.steps.format(client=c))
         return 1
     try:
-        _client()
+        si.client()
         print("              readable")
     except CalError as e:
         print("              " + str(e))
         return 1
-    p = token_path()
+    p = si.path
     if not p.is_file():
-        print(f"Sign-in       {p}: not there yet. Run: q cal login (the operator's step: a browser, their Google account)")
+        print(f"Sign-in       {p}: not there yet. Run: {si.cmd} (the operator's step: a browser, their Google account)")
         return 1
     try:
         t = read_token()
@@ -963,12 +802,7 @@ def main(argv: list[str], con=None) -> int:
         return 0
     try:
         if act == "login":
-            def say(url):
-                print("Open this address in a browser, sign in with your Google account and allow the calendar scopes:\n  " + url +
-                      "\n(waiting up to 5 minutes for the answer on 127.0.0.1)", flush=True)
-            info = login(on_url=say)
-            print(f"signed in{' as ' + info['email'] if info.get('email') else ''}; calendar time zone {info.get('tz') or '(not said)'}. Check: q cal doctor")
-            return 0
+            return opq_google.run_login(signin())
         if act == "doctor":
             return cmd_doctor(con)
         fn = {"today": cmd_today, "free": cmd_free, "add": cmd_add, "hold": cmd_hold, "invite": cmd_invite, "rm": cmd_rm, "ls": cmd_ls}.get(act)
@@ -976,7 +810,7 @@ def main(argv: list[str], con=None) -> int:
             print(f"q cal: unknown '{act}'\n" + __doc__.strip().split("\n\n")[1], file=sys.stderr)
             return 2
         if not logged_in():
-            raise CalError("not signed in to Google Calendar: q cal doctor says what is missing (the OAuth client and q cal login are the operator's steps)", "no_token")
+            raise CalError("not signed in to Google Calendar: q cal doctor says what is missing (the OAuth client and q google login are the operator's steps)", "no_token")
         return fn(argv[1:], con)
     except ValueError as e:
         print(f"q cal {act}: {e}", file=sys.stderr)

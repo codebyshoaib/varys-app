@@ -1545,6 +1545,12 @@ def main():
                 log(line)
         except Exception as e:  # noqa: BLE001 — the calendar never stops a tick
             log(f"calendar: {type(e).__name__}: {e}")
+        try:  # #45: new mail from the senders in MAIL_ALERTS, a look every 10 minutes: one for-you line each, no model
+            import opq_mail
+            for line in opq_mail.tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — mail never stops a tick
+            log(f"mail: {type(e).__name__}: {e}")
         try:  # #263: a computer quiet 2 hours in off-hours: one card
             import opq_nodes
             for name in opq_nodes.tick(con, cfg):

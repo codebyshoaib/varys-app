@@ -6517,7 +6517,8 @@ OTHER_KEYS = {"THEME": "paper", "THEME_OWN": "", "THEME_FOLLOW_DEVICE": "on", "G
               "CALL_LEAD_MS": "300",
               "CHAT_EARS": "claude",  # #36: who hears the chat's mic on this computer: claude (its dictation) | whisper (here)
               # #346: the operator's Google Calendar (opq_cal): a hold first, then a SEND card; reminders as events; the working day
-              "CAL_BOOKING": "hold", "CAL_REMINDERS": "on", "CAL_DAY_START": "09:00", "CAL_DAY_END": "18:00", "CAL_TZ": ""}  # #307: after the mic changes hands, the audio route settles before the voice
+              "CAL_BOOKING": "hold", "CAL_REMINDERS": "on", "CAL_DAY_START": "09:00", "CAL_DAY_END": "18:00", "CAL_TZ": "",
+              "MAIL_ALERTS": ""}  # #45: the senders whose new mail is a line on the for-you list (opq_mail): NAME=domain, commas between
 MODEL_CHOICES = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_CHOICES = [[e, e] for e in EFFORTS]
@@ -6732,6 +6733,10 @@ SETTINGS = [
        "Invites to others always wait for your yes. Sign in: q cal doctor.", ["CAL_BOOKING", "CAL_REMINDERS"],
        fields=[_fc("CAL_BOOKING", [["hold", "Hold, then ask"], ["ask", "Ask, then book"]], pre="booking", label="calendar: booking"),
                _ft("CAL_REMINDERS", label="calendar: reminders as events")]),
+    # #45: whose mail is worth a line
+    _r("mail_alerts", "queue", "Mail alerts", "Senders whose new mail Varys tells you about: a name and a domain or address each, "
+       "commas between. Who and when only, never the subject. Empty: none. Sign in: q google doctor.", ["MAIL_ALERTS"],
+       fields=[_f("MAIL_ALERTS", "senders", pre="senders", label="mail alerts: senders", hint="HR=example.org,Bank=example.com")]),
     # Workspaces (#43 phase 3)
     _r("workspaces", "workspaces", "Workspaces", "Each task belongs to one: a folder and its defaults. With two or more, tasks wear a "
        "chip and the queue gets a filter.", [], editor="workspaces", store="kept in the queue · q ws"),
@@ -7042,6 +7047,12 @@ def _norm_setting(f: dict, v, cfg: dict) -> tuple[str | None, str | None]:
         except ValueError:
             return None, f"{word}: a window such as {f.get('hint') or '23:00-07:00'} (24-hour), or empty for none"
         return f"{_fmt_min(a)}-{_fmt_min(b)}", None
+    if f["kind"] == "senders":  # #45: NAME=domain or NAME=address, or empty for none
+        import opq_mail
+        try:
+            return ",".join(f"{n}={w}" for n, w in opq_mail.parse_senders("" if s.lower() in ("none", "off") else s)), None
+        except ValueError as e:
+            return None, f"{word}: {e}"
     vals = [c[0] for c in _choices(f, cfg)]
     hit = next((c for c in vals if c.lower() == s.lower()), None)
     return (hit, None) if hit is not None else (None, f"{word}: one of {', '.join(c or 'empty' for c in vals)}")
