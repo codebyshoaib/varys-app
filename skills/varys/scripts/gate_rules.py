@@ -175,8 +175,8 @@ def blank_quotes(s: str) -> str:
     return re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", s)
 
 
-def segments(cmd: str) -> list[str]:
-    """Split a shell command into simple commands on unquoted newlines, ; & && || | ( )."""
+def segments(cmd: str, at: str = "\n;&|()") -> list[str]:
+    """Split a shell command into simple commands on unquoted newlines, ; & && || | ( ) (or at other signs)."""
     out, cur, q, i = [], [], None, 0
     while i < len(cmd):
         c = cmd[i]
@@ -192,7 +192,7 @@ def segments(cmd: str) -> list[str]:
             if cmd[i + 1] != "\n":
                 cur.append(c); cur.append(cmd[i + 1])
             i += 1
-        elif c in "\n;&|()":
+        elif c in at:
             out.append("".join(cur)); cur = []
         elif c == "#" and (not cur or cur[-1] in " \t"):
             while i < len(cmd) and cmd[i] != "\n":
@@ -767,6 +767,7 @@ SEND_SCRIPT = re.compile(r"(^|/)(send|broadcast|announce|notify)([-_.][\w.-]*)?\
 DONE_CATEGORY = "done-approval"  # #374: not a step anyone approves for a session: the gate says so and q-gate never lets an approval through
 
 
+MAIL_CATEGORY = "mail-send"  # #51: Varys never sends mail (gate_mail): never approved, for a task or a session
 PROMPT_CATEGORY = "prompt-answer"  # #43: a Yes or No on a session's prompt is the operator's own tap; never approved for a session either
 _OURS = re.compile(r"^=?(?:varys(?:-back|-publish\w*)?|[pq]\d+-[\w-]+)(?::.*)?$")
 _APP_POST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):(?P<port>\d+)/api/(?:act|slash|chat|chat/answer|prompt/answer|task/\d+/say)(?![\w/])")
@@ -831,8 +832,9 @@ def strip_redirects(qa: list[str]) -> list[str]:
 
 Q_SLACK_READS = {"doctor", "search", "read", "dms", "who", "watch", "look", "tell-owner"}  # #222: q slack, no send to people
 Q_CAL_OK = {"", "doctor", "today", "free", "ls", "add", "hold", "rm", "help", "-h", "--help"}  # #346
-Q_GOOGLE_READS = {"google": {"", "doctor", "help", "-h", "--help"}, "mail": {"", "search", "unread", "read", "doctor", "help", "-h", "--help"},
-                  "sheet": {"", "read", "help", "-h", "--help"}}  # #45: GET calls only
+Q_GOOGLE_OK = {"google": {"", "doctor", "help", "-h", "--help"}, "mail": {"", "search", "unread", "read", "draft", "doctor", "help", "-h", "--help"},
+               "sheet": {"", "read", "create", "write", "append", "add-tab", "apply", "undo", "show", "ls", "help", "-h", "--help"}}
+# #45, #51: reads, drafts (never a send: gate_mail) and sheets; an edit to a sheet Varys didn't make waits for its own yes inside q
 OWNER_OK = re.compile(r"slack-watch\.py\s+(tell-owner|check|doctor)\b|(^|\s|/)q\s+tell\b")
 
 
@@ -982,7 +984,7 @@ def segment_rule(w: list[str], cwd: str, seg: str) -> Verdict:
     if exe == "q" and w[1:2] == ["gate"]:  # #263: break-glass for a broken gate is the operator's, never a worker's
         return op("machine", "q gate opens the overnight gate")
     qa = q_args(w)
-    if qa is not None and re.match(r"\s*(OPQ_ROLE=|env\s+(?:\S+\s+)*?(?:-i\b|-u\s*OPQ_ROLE\b|OPQ_ROLE=))", seg) and qa[:1] in (["say"], ["front"], ["done-approve"], ["send-back"]):
+    if qa is not None and re.match(r"\s*(OPQ_ROLE=|env\s+(?:\S+\s+)*?(?:-i\b|-u\s*OPQ_ROLE\b|OPQ_ROLE=))", seg) and qa[:1] in (["say"], ["front"], ["done-approve"], ["send-back"], ["approve"]):
         # #440: Varys's "done on their word" reads what the queue recorded of the operator's own messages; a session that
         # clears or changes its role to type as the operator (`OPQ_ROLE= q say --task 5 "mark 5 done"`) would forge it
         return op(DONE_CATEGORY, f"q {qa[0]} with OPQ_ROLE changed: only the operator speaks as the operator")
@@ -1005,10 +1007,10 @@ def segment_rule(w: list[str], cwd: str, seg: str) -> Verdict:
             return op("delete", "q cal rm --force deletes a calendar event Varys didn't make")
         if act in Q_CAL_OK:  # a hold never sends: no guests are on it until the operator's yes (q cal invite)
             return ALLOW
-    if qa is not None and qa[:1] and qa[0] in Q_GOOGLE_READS:  # #45: Gmail and Sheets are read-only; signing in is the operator's
+    if qa is not None and qa[:1] and qa[0] in Q_GOOGLE_OK:  # #45: signing in is the operator's
         if "login" in qa[1:2] or qa[0] == "google" and "login" in qa:
             return op("credentials", "q google login signs a Google account in to Varys")
-        if (qa[1:2] or [""])[0] in Q_GOOGLE_READS[qa[0]]:
+        if (qa[1:2] or [""])[0] in Q_GOOGLE_OK[qa[0]]:
             return ALLOW
     if exe == "q" and w[1:2] == ["slack"]:  # #222: reads (and a DM to the owner) pass; a send to people is the operator's
         act = next((x for x in w[2:] if not x.startswith("-")), "doctor")
@@ -1141,8 +1143,14 @@ def luhn(digits: str) -> bool:
 NOT_A_SHELL = {"SlashCommand"}
 
 
-def classify(tool: str, inp: dict, cwd: str) -> Verdict:
+def classify(tool: str, inp: dict, cwd: str, varys: bool = True) -> Verdict:
+    """varys: one of Varys's own sessions, which never sends mail (#51); False for one the operator opened themselves."""
     inp = inp or {}
+    if varys:  # #51: before every other rule, so nothing that can be approved answers for a send
+        import gate_mail
+        v = gate_mail.rule(tool, inp, cwd)
+        if v.decision == "operator":
+            return v
     if tool == "Bash" or tool == "Monitor":
         return bash_rule(inp.get("command") or "", cwd)
     if tool == "PowerShell":  # #263: Claude Code's PowerShell tool (Windows): the same categories as Bash

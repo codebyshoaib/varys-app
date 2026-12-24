@@ -86,7 +86,7 @@ check("Stop-Process -Name claude", ps("Stop-Process -Name claude -Force"), "oper
 check("Stop-Process -Id 4242: allowed", ps("Stop-Process -Id 4242"), "allow")
 
 # sends and credentials
-check("Send-MailMessage", ps("Send-MailMessage -To a@example.com -Subject hi -SmtpServer smtp.example.com"), "operator:send")
+check("Send-MailMessage", ps("Send-MailMessage -To a@example.com -Subject hi -SmtpServer smtp.example.com"), "operator:mail-send")
 check("Invoke-RestMethod POST to Slack", ps('Invoke-RestMethod -Method Post -Uri https://slack.com/api/chat.postMessage -Body $b'),
       "operator:send")
 check("Invoke-RestMethod GET of a page: allowed", ps("Invoke-RestMethod https://example.com/status"), "allow")

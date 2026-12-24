@@ -282,7 +282,7 @@ def test_all():
             ("mcp__plugin_slack_slack__slack_read_channel", {"channel_id": "C1"}, repo, "allow"),
             ("mcp__claude_ai_Google_Drive__share_file", {"id": "x"}, repo, "operator"),
             ("mcp__claude_ai_Google_Drive__trash_file", {"id": "x"}, repo, "operator"),
-            ("mcp__claude_ai_Google_Drive__create_file", {"name": "x"}, repo, "allow"),
+            ("mcp__claude_ai_Google_Drive__create_file", {"name": "x"}, repo, "operator"),  # #51: until its account is confirmed
             ("mcp__claude_ai_Ramp__list_transactions", {}, repo, "allow"),
             ("mcp__claude_ai_Ramp__create_card", {}, repo, "operator"),
             ("mcp__chrome-devtools__fill", {"uid": "1", "value": "4242 4242 4242 4242"}, repo, "operator"),

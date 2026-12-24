@@ -37,6 +37,13 @@ def state_dir() -> Path:
     return Path(os.environ.get("OPQ_STATE", Path.home() / ".local/state/varys"))
 
 
+def could_be_mail(text) -> bool:
+    """#51: the gate is broken and break-glass is on: anything that so much as names mail is still refused. A plain word search,
+    for when gate_mail itself can't be loaded."""
+    import re
+    return bool(re.search(r"gmail|smtp|sendmail|\bmailx?\b|mail\.google|(?:google|gcal)[\w-]*\.json|resend|send\w*mail|sendgrid|mailgun|postmark|\bses(?:v2)?\b", text, re.I))
+
+
 def breakglass_on() -> bool:
     """The operator's break-glass is set and unexpired. Standard library only: this runs when the gate has crashed."""
     try:
@@ -45,10 +52,13 @@ def breakglass_on() -> bool:
         return False
 
 
+SEEN = {"raw": ""}  # what the hook was given, for a gate that crashes after reading it
+
+
 def fail_closed(role, why, tool=""):
-    """The gate could not decide. For an unattended pretool call: deny, unless break-glass is on."""
+    """The gate could not decide. For an unattended pretool call: deny, unless break-glass is on (and it can't be mail)."""
     rec = {"at": time.time(), "role": role, "task": os.environ.get("OPQ_TASK"), "tool": tool, "error": why}
-    if breakglass_on():
+    if breakglass_on() and not could_be_mail(SEEN["raw"]):
         rec.update(decision="allow", reason="break-glass: the gate crashed, calls are let through")
         log(rec)
         return
@@ -142,7 +152,8 @@ def main():
     if role == "pretool" and not unattended:
         return
     try:
-        data = json.load(sys.stdin)
+        SEEN["raw"] = sys.stdin.read()
+        data = json.loads(SEEN["raw"])
     except ValueError:
         if role == "pretool":
             fail_closed(role, "the hook input wasn't JSON")
@@ -201,7 +212,17 @@ def main():
             out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}})
 
     import gate_rules
-    v = gate_rules.classify(tool, inp, cwd)
+    v = gate_rules.classify(tool, inp, cwd, varys=unattended)
+    if v.decision == "operator" and v.category == gate_rules.MAIL_CATEGORY:  # #51: no approval opens this one, and none is asked for
+        msg = (f"Blocked, always: Varys never sends mail and never handles the Google sign-in itself ({v.reason}). No approval changes "
+               "this, so don't ask for one and don't look for another way. Write mail with q mail draft: the draft is in Gmail, and the "
+               "operator sends it from there. If this only writes or edits text about mail, use Write or Edit; run Varys's own tests with "
+               "tests/run-unit.sh.")
+        rec.update(decision="deny", category=v.category, reason=v.reason, verdict=v.decision, what=tool)  # never the words of a mail
+        log(rec)
+        if role == "pretool":
+            out({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": msg}})
+        out({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "deny", "message": msg}}})
     if v.decision == "operator" and v.category == gate_rules.DONE_CATEGORY:  # #374: no approval opens this one
         msg = (f"Blocked: only the operator says a task is done or sends it back from Done? ({v.reason}). Never run it, and "
                "never with OPQ_ROLE changed. A task you finish with q done waits for them on the board; to put one to "
