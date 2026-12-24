@@ -1013,6 +1013,33 @@ On a list of goals `add` also takes `due` and `milestone`. The answer names the 
 
 Errors: `400 {error}`; `404 {error}`; `409 {"error": "…", "open": [...]}` (a parent with open children: ask, then send `all: true`).
 
+#### `GET /api/canvas`
+
+Can Varys Canvas open a goal's note? (#47, `opq_canvas.opens`; the answer is kept for 3 s)
+
+```json
+{"goals": "on", "port": 8776}
+```
+
+`goals`: `on`, The Climb's "Open note" opens `http://127.0.0.1:<port>/#/?goal=<list>/<n>` (from a phone, `/canvas/` on the same
+address); `off`, a Canvas that could has stopped, the button is grey and says so; `none`, no button (`CANVAS=off`, or no Canvas that can).
+
+#### `GET /api/canvas/goal/<list>/<n>`, `POST /api/canvas/goal/<list>/<n>`
+
+For Canvas's own server, not for a browser. Needs `X-Varys-Canvas-Key`, the key in `canvas-link.json` next to the config file (mode 0600, written
+when the dashboard starts), from this computer; without it, or through the phone link, `403`. The key opens nothing else.
+
+GET, one goal with the steps right under it, by day:
+
+```json
+{"list": "goals", "n": 1, "text": "Spring fair", "due": "2026-12-27", "today": "2026-12-23", "done": 2, "all": 7, "top": false,
+ "steps": [{"n": 4, "text": "Price list", "due": "2026-12-23", "milestone": false, "closed": false, "note": ""}]}
+```
+
+POST: `{"action": "tick" | "reopen", "n": <step>, "all"?}` or `{"action": "undo", "undo": "<from an earlier answer>"}`; the rules are
+`POST /api/lists/item`'s. Answers `{"ok": true, "undo": "…", "goal": {…}}`; an `undo` works once, until the dashboard restarts.
+Errors: `400 {error}`; `404 {error, "gone": true}` (no such goal, or not a step of it); `409 {error, open}` (then send `all: true`).
+
 #### `GET /api/pins`
 
 ```json

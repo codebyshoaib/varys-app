@@ -162,10 +162,18 @@ Settings › Appearance › Varys Canvas:
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `CANVAS_PORT` | `8776` | the port, if you run `vcanvas serve` on another one |
-| `CANVAS` | `on` | `off` takes the link out of the sidebar |
+| `CANVAS` | `on` | `off` takes the link out of the sidebar, and the notes for goals |
 
-It is only a link. Varys doesn't check that Canvas is running, so without Canvas the link opens an empty error page: set
-`CANVAS=off`.
+The link is there whether Canvas runs or not, so without Canvas it opens an empty error page: set `CANVAS=off`.
+
+**A note for each goal.** While Canvas runs, every goal in The Climb (on the Lists page) has an **Open note** button. It
+opens that goal's own note in Canvas, made the first time, with an empty board and the goal's steps inside. Tick a step
+in either place and the other follows within about five seconds. Steps live only in Varys's list, thinking only in the
+note.
+
+For this Varys writes `~/.config/varys/canvas-link.json`, readable by you only: its own address and a key. With that key
+Canvas can read a goal, tick or reopen one of its steps, and undo that, from this computer only. `CANVAS=off` removes it.
+It needs a Varys Canvas from 24 December 2026 or later; with an older one there is no button.
 
 **On the phone**, the link opens `/canvas/` on the same address as the dashboard. Tell Tailscale to serve it there, once:
 

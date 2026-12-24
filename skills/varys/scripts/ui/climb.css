@@ -54,6 +54,8 @@
 .climb-ghead h3 { flex: 1 1 100%; margin: 0; font: var(--type-morning); overflow-wrap: anywhere; }
 .climb-end { flex: 1; font: var(--type-meta); color: var(--ink-muted); }
 .climb-goaledit { margin-right: -8px; }
+.climb-note { text-decoration: none; }
+.climb-nonote { flex: 1 1 100%; margin: 4px 0 0; font: var(--type-meta); color: var(--ink-muted); }
 .climb-steps { list-style: none; margin: 0; padding: 0; }
 .climb-steps li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-bottom: 1px solid var(--hair); }
 .climb-steps li.camp { background: var(--wash); }

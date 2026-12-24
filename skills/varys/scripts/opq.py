@@ -6597,8 +6597,8 @@ SETTINGS = [
        "this window. The dashboard's own pages stay here; the phone is unchanged.", ["LINKS_EXTERNAL"],
        short="Default browser: outside links leave the app window for it.",
        fields=[{**_fc("LINKS_EXTERNAL", [["default", "Default browser"], ["window", "This window"]], label="outside links"), "now": True}]),
-    _r("canvas", "appearance", "Varys Canvas", "The sidebar's Canvases link opens Varys Canvas, a separate app, on this port. On the phone it "
-       "opens /canvas/. Off: no link.", ["CANVAS", "CANVAS_PORT"], short="A link to the notes and whiteboards app.",
+    _r("canvas", "appearance", "Varys Canvas", "The Canvases link opens Varys Canvas, a separate app, on this port (/canvas/ on the phone). "
+       "While it runs, each goal has a note there. Off: neither.", ["CANVAS", "CANVAS_PORT"], short="A link to the notes and whiteboards app.",
        fields=[{**_ft("CANVAS", label="link"), "now": True}, _fn("CANVAS_PORT", 1024, 65535, pre="port", label="port")]),
     # #359: the desk dashboard's keyboard layer; ? on the dashboard lists every key
     _r("keys", "appearance", "Keyboard", "Vim-style keys on the desk dashboard, in all three views; press ? there for the list. "

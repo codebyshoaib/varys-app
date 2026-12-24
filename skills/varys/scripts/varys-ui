@@ -41,6 +41,11 @@ and on the phone.
                                   q list makes, as the operator's. /api/state and the phone's state carry two counts and the board's
                                   Lists lane (#392: lists: {you, open, top: ≤8 items, total}: the badge and the lane; #38: climb: the
                                   Docket's strip of goals)
+  /api/canvas                     {goals: on|off|none, port}: does a Varys Canvas that can open goals answer (#47: The Climb's
+                                  "Open note")
+  /api/canvas/goal/<list>/<n>     #47: one goal with its steps, for its note in Varys Canvas; POST {action: tick|reopen, n, all} or
+                                  {action: undo, undo}. Only for Canvas's server on this computer, with the key in canvas-link.json
+                                  (opq_canvas): that key opens nothing else, and this page's token isn't it
   /api/pins · /api/m/pins         pinned links (#390, opq_pins): the pins in the operator's order and the frequent ones to pin, for the Pins
                                   page (desk), the Home strip and the phone's page (kept offline). POST /api/pins {action: add|rm|move|rename|
                                   open|dismiss, url|id, title, to}: the same changes q pin makes. Never in /api/state (nor the lock screen)
@@ -135,10 +140,8 @@ def keys_mode(cfg: dict) -> str:
 def canvas_port(cfg: dict) -> int:
     """The port the sidebar's Canvases link opens on this computer (CANVAS_PORT, Varys Canvas's own default), or 0 for no
     link (CANVAS=off). Over the phone link it is /canvas/ on the same address, whatever the port."""
-    if (cfg.get("CANVAS") or "on").strip().lower() == "off":
-        return 0
-    p = (cfg.get("CANVAS_PORT") or "").strip()
-    return int(p) if p.isdigit() and 0 < int(p) < 65536 else 8776
+    import opq_canvas
+    return opq_canvas.port(cfg)
 
 
 def links_mode(cfg: dict) -> str:
@@ -333,11 +336,12 @@ def _m_nodes(v: dict) -> dict:
 
 
 def queue_sig(con) -> str:
-    """#215: changes when a task or an open decision changes (the stream's "queue" event)."""
+    """#215: changes when a task, an open decision or a list (#47) changes (the stream's "queue" event)."""
     a = con.execute("SELECT COALESCE(MAX(updated_at), 0), COUNT(*) FROM tasks").fetchone()
     b = con.execute("SELECT COALESCE(MAX(id), 0), COUNT(*) FROM needs WHERE status='open'").fetchone()
     import opq_stuck
-    return f"{a[0]}:{a[1]}:{b[0]}:{b[1]}:{opq_stuck.prompts_sig()}"  # #43: a session came onto a prompt, or left it
+    c = con.execute("SELECT COALESCE(MAX(id), 0) FROM list_events").fetchone()[0]  # #47: a list changed (a tick in a goal's note)
+    return f"{a[0]}:{a[1]}:{b[0]}:{b[1]}:{c}:{opq_stuck.prompts_sig()}"  # #43: a session came onto a prompt, or left it
 
 
 def prompt_rows(con) -> list[dict]:
@@ -1090,6 +1094,15 @@ class Handler(BaseHTTPRequestHandler):
                   "operator (phone)")
         return False
 
+    def _canvas_goal(self, post=False):
+        """#47: one goal for its note in Varys Canvas (opq_canvas): this computer only, with the link file's own key."""
+        import opq_canvas
+        through = self.headers.get("X-Forwarded-For") or self.headers.get(opq_remote.LOGIN_HEADER)
+        if self.kind != "local" or through or not opq_canvas.allowed(self.headers.get(opq_canvas.HEADER)):
+            return self._json(403, {"error": "forbidden"})
+        body = body_json(self) if post else None
+        return self._json(*opq_canvas.door(opq.db(), self.path, body if not post or isinstance(body, dict) else {}))
+
     def _push_act(self):
         """#197: the lock screen's Approve, sent by the phone's service worker with the notification's one-time token."""
         con = opq.db()
@@ -1466,6 +1479,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self._gate() == "refuse":
             return self._refuse()
+        if self.path.startswith("/api/canvas/goal/"):  # #47: before the phone's rules: Varys Canvas's server only, by its own key
+            return self._canvas_goal()
         page_path = self.path.split("?", 1)[0]  # a page may carry a query (/3d?motion=light); the API paths stay exact
         if self.kind == "remote":  # #197: a phone through the link
             if page_path in DESK_ONLY_GET or page_path.startswith("/lock/"):
@@ -1604,6 +1619,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, opq_pins.overview(opq.db()))
             except Exception as e:  # a bad read never takes the page down
                 return self._json(500, {"error": f"{type(e).__name__}: {e}"})
+        if route == "/api/canvas":  # #47: The Climb's "Open note": does a Canvas that can open goals answer?
+            import opq_canvas
+            return self._json(200, opq_canvas.opens(opq.db(), opq.config()))
         if route in ("/api/lists", "/api/m/lists"):  # #276: every list with its items; the phone's copy is kept offline
             import opq_lists
             try:
@@ -1772,6 +1790,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(post=True)
         if self.path.startswith("/api/node/"):  # #263: another computer of the operator's: its key, not a browser's cookie
             return self._node_post()
+        if self.path.startswith("/api/canvas/goal/"):  # #47: Varys Canvas's server: its own key, which opens nothing else
+            return self._canvas_goal(post=True)
         if self.kind == "remote":  # #197: a phone through the link
             org = self.headers.get("Origin")
             if org and opq_remote._bare(urlsplit(org).netloc) != opq_remote.host():
@@ -2203,6 +2223,11 @@ def main():
         return
     port = int(opq.config()["UI_PORT"])
     token()
+    import opq_canvas
+    try:
+        opq_canvas.link(opq.config())  # #47: how Varys Canvas asks for a goal's steps
+    except OSError as e:
+        print(f"varys-ui: no link file for Varys Canvas: {e.strerror}", flush=True)
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     if os.environ.get("OPQ_NO_PUSH") != "1":
         opq_push.Watcher().start()  # #197: the queue's news and Varys's replies as phone notifications (none without a phone)

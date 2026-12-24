@@ -175,6 +175,10 @@
     };
   }
 
+  // Varys Canvas, where each goal has its note (#47): on this computer at its own port, over the phone link at /canvas/.
+  const LOCAL = ["localhost", "127.0.0.1", "[::1]", "::1"];
+  const noteHref = (port, list, n) => `${LOCAL.includes(location.hostname) ? `http://127.0.0.1:${port}/` : "/canvas/"}#/?goal=${list}/${n}`;
+
   const dateIn = (label, v) => { const i = h("input.lists-in", { type: "date", "aria-label": label, title: label, max: "2099-12-31" }); i.value = v || ""; return i; };
   const field = (label, inp) => h("label.climb-f", h("span", label), inp);
 
@@ -200,6 +204,23 @@
       h("div.climb-bar", say, undoB), stage);
     const G = () => C.goals.find(g => g.n === goal) || null;
     const item = (n) => l && l.items.find(i => i.n === n);
+
+    // Open note (#47): on when a Canvas that can open goals answers, grey with the reason when it has stopped, and not there
+    // for someone who has none (GET /api/canvas).
+    let canvas = null, asked = 0;
+    async function lookForCanvas() {
+      if (!root.isConnected || document.hidden || Date.now() - asked < 2500) return;
+      asked = Date.now();
+      let c; try { c = await api("/api/canvas"); } catch (e) { return; }  // the dashboard itself is away
+      if (!canvas || c.goals !== canvas.goals || c.port !== canvas.port) { canvas = c; draw(false); }
+    }
+    setInterval(lookForCanvas, 5000);
+    addEventListener("focus", lookForCanvas); document.addEventListener("visibilitychange", lookForCanvas);
+    function noteBits(g) {
+      if (!canvas || canvas.goals === "none") return [];
+      if (canvas.goals === "on") return [h("a.btn.climb-note", { href: noteHref(canvas.port, l.slug, g.n), target: "_blank", rel: "noopener", "data-k": "note", title: "This goal’s own note, in Varys Canvas" }, "Open note")];
+      return [h("button.btn.climb-note", { type: "button", disabled: true, "aria-describedby": "climb-nonote" }, "Open note")];
+    }
 
     async function send(body, words, undoable) {
       if (busy) return null;
@@ -296,7 +317,7 @@
     }
     function draw(force) {
       const has = C.goals.length > 0, g = G();
-      const s = JSON.stringify([C, l && l.items.map(i => [i.n, i.text, i.status, i.label, i.due, i.milestone]), goal, open, ask]);
+      const s = JSON.stringify([C, l && l.items.map(i => [i.n, i.text, i.status, i.label, i.due, i.milestone]), goal, open, ask, canvas]);
       // Undo and the words follow every action; the rest is redrawn when something changed, never under an open box
       if (s === sig || (!force && open != null && root.contains(document.activeElement) && document.activeElement.closest(".climb-edit"))) return;
       sig = s;
@@ -311,8 +332,9 @@
         miniPeak(x), h("b", { dir: "auto" }, x.text), h("span", countWords(x)), h("span", endWords(x, C.today)))));
       side.style.cssText = gc(g);
       const it = item(g.n);
-      ghead.replaceChildren(...[h("h3", { dir: "auto" }, g.text), h("span.climb-end", endWords(g, C.today)),
-        h("button.btn.text.climb-goaledit", { type: "button", "data-k": "g", "aria-expanded": String(open === g.n), onclick: () => toggle(g.n) }, "Change"), open === g.n ? edit(it, true) : null].filter(Boolean));
+      ghead.replaceChildren(...[h("h3", { dir: "auto" }, g.text), h("span.climb-end", endWords(g, C.today)), ...noteBits(g),
+        h("button.btn.text.climb-goaledit", { type: "button", "data-k": "g", "aria-expanded": String(open === g.n), onclick: () => toggle(g.n) }, "Change"),
+        canvas && canvas.goals === "off" ? h("p.climb-nonote", { id: "climb-nonote" }, "Notes open when Varys Canvas is running.") : null, open === g.n ? edit(it, true) : null].filter(Boolean));
       const rows = g.steps.map(item).filter(Boolean);
       ul.replaceChildren(...(rows.length ? rows.map(stepRow) : [h("li.climb-none", "Add the first step below.")]));
       if (key) { const f = root.querySelector(`[data-k="${key}"]`); if (f && f !== document.activeElement) f.focus({ preventScroll: true }); }
@@ -328,6 +350,7 @@
         if (want != null && C.goals.some(g => g.n === want)) goal = want;
         if (!G()) goal = C.goals.length ? C.goals[0].n : null;
         draw(force);
+        requestAnimationFrame(lookForCanvas);  // once it is on the page
       },
       add() { adding = true; form(); draw(true); gform.querySelector("input").focus(); },
       typing: () => [...root.querySelectorAll("input[type=text]")].some(i => i.value.trim()),
