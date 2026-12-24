@@ -1,0 +1,1037 @@
+"""opq_worktrees — finished work folders (git worktrees) are cleaned up (#52). No model.
+
+  q worktrees [ls] [--json]            every linked worktree of the repos Varys works in: what would happen to it, and why
+  q worktrees plan [--with <folder>]   a numbered list (and its page) of what can go now, for the operator to approve
+  q worktrees apply <list> [--skip <folder>]   carry that list out; every check is made again just before each folder
+  q worktrees log [-n 30]              what was removed or cleared: path, branch, commit, size, reason
+  q worktrees restore <n>              put a removed folder back from line n of the log, at the same commit
+
+A worktree is REMOVED only when all of it holds: Varys made it for a task (the gate's record, made/<task>.json), the task
+is done or dropped and no open task names the folder, no process is in it, it is merged into the repo's main, nothing in it
+is uncommitted, untracked, locked or half done, no commit in it is held by no branch, and every ignored file in it can be
+made again (a .env or data keeps the folder: `git worktree remove` would delete those without a word). Anything Varys
+didn't make, a repo named in WORKTREE_LIST_ONLY and anything under .claude/worktrees is only ever listed.
+Removing is `git worktree remove`, never --force. The branch stays, so a folder can come back.
+
+When (the tick): an hour after the operator approves a task as done, its merged worktrees go; once a day the same rules catch
+the rest, WORKTREE_DAYS after the task closed; build files (target/, node_modules/) of a finished task's folder go after as
+many idle days, merged or not. A task that runs again gets its removed folders back first (bring_back, from launch).
+
+Settings: WORKTREE_CLEAN off | list | on (list: nothing is touched) · WORKTREE_DAYS · and, in the file only,
+  WORKTREE_MAIN       the branch work lands on where it isn't the default one: ~/app=develop,other=trunk
+  WORKTREE_LIST_ONLY  words; a repo whose path or remote holds one is never touched
+  WORKTREE_JUNK       more folders that are made again, by repo: app=test/out,app=tmp/shots
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import filecmp
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import opq
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS worktree_log (
+  id INTEGER PRIMARY KEY,
+  at REAL NOT NULL,
+  action TEXT NOT NULL,             -- removed | cleared | record (a record of a folder already gone)
+  state TEXT NOT NULL DEFAULT 'started',  -- started | done | failed
+  path TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT, head TEXT,
+  kb INTEGER NOT NULL DEFAULT 0,    -- what it freed
+  reason TEXT, tasks TEXT, by_ TEXT, note TEXT,
+  restored_at REAL
+);
+"""
+CLOSE_GRACE = 3600          # an approved task may be sent back at once (#40: 11 minutes later)
+DAY = 86400
+OPEN_NOT = ("done", "dropped")
+MOUNTS = ("/media/", "/run/media/", "/mnt/", "/Volumes/")  # a folder "gone" from here may be a disk that isn't plugged in
+SKIP_DIRS = {"node_modules", "target", "venv", "__pycache__"}
+REPO_DEPTH = 4
+LIST_MAX_AGE = 7 * DAY
+# Ignored files that tools make again. dist and .next only beside a package.json. Any other ignored file keeps the folder.
+JUNK_NAMES = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".parcel-cache", ".DS_Store",
+              "tsconfig.tsbuildinfo", "next-env.d.ts"}
+JUNK_JS = {"dist", ".next"}
+BUILD = {"target": "Cargo.toml", "node_modules": "package.json"}
+# never thrown away with a folder that is otherwise made again
+PRIVATE = re.compile(r"(^\.env|\.env$|\.(pem|key|p12|pfx|sqlite3?|db|dump|csv|xlsx|parquet)$|credential|secret|^id_(rsa|ed25519|ecdsa))", re.I)
+
+
+# ── git, read without taking its locks ────────────────────────────────────────────────────────
+
+def _env(**more) -> dict:
+    e = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return {**e, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", **more}
+
+
+def run_git(at, *args, timeout=60, env=None) -> subprocess.CompletedProcess:
+    cmd = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(at), *args]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, errors="surrogateescape", timeout=timeout, env=env or _env())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(cmd, 255, "", f"{type(e).__name__}")
+
+
+def git(at, *args, **kw) -> str | None:
+    r = run_git(at, *args, **kw)
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def worktrees_of(repo) -> list[dict]:
+    """`git worktree list`, the main checkout first: {path, head, branch, detached, locked, bare}."""
+    r = run_git(repo, "worktree", "list", "--porcelain", "-z")
+    out, cur = [], {}
+    if r.returncode != 0:
+        return out
+    for item in r.stdout.split("\0"):
+        if not item:
+            if cur:
+                out.append(cur)
+            cur = {}
+            continue
+        k, _, v = item.partition(" ")
+        if k == "worktree":
+            cur = {"path": v, "head": "", "branch": "", "detached": False, "locked": False, "bare": False}
+        elif k == "HEAD":
+            cur["head"] = v
+        elif k == "branch":
+            cur["branch"] = v.removeprefix("refs/heads/")
+        elif k in ("detached", "bare", "locked"):
+            cur[k] = True
+    if cur:
+        out.append(cur)
+    return out
+
+
+# ── settings ──────────────────────────────────────────────────────────────────────────────────
+
+def mode(cfg: dict | None = None) -> str:
+    m = str((cfg or opq.config()).get("WORKTREE_CLEAN") or "list").strip().lower()
+    return m if m in ("off", "list", "on") else "list"  # a word it doesn't know never deletes anything
+
+
+def days(cfg: dict | None = None) -> float:
+    try:
+        return max(1.0, float((cfg or opq.config()).get("WORKTREE_DAYS") or 3))
+    except ValueError:
+        return 3.0
+
+
+def _names(repo: str, key: str) -> bool:
+    """key names this repo: its folder's name, or its path."""
+    return key == os.path.basename(repo) or os.path.realpath(os.path.expanduser(key)) == os.path.realpath(repo)
+
+
+def _by_repo(repo: str, text: str) -> list[str]:
+    return [v.strip() for k, _, v in (x.partition("=") for x in opq.csv(text)) if v.strip() and _names(repo, k.strip())]
+
+
+def tilde(p: str) -> str:
+    h = str(opq.HOME)
+    return "~" + p[len(h):] if p == h or p.startswith(h + "/") else p
+
+
+def size_text(kb: float) -> str:
+    mb = kb / 1024
+    return f"{mb / 1024:.1f} GB" if mb >= 1000 else f"{mb:.0f} MB" if mb >= 1 else "under 1 MB"
+
+
+def _n(n: int, what: str) -> str:
+    return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+# ── which repos, and which task made a worktree ───────────────────────────────────────────────
+
+def made_records() -> dict[int, dict]:
+    """The gate's records of `git worktree add` by task: {id: {"paths": […], "branches": […]}}. A session with no task
+    number has no record here, so what it made is only listed."""
+    out = {}
+    for f in sorted((opq.STATE_DIR / "made").glob("*.json")):
+        if not f.stem.isdigit():
+            continue
+        try:
+            d = json.loads(f.read_text())
+            out[int(f.stem)] = {"paths": [str(p) for p in d.get("paths", [])], "branches": [str(b) for b in d.get("branches", [])]}
+        except (OSError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def makers(records: dict, main: str, w: dict) -> list[int]:
+    """The tasks that made this worktree: by its path; else by its branch, where the recorded folder isn't there and either
+    has the same name (moved since) or is <repo>/<branch> (an old misreading of `--orphan -b <branch> <path>`)."""
+    ids = [t for t, r in records.items() if w["path"] in r["paths"]]
+    if ids or not w["branch"]:
+        return ids
+    for t, r in records.items():
+        for p in r["paths"]:
+            if os.path.lexists(p):
+                continue
+            moved = w["branch"] in r["branches"] and os.path.basename(p) == os.path.basename(w["path"])
+            if moved or ("-b" in r["branches"] and p == os.path.join(main, w["branch"])):
+                ids.append(t)
+                break
+    return ids
+
+
+def find_repos(con, records: dict | None = None) -> list[str]:
+    """The main checkout of every repo under the workspaces' folders, the tasks' folders and the folders Varys made."""
+    roots = [w["folder"] for w in opq.workspaces(con)]
+    roots += [r["dir"] for r in con.execute("SELECT DISTINCT dir FROM tasks WHERE COALESCE(dir,'')!=''")]
+    roots += [p for r in (records or {}).values() for p in r["paths"]]
+    mains, seen = {}, set()
+
+    def visit(d: str, depth: int):
+        real = os.path.realpath(d)
+        if real in seen:
+            return
+        seen.add(real)
+        if os.path.lexists(os.path.join(d, ".git")):
+            common = git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")
+            if common and common not in mains:
+                ws = worktrees_of(d)
+                if ws:
+                    mains[common] = ws[0]["path"]
+            return
+        if depth <= 0:
+            return
+        try:
+            kids = sorted(e.path for e in os.scandir(d) if e.is_dir(follow_symlinks=False)
+                          and not e.name.startswith(".") and e.name not in SKIP_DIRS)
+        except OSError:
+            return
+        for k in kids:
+            visit(k, depth - 1)
+
+    for r in roots:
+        d = os.path.expanduser(str(r))
+        top = git(d, "rev-parse", "--show-toplevel") if os.path.isdir(d) else None
+        visit(top or d, REPO_DEPTH if os.path.isdir(d) else 0)
+    return sorted(mains.values())
+
+
+def closed_at(con, t) -> float:
+    """When the task last became done or dropped (the operator's OK, not the worker's q done)."""
+    r = con.execute("SELECT max(at) AS at FROM transitions WHERE task_id=? AND status IN ('done','dropped') "
+                    "AND COALESCE(old_status,'') NOT IN ('done','dropped')", (t["id"],)).fetchone()
+    return float((r["at"] if r else None) or t["finished_at"] or t["updated_at"])
+
+
+# ── what is going on in it ────────────────────────────────────────────────────────────────────
+
+def processes() -> list[tuple[int, list[str]]] | None:
+    """(pid, the paths it is in, runs or was given) for every process this user can read; None: can't be told. A command's
+    arguments don't count for this process and its parents (they name the folder being cleaned)."""
+    mine, p = set(), os.getpid()
+    proc = Path("/proc")
+    if not (proc / "self" / "cwd").exists():
+        r = None
+        if shutil.which("lsof"):
+            try:
+                r = subprocess.run(["lsof", "-a", "-u", str(os.getuid()), "-d", "cwd,txt", "-Fpn"], capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if r is None or not r.stdout:
+            return None
+        out, pid = [], 0
+        for ln in r.stdout.splitlines():
+            if ln[:1] == "p":
+                pid = int(ln[1:])
+                out.append((pid, []))
+            elif ln[:1] == "n" and out:
+                out[-1][1].append(ln[1:])
+        return out
+    while p > 1 and p not in mine:
+        mine.add(p)
+        try:
+            p = int((proc / str(p) / "stat").read_text().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    out = []
+    for d in proc.iterdir():
+        if not d.name.isdigit():
+            continue
+        paths = []
+        for link in ("cwd", "exe"):
+            try:
+                paths.append(os.readlink(d / link).removesuffix(" (deleted)"))
+            except OSError:
+                pass
+        if int(d.name) not in mine:
+            try:
+                paths += [a for a in (d / "cmdline").read_bytes().decode("utf-8", "replace").split("\0") if a.startswith("/")]
+            except OSError:
+                pass
+        if paths:
+            out.append((int(d.name), paths))
+    return out
+
+
+def _within(p: str, folder: str) -> bool:
+    return p == folder or p.startswith(folder.rstrip("/") + "/")
+
+
+def used_from_outside(path: str) -> str | None:
+    """A command or a service of this user that points into the folder (an install that is only a link to its build)."""
+    home = opq.HOME
+    for d in (home / ".local/bin", home / "bin", home / ".cargo/bin"):
+        try:
+            for e in os.scandir(d):
+                if e.is_symlink() and _within(os.path.realpath(e.path), path):
+                    return f"the command {e.name} is a link into it"
+        except OSError:
+            continue
+    pat = re.compile(re.escape(path) + r"(?![\w.-])")
+    for d, glob in ((home / ".config/systemd/user", "*.*"), (home / "Library/LaunchAgents", "*.plist")):
+        for f in d.glob(glob) if d.is_dir() else []:
+            try:
+                if f.is_file() and pat.search(f.read_text(errors="replace")):
+                    return f"the service {f.name} runs from it"
+            except OSError:
+                continue
+    return None
+
+
+def status(path: str) -> list[tuple[str, str]] | None:
+    """(XY, relative path) of everything changed, untracked or ignored; None when git can't say."""
+    r = run_git(path, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=none", timeout=120)
+    if r.returncode != 0:
+        return None
+    out, items = [], r.stdout.split("\0")
+    i = 0
+    while i < len(items):
+        it = items[i]
+        i += 1
+        if len(it) < 4:
+            continue
+        if it[0] in "RC" or it[1] in "RC":
+            i += 1  # a rename's old name follows
+        out.append((it[:2], it[3:]))
+    return out
+
+
+def _private_in(folder: str) -> str | None:
+    for root, dirs, files in os.walk(folder):
+        for n in files:
+            if PRIVATE.search(n):
+                return n
+    return None
+
+
+def ignored_kind(path: str, rel: str, junk: list[str]) -> str | None:
+    """build (target/, node_modules/), junk (made again by a tool), or None: not known, so it keeps the folder."""
+    rel = rel.rstrip("/")
+    full, name = os.path.join(path, rel), os.path.basename(rel)
+    beside = os.path.dirname(full)
+    if os.path.islink(full):  # removing the folder takes the link, never what it points to
+        return "junk" if name in BUILD else None
+    if name in BUILD and os.path.isdir(full) and os.path.isfile(os.path.join(beside, BUILD[name])):
+        return "build"
+    if name in JUNK_NAMES or name.endswith(".pyc"):
+        return "junk"
+    if (name in JUNK_JS and os.path.isfile(os.path.join(beside, "package.json"))) or any(_within(rel, j.strip("/")) for j in junk):
+        return "junk" if not (_private_in(full) if os.path.isdir(full) else PRIVATE.search(name)) else None
+    return None
+
+
+def disk_kb(path: str) -> int:
+    try:
+        r = subprocess.run(["du", "-sk", path], capture_output=True, text=True, timeout=120)
+        return int(r.stdout.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return 0
+
+
+def last_touched(path: str, gitdir: str | None, builds: list[str]) -> float:
+    """The newest change to its files (not git's index, which a plain `git status` rewrites), its last commit or checkout,
+    and its build folders' own top."""
+    newest, skip = 0.0, {os.path.join(path, b) for b in builds}
+    for root, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if os.path.join(root, d) not in skip and d not in ("__pycache__", ".git")]
+        for n in files + ["."]:
+            if n == ".git":
+                continue
+            try:
+                newest = max(newest, os.lstat(os.path.join(root, n)).st_mtime)
+            except OSError:
+                pass
+    for b in skip:
+        for p in [b, *(e.path for e in os.scandir(b))] if os.path.isdir(b) else []:
+            try:
+                newest = max(newest, os.lstat(p).st_mtime)
+            except OSError:
+                pass
+    try:
+        last = Path(gitdir or "/nonexistent", "logs", "HEAD").read_text(errors="replace").strip().splitlines()[-1]
+        newest = max(newest, float(re.search(r"> (\d+) [+-]\d{4}", last)[1]))
+    except (OSError, IndexError, TypeError):
+        pass
+    return newest
+
+
+# ── is it merged? ─────────────────────────────────────────────────────────────────────────────
+
+def main_ref(repo: str, cfg: dict) -> tuple[str, str, str]:
+    """(the ref work has to be in, its short name, the origin's address or "")."""
+    origin = git(repo, "remote", "get-url", "origin") or ""
+    has = lambda ref: git(repo, "rev-parse", "-q", "--verify", ref + "^{commit}") is not None  # noqa: E731
+    want = _by_repo(repo, str(cfg.get("WORKTREE_MAIN") or ""))
+    names = want[:1] or (["main", "master"])
+    if origin and not want:
+        head = git(repo, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+        if head:
+            names = [head.removeprefix("refs/remotes/origin/")]
+    for n in names:
+        for ref in ([f"refs/remotes/origin/{n}"] if origin else []) + ([f"refs/heads/{n}"] if want or not origin else []):
+            if has(ref):
+                return ref, n, origin
+    return "", "", origin
+
+
+def github_merged(repo: str, origin: str, branch: str, head: str, into: str) -> tuple[bool | None, str]:
+    """A merged pull request into `into` whose last commit is exactly `head`. None: GitHub couldn't be asked."""
+    m = re.search(r"github\.com[^/:]*[:/]([^/]+/[^/]+?)(?:\.git)?/?$", origin)
+    if not m or not branch:
+        return False, ""
+    try:
+        r = subprocess.run([os.environ.get("OPQ_GH") or "gh", "pr", "list", "--repo", m[1], "--state", "merged", "--head", branch,
+                            "--limit", "30", "--json", "number,headRefOid,baseRefName"],
+                           capture_output=True, text=True, timeout=30, cwd=repo, env=_env())
+        prs = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        prs = None
+    if not isinstance(prs, list):
+        return None, "GitHub couldn't be asked"
+    hit = next((p for p in prs if p.get("headRefOid") == head and p.get("baseRefName") == into), None)
+    return (True, f"PR #{hit['number']} is merged") if hit else (False, "")
+
+
+def merge_changes_nothing(repo: str, ref: str, head: str) -> bool:
+    """Would merging head into ref leave ref's files as they are? (A squash merge, with no GitHub to ask.) What git writes
+    to find out goes to a throwaway folder, not into the repo."""
+    objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    tree = git(repo, "rev-parse", "-q", "--verify", ref + "^{tree}")
+    if not objects or not tree:
+        return False
+    with tempfile.TemporaryDirectory(prefix="varys-wt-") as tmp:
+        r = run_git(repo, "merge-tree", "--write-tree", ref, head, env=_env(GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects))
+    return r.returncode == 0 and r.stdout.split("\n", 1)[0].strip() == tree
+
+
+def merged(repo: str, w: dict, cfg: dict) -> tuple[bool, str]:
+    ref, name, origin = main_ref(repo, cfg)
+    if not ref:
+        return False, "its main branch couldn't be found"
+    if run_git(repo, "merge-base", "--is-ancestor", w["head"], ref).returncode == 0:
+        return True, f"merged into {name}"
+    if origin:
+        ok, why = github_merged(repo, origin, w["branch"], w["head"], name)
+        if ok:
+            return True, why
+        if ok is None:
+            return False, f"not in {name} as git sees it, and {why}"
+    elif merge_changes_nothing(repo, ref, w["head"]):
+        return True, f"its changes are all in {name}"
+    n = git(repo, "rev-list", "--count", f"{ref}..{w['head']}")
+    return False, f"{_n(int(n), 'commit')} not in {name}" if n else f"not in {name}"
+
+
+# ── the verdict ───────────────────────────────────────────────────────────────────────────────
+
+class Look:
+    """What one scan knows beyond a single worktree: settings, records, tasks, processes."""
+
+    def __init__(self, con, records=None):
+        self.con, self.cfg = con, opq.config()
+        self.records = made_records() if records is None else records
+        self.tasks = {t["id"]: t for t in con.execute("SELECT * FROM tasks")}
+        self.procs = processes()
+        self.allow = set()   # folders the operator adds to a list although they hold ignored files the main folder has too
+        self._text, self._siblings = None, {}
+
+    def siblings(self, repo: str) -> dict[str, list[tuple[str, str]]]:
+        """Each checkout of the repo that is there, with the untracked or ignored links in it and where they lead."""
+        if repo not in self._siblings:
+            self._siblings[repo] = {
+                o["path"]: [(rel.rstrip("/"), os.path.realpath(os.path.join(o["path"], rel.rstrip("/")))) for _, rel in status(o["path"]) or []
+                            if os.path.islink(os.path.join(o["path"], rel.rstrip("/")))]
+                for o in worktrees_of(repo) if os.path.isdir(o["path"])}
+        return self._siblings[repo]
+
+    def open_text(self) -> dict[int, str]:
+        """What each open task says (its request, brief, plan and folder). The task running this command isn't asked: its
+        own plan names every folder on the list."""
+        if self._text is None:
+            self._text = {}
+            for t in self.tasks.values():
+                if t["status"] in OPEN_NOT or str(t["id"]) == (os.environ.get("OPQ_TASK") or ""):
+                    continue
+                bits = [str(t[k] or "") for k in ("title", "body", "brief", "resume_prompt", "dir")]
+                try:
+                    bits.append(Path(t["plan_path"]).read_text(errors="replace") if t["plan_path"] else "")
+                except OSError:
+                    pass
+                self._text[t["id"]] = "\n".join(bits)
+        return self._text
+
+    def named_by(self, path: str) -> int | None:
+        words = [re.escape(path), re.escape(tilde(path))]
+        base = os.path.basename(path)
+        if len(base) >= 8 and "-" in base:  # "app" or "base" alone could be anything
+            words.append(re.escape(base))
+        pat = re.compile(r"(?<![\w-])(?:" + "|".join(words) + r")(?![\w-])")
+        return next((i for i, s in self.open_text().items() if pat.search(s)), None)
+
+
+def list_only(repo: str, path: str, cfg: dict) -> str | None:
+    if "/.claude/worktrees/" in path + "/":
+        return "a tool made it"
+    where = (repo + "\n" + path + "\n" + (git(repo, "remote", "-v") or "")).lower()
+    word = next((x for x in opq.csv(str(cfg.get("WORKTREE_LIST_ONLY") or "")) if x.lower() in where), None)
+    return f"a {word} repo" if word else None
+
+
+def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_for: float = 0, now: float | None = None) -> dict:
+    """One worktree's verdict and its reason:
+         remove   everything holds                 clear    only its build files (target/, node_modules/)
+         keep     something would be lost, or it isn't merged; with wait=True: only its task, or time, is in the way
+         list     not Varys's to touch             gone     a record of a folder that isn't there
+    closed_for: seconds since its task closed; idle_for: seconds since anything in it changed, for build files."""
+    now = opq.now() if now is None else now
+    path = w["path"]
+    ids = makers(look.records, repo, w)
+    v = {"path": path, "repo": repo, "branch": w["branch"], "head": w["head"], "detached": w["detached"], "tasks": ids,
+         "verdict": "keep", "why": "", "wait": False, "builds": [], "junk": [], "notes": []}
+
+    def say(verdict, why, wait=False):
+        v.update(verdict=verdict, why=why, wait=wait)
+        return v
+
+    hands_off = list_only(repo, path, look.cfg)
+    if not os.path.lexists(path):
+        v["safe"] = bool(ids) and not hands_off and not w["locked"] and not path.startswith(MOUNTS) and _held(repo, w["head"]) and \
+            all(look.tasks.get(i) is not None and look.tasks[i]["status"] in OPEN_NOT for i in ids)
+        return say("gone", "the folder is already gone")
+    if hands_off or not ids:
+        return say("list", hands_off or "Varys didn't make it for a task")
+    if os.path.islink(path) or os.path.realpath(path) != path:
+        return say("list", "reached through a link")
+    # its task
+    ts = [look.tasks.get(i) for i in ids]
+    if any(t is None for t in ts):
+        return say("list", "its task isn't in the queue any more")
+    alive = next((t for t in ts if t["status"] not in OPEN_NOT), None)
+    if alive:
+        return say("keep", f"#{alive['id']} is still open", wait=True)
+    back = look.con.execute("SELECT max(restored_at) AS at FROM worktree_log WHERE path=?", (path,)).fetchone()["at"] or 0
+    closed = max([closed_at(look.con, t) for t in ts] + [back])
+    named = look.named_by(path)
+    if named:
+        return say("keep", f"#{named} is open and names it", wait=True)
+    if now - closed < closed_for:
+        return say("keep", f"its task closed {opq.ago(closed)} ago" if closed != back else "put back a short while ago", wait=True)
+    if w["locked"]:
+        return say("keep", "git has it locked")
+    if look.procs is None:
+        return say("keep", "running programs couldn't be read")
+    pid = next((p for p, paths in look.procs if any(_within(x, path) for x in paths)), None)
+    if pid:
+        return say("keep", f"a program is running in it (process {pid})", wait=True)
+    outside = used_from_outside(path)
+    if outside:
+        return say("keep", outside)
+    # its files
+    st = status(path)
+    gitdir = git(path, "rev-parse", "--absolute-git-dir")
+    if st is None or not gitdir or git(path, "rev-parse", "HEAD") != w["head"]:
+        return say("keep", "git couldn't read it")
+    for other, links in look.siblings(repo).items():
+        if other != path and _within(other, path):
+            return say("keep", f"another work folder is inside it ({os.path.basename(other)})")
+        hit = next((rel for rel, to in links if other != path and _within(to, path)), None)
+        if hit:
+            return say("keep", f"{os.path.basename(other)} links to its {os.path.basename(hit)}")
+    junk = _by_repo(repo, str(look.cfg.get("WORKTREE_JUNK") or ""))
+    changed, unknown = [], []
+    for xy, rel in st:
+        kind = ignored_kind(path, rel, junk) if xy == "!!" else None
+        if xy != "!!":
+            changed.append((xy, rel))
+        elif kind == "build":
+            v["builds"].append(rel.rstrip("/"))
+        elif kind == "junk":
+            v["junk"].append(rel.rstrip("/"))
+        else:
+            unknown.append(rel.rstrip("/"))
+    is_merged, how = merged(repo, w, look.cfg)
+    v["merged"] = is_merged
+    block = None
+    half = next((n for n in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
+                 if os.path.lexists(os.path.join(gitdir, n))), None)
+    hidden = [ln for ln in (git(path, "ls-files", "-v") or "").splitlines() if ln[:1].islower() or ln[:1] == "S"]
+    new = [rel for xy, rel in changed if xy == "??"]
+    if half:
+        block = "a merge or rebase is half done in it"
+    elif not is_merged:
+        block = how
+    elif len(new) < len(changed):
+        block = f"{_n(len(changed) - len(new), 'change')} not committed"
+    elif new:
+        block = f"{_n(len(new), 'file or folder')} never saved to git ({new[0].rstrip('/')})".replace("file or folders", "files or folders")
+    elif hidden:
+        block = f"git is told to ignore changes to {hidden[0][2:]}"
+    elif not _held(repo, w["head"], branches=True):
+        block = "its commit is on no branch"
+    if not block and unknown:
+        same = all(_same(os.path.join(path, x), os.path.join(repo, x)) for x in unknown)
+        v["same"] = same
+        first = unknown[0] + (f" and {len(unknown) - 1} more" if len(unknown) > 1 else "")
+        if same and path in look.allow:
+            v["notes"].append(f"{first}: the main folder has the same")
+        else:
+            block = f"{how}, but it holds {first}, which git ignores" + (" (the main folder has the same)" if same else "")
+    if not block:
+        extra = [x for x in v["junk"] if x in junk or any(_within(x, j) for j in junk)]
+        if extra:
+            v["notes"].append(f"{', '.join(extra)} goes too")
+        return say("remove", "; ".join([how, *v["notes"]]))
+    v["notes"] = []
+    if v["builds"] and not half:
+        idle = now - last_touched(path, gitdir, v["builds"])
+        if idle >= idle_for:
+            return say("clear", block)
+        return say("keep", f"{block}; build files stay until it has been idle {idle_for / DAY:g} days")
+    return say("keep", block)
+
+
+def _held(repo: str, head: str, branches: bool = False) -> bool:
+    """Some branch (or, unless branches, any ref) holds this commit, so git never throws it away."""
+    refs = ["refs/heads", "refs/remotes"] + ([] if branches else ["refs/tags"])
+    return bool(head.strip("0")) and bool(git(repo, "for-each-ref", "--count=1", "--contains", head, *refs))
+
+
+def _same(a: str, b: str) -> bool:
+    try:
+        return os.path.isfile(a) and not os.path.islink(a) and os.path.isfile(b) and filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
+
+
+def scan(con, closed_for: float = CLOSE_GRACE, idle_for: float = 0, only=None, sizes: bool = True, allow=(), look=None) -> list[dict]:
+    """Every linked worktree with its verdict. only: these tasks' worktrees and nothing else."""
+    look = look or Look(con)
+    look.allow |= set(allow)
+    records = look.records if only is None else {t: r for t, r in look.records.items() if t in only}
+    if only is not None and not records:
+        return []
+    out = []
+    for repo in find_repos(con, look.records) if only is None else _repos_near(con, records, look.records):
+        for w in worktrees_of(repo)[1:]:
+            if only is not None and not set(makers(look.records, repo, w)) & set(only):
+                continue
+            try:
+                v = judge(look, repo, w, closed_for, idle_for)
+            except Exception as e:  # noqa: BLE001 — one odd folder never stops the rest, and is never touched
+                v = {**w, "repo": repo, "tasks": [], "verdict": "keep", "why": f"couldn't be checked ({type(e).__name__})", "wait": False,
+                     "builds": [], "junk": [], "notes": []}
+            v["kb"] = v["frees"] = 0
+            if sizes and v["verdict"] != "gone":
+                v["kb"] = disk_kb(v["path"])
+                v["frees"] = v["kb"] if v["verdict"] == "remove" else sum(disk_kb(os.path.join(v["path"], b)) for b in v["builds"]) \
+                    if v["verdict"] == "clear" else 0
+            out.append(v)
+    return out
+
+
+def _repos_near(con, records: dict, everything: dict) -> list[str]:
+    """The repos of these records, from their own folders; the whole search only when a recorded folder isn't there."""
+    mains, missing = set(), False
+    for p in [p for r in records.values() for p in r["paths"]]:
+        ws = worktrees_of(p) if os.path.isdir(p) else []
+        if ws:
+            mains.add(ws[0]["path"])
+        else:
+            missing = True
+    return find_repos(con, everything) if missing else sorted(mains)
+
+
+# ── doing it ──────────────────────────────────────────────────────────────────────────────────
+
+def _log(con, v: dict, action: str, by: str) -> int:
+    return con.execute("INSERT INTO worktree_log(at, action, path, repo, branch, head, kb, reason, tasks, by_, note) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (opq.now(), action, v["path"], v["repo"], v["branch"], v["head"], v.get("frees") or 0, v["why"],
+                        "," + ",".join(str(i) for i in v["tasks"]) + ",", by, ", ".join(v["builds"]) if action == "cleared" else None)).lastrowid
+
+
+def _finish(con, n: int, ok: bool, note: str | None = None, kb: int | None = None):
+    con.execute("UPDATE worktree_log SET state=?, note=COALESCE(?, note), kb=COALESCE(?, kb) WHERE id=?",
+                ("done" if ok else "failed", note, kb, n))
+
+
+def carry_out(con, v: dict, by: str, closed_for: float = CLOSE_GRACE, idle_for: float = 0, allow=()) -> tuple[bool, str]:
+    """Do one verdict, after judging the folder again from nothing: (done, what happened). It must come out the same, at the
+    same commit; a list approved as "remove" never turns into less careful work."""
+    w = next((x for x in worktrees_of(v["repo"])[1:] if x["path"] == v["path"]), None)
+    if w is None:
+        return False, "it isn't there any more"
+    look = Look(con)
+    look.allow = set(allow)
+    fresh = judge(look, v["repo"], w, closed_for, idle_for)
+    if fresh["verdict"] != v["verdict"] or fresh["head"] != v["head"]:
+        return False, f"left alone: {fresh['why'] if fresh['verdict'] != v['verdict'] else 'it has a new commit'}"
+    fresh["frees"] = disk_kb(v["path"]) if v["verdict"] == "remove" else sum(disk_kb(os.path.join(v["path"], b)) for b in fresh["builds"])
+    v.update(frees=fresh["frees"], builds=fresh["builds"], why=fresh["why"])
+    if v["verdict"] == "remove":
+        n = _log(con, fresh, "removed", by)
+        r = run_git(v["repo"], "worktree", "remove", "--", v["path"], timeout=600)
+        ok = r.returncode == 0 and not os.path.lexists(v["path"])
+        why = "" if ok else (r.stderr.strip().splitlines() or ["the folder is still there"])[-1][:200]
+        _finish(con, n, ok, why or None, None if ok else 0)
+        return ok, f"removed (q worktrees restore {n})" if ok else f"git wouldn't remove it: {why}"
+    if v["verdict"] == "clear":
+        n, freed, kept = _log(con, fresh, "cleared", by), 0, []
+        for rel in fresh["builds"]:
+            full = os.path.join(v["path"], rel)
+            if os.path.islink(full) or not os.path.isdir(full) or git(v["path"], "ls-files", "--", rel) != "" \
+                    or run_git(v["path"], "check-ignore", "-q", "--", rel).returncode != 0:
+                kept.append(rel)
+                continue
+            kb = disk_kb(full)
+            shutil.rmtree(full, ignore_errors=True)
+            if os.path.lexists(full):
+                kept.append(rel)
+            freed += max(0, kb - (disk_kb(full) if os.path.lexists(full) else 0))
+        _finish(con, n, not kept, f"left: {', '.join(kept)}" if kept else None, freed)
+        v["frees"] = freed
+        return not kept, "build files cleared" if not kept else f"couldn't clear {', '.join(kept)}"
+    return False, "nothing to do"
+
+
+def drop_records(con, rows: list[dict], by: str) -> list[dict]:
+    """Take git's records of folders already gone, only in a repo where every such record is safe to drop."""
+    done = []
+    for repo in sorted({v["repo"] for v in rows if v["verdict"] == "gone"}):
+        gone = [v for v in rows if v["repo"] == repo and v["verdict"] == "gone"]
+        if not all(v.get("safe") for v in gone):
+            continue
+        for v in gone:
+            if os.path.lexists(v["path"]):
+                continue
+            n = _log(con, v, "record", by)
+            r = run_git(repo, "worktree", "remove", "--", v["path"])  # of a missing folder: its record only
+            _finish(con, n, r.returncode == 0, r.stderr.strip()[-200:] or None)
+            if r.returncode == 0:
+                done.append(v)
+    return done
+
+
+def tell_tasks(con, done: list[dict]):
+    """One line on each task's timeline: "Removed 2 work folders", "52 MB freed; branches kept"."""
+    by_task: dict[int, list[dict]] = {}
+    for v in done:
+        for t in v["tasks"]:
+            by_task.setdefault(t, []).append(v)
+    for t, vs in by_task.items():
+        gone, built = [v for v in vs if v["verdict"] == "remove"], [v for v in vs if v["verdict"] == "clear"]
+        if gone:
+            opq.event(con, t, "worktree", f"Removed {_n(len(gone), 'work folder')}\n{size_text(sum(v['frees'] for v in gone))} freed; "
+                      f"branch{'es' if len(gone) > 1 else ''} kept", "dispatcher")
+        if built:
+            opq.event(con, t, "worktree", f"Cleared build files\n{size_text(sum(v['frees'] for v in built))} freed; the next build makes them again",
+                      "dispatcher")
+
+
+def restore(con, n: int) -> tuple[bool, str]:
+    """Put a removed folder back: on its branch when that is still at the same commit and free, else at the commit itself."""
+    r = con.execute("SELECT * FROM worktree_log WHERE id=?", (int(n),)).fetchone()
+    if not r or r["action"] != "removed" or r["state"] != "done":
+        return False, f"line {n} of the log isn't a removed folder (q worktrees log)"
+    if os.path.lexists(r["path"]):
+        return False, f"{tilde(r['path'])} is there already"
+    tip = git(r["repo"], "rev-parse", "-q", "--verify", f"refs/heads/{r['branch']}") if r["branch"] else None
+    free = not any(w["branch"] == r["branch"] for w in worktrees_of(r["repo"]))
+    note = ""
+    if r["branch"] and tip == r["head"] and free:
+        args = [r["path"], r["branch"]]
+    elif r["branch"] and tip is None:
+        args = ["-b", r["branch"], r["path"], r["head"]]
+    else:
+        args = ["--detach", r["path"], r["head"]]
+        if r["branch"]:
+            note = f"; not on {r['branch']}, which " + ("is checked out elsewhere" if not free else "has moved on")
+    got = run_git(r["repo"], "worktree", "add", *args, timeout=300)
+    if got.returncode != 0 or git(r["path"], "rev-parse", "HEAD") != r["head"]:
+        return False, f"git couldn't put {tilde(r['path'])} back: {(got.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}"
+    con.execute("UPDATE worktree_log SET restored_at=? WHERE id=?", (opq.now(), r["id"]))
+    return True, f"{tilde(r['path'])} is back at {r['head'][:7]}{note}"
+
+
+def bring_back(con, t, log=lambda s: None) -> int:
+    """A task that runs again gets the folders that were removed after it closed. Called before its session starts."""
+    n, bad = 0, []
+    rows = con.execute("SELECT * FROM worktree_log WHERE action='removed' AND state='done' AND restored_at IS NULL AND tasks LIKE ? ORDER BY id",
+                       (f"%,{int(t['id'])},%",)).fetchall()
+    for r in {r["path"]: r for r in rows}.values():
+        if os.path.lexists(r["path"]):
+            continue
+        ok, why = restore(con, r["id"])
+        log(f"#{t['id']} worktree: {why}")
+        n += ok
+        if not ok:
+            bad.append(os.path.basename(r["path"]))
+    if n:
+        opq.event(con, t["id"], "worktree", f"Put back {_n(n, 'work folder')}\nit was removed after you approved the task", "dispatcher")
+    if bad:
+        opq.event(con, t["id"], "worktree", f"Couldn't put back {_n(len(bad), 'work folder')}\n{', '.join(bad)}: q worktrees log", "dispatcher")
+    return n
+
+
+# ── the tick ──────────────────────────────────────────────────────────────────────────────────
+
+def on_close(con, by: str = "on close") -> list[str]:
+    """The merged worktrees of tasks that closed over an hour ago, each task once: what couldn't go then is the daily check's."""
+    upto, edge = float(opq.kv_get(con, "worktrees_closed_upto") or 0), opq.now() - CLOSE_GRACE
+    opq.kv_set(con, "worktrees_closed_upto", edge)
+    if not upto or mode() != "on":  # the first look sets the starting point: older work is the daily check's
+        return []
+    ids = {r["task_id"] for r in con.execute("SELECT DISTINCT task_id FROM transitions WHERE status IN ('done','dropped') AND at>? AND at<=?", (upto, edge))}
+    out, done = [], []
+    for v in scan(con, only=ids, idle_for=days() * DAY, sizes=False) if ids else []:
+        if v["verdict"] == "remove":
+            ok, why = carry_out(con, v, by, idle_for=days() * DAY)
+            out.append(f"{tilde(v['path'])}: {why}")
+            done += [v] if ok else []
+    tell_tasks(con, done)
+    return out
+
+
+def sweep(con, by: str = "daily check") -> tuple[list[str], list[dict]]:
+    """The daily check: (log lines, every worktree with its verdict as it stands afterwards)."""
+    wait = days() * DAY
+    rows, out, done = scan(con, closed_for=wait, idle_for=wait), [], []
+    if mode() == "on":
+        for v in rows:
+            if v["verdict"] not in ("remove", "clear"):
+                continue
+            ok, why = carry_out(con, v, by, wait, wait)
+            out.append(f"{tilde(v['path'])}: {why}")
+            if ok:
+                done.append(v)
+        for v in drop_records(con, rows, by):
+            out.append(f"{tilde(v['path'])}: dropped the record of a folder already gone")
+        tell_tasks(con, done)
+    gone = {v["path"] for v in done if v["verdict"] == "remove"}
+    return out, [v for v in rows if v["path"] not in gone]
+
+
+def weekly_line(rows: list[dict], m: str) -> str | None:
+    kept = sorted((v for v in rows if v["verdict"] in ("keep", "clear") and not v["wait"]), key=lambda v: -v["kb"])
+    could = [v for v in rows if v["verdict"] in ("remove", "clear")]
+    bits = []
+    if m == "list" and could:
+        bits.append(f"{_n(len(could), 'finished work folder')} could be cleaned up, {size_text(sum(v['frees'] for v in could))}: q worktrees plan "
+                    "(the setting is List only).")
+    if kept:
+        big = "; ".join(f"{os.path.basename(v['path'])}, {size_text(v['kb'])}: {v['why']}" for v in kept[:2])
+        bits.append(f"{_n(len(kept), 'work folder')} {'is' if len(kept) == 1 else 'are'} kept, {size_text(sum(v['kb'] for v in kept))}. Largest: {big}.")
+    return " ".join(bits + ["All of them: q worktrees"]) if bits else None
+
+
+def tick(con, dry: bool = False) -> list[str]:
+    m = mode()
+    if dry or m == "off":
+        return []
+    out, now = on_close(con), opq.now()
+    if now - float(opq.kv_get(con, "worktrees_daily_at") or 0) >= DAY:
+        opq.kv_set(con, "worktrees_daily_at", now)
+        lines, rows = sweep(con)
+        out += lines
+        week = opq.kv_get(con, "worktrees_weekly_at")
+        if week is None:
+            opq.kv_set(con, "worktrees_weekly_at", now)
+        elif now - float(week) >= 7 * DAY:
+            opq.kv_set(con, "worktrees_weekly_at", now)
+            text = weekly_line(rows, m)
+            if text:
+                con.execute("UPDATE messages SET delivered_at=?, via='replaced by a newer one' WHERE kind='worktrees' AND delivered_at IS NULL", (now,))
+                opq.front_add(con, text, source="worktrees", kind="worktrees")
+    return [f"worktrees: {x}" for x in out]
+
+
+# ── the list the operator approves ────────────────────────────────────────────────────────────
+
+GROUPS = [
+    ("remove", "Remove", "Task closed, work already in the repo's main branch, nothing unsaved. The branch stays, so any folder can be put back."),
+    ("clear", "Clear build files, keep the folder", "Only target/ and node_modules/. The next build makes them again, so that one build is slower."),
+    ("wait", "Not yet", "Its task is still open or has only just closed, another open task names it, or a program is running in it."),
+    ("keep", "Keep", "Not merged, or something in it would be lost."),
+    ("list", "Never touched, only listed", "Made by a tool, by someone else, or in a repo that is off limits."),
+    ("gone", "Leftover records", "Git still lists these folders; they are already gone and take no space."),
+]
+
+
+def group_of(v: dict) -> str:
+    return "wait" if v["verdict"] == "keep" and v["wait"] else v["verdict"]
+
+
+def _grouped(rows: list[dict]):
+    for key, title, about in GROUPS:
+        vs = sorted((v for v in rows if group_of(v) == key), key=lambda v: (-v["kb"], v["path"]))
+        if vs:
+            yield key, title, about, vs
+
+
+def lists_dir() -> Path:
+    return opq.DATA_DIR / "worktrees"
+
+
+def page(rows: list[dict], n: int) -> str:
+    e = html.escape
+    acts = [v for v in rows if v["verdict"] in ("remove", "clear")]
+    out = [PAGE_HEAD, f"<h1>Work folder clean-up: list {n}</h1><p class=mu>Made {datetime.datetime.now():%d %b %H:%M} by reading only. "
+           "Nothing on it has been touched yet; every check is made again just before each folder.</p>",
+           f"<div class=ask><b>Frees about {size_text(sum(v['frees'] for v in acts))}</b>: remove {_n(sum(v['verdict'] == 'remove' for v in acts), 'finished folder')}, "
+           f"clear build files in {sum(v['verdict'] == 'clear' for v in acts)} more. Approve it on the task's card.</div>"]
+    for key, title, about, vs in _grouped(rows):
+        frees = key in ("remove", "clear")
+        out.append(f"<h2>{title}: {len(vs)}</h2><p class=mu>{e(about)}</p><div class=scroll><table><thead><tr><th>Folder<th>Task<th class=s>Size"
+                   + ("<th class=s>Frees" if frees else "") + "<th>Why</thead><tbody>")
+        for v in vs:
+            why = ("safe to drop" if v.get("safe") else "stays") if key == "gone" else v["why"]
+            out.append(f"<tr><td class=n>{e(tilde(v['path']))}<td>{' '.join(f'#{i}' for i in v['tasks'])}<td class=s>{size_text(v['kb']) if key != 'gone' else '–'}"
+                       + (f"<td class=s><b>{size_text(v['frees'])}</b>" if frees else "") + f"<td class=w>{e(why)}")
+        out.append("</table></div>")
+    return "".join(out) + "</main></html>"
+
+
+PAGE_HEAD = """<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Work folder clean-up</title><style>
+:root{--bg:#F4F6F5;--sf:#fff;--ink:#0E1F19;--mu:#59645F;--ln:#D5DDD9;--sg:#FFD23F}
+@media(prefers-color-scheme:dark){:root{--bg:#121315;--sf:#17181B;--ink:#D7D9DC;--mu:#9A9EA4;--ln:#2A2C30}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:13px/20px "JetBrains Mono",ui-monospace,Menlo,monospace}
+main{max-width:1000px;margin:auto;padding:32px 20px 64px}h1{font:700 24px/30px "Bricolage Grotesque",Inter,system-ui,sans-serif;margin:0 0 8px}
+h2{font-size:14px;margin:32px 0 4px}p{margin:4px 0 12px;max-width:72ch}.mu{color:var(--mu)}.ask{border-left:4px solid var(--sg);background:var(--sf);padding:14px 16px;border-radius:6px;margin:20px 0}
+.scroll{overflow-x:auto;border:1px solid var(--ln);border-radius:6px;background:var(--sf)}table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px 12px;border-top:1px solid var(--ln);vertical-align:top}thead th{border-top:0;color:var(--mu);font-weight:400}
+.s{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.n{white-space:nowrap}.w{min-width:220px}</style><main>
+"""
+
+
+def text(rows: list[dict]) -> str:
+    out = []
+    for key, title, _, vs in _grouped(rows):
+        out.append(f"{title} ({len(vs)}" + (f", {size_text(sum(v['kb'] for v in vs))}" if key != "gone" else "") + ")")
+        for v in vs:
+            size = "–" if key == "gone" else size_text(v["frees"] if key in ("remove", "clear") else v["kb"])
+            why = v["why"] if key != "gone" else "safe to drop" if v.get("safe") else "stays"
+            out.append(f"  {size:>10}  {tilde(v['path'])}  {' '.join(f'#{i}' for i in v['tasks'])}  {why}")
+    return "\n".join(out) or "no work folders besides the main ones"
+
+
+def _pick(rows: list[dict], names: list[str], what: str) -> set[str]:
+    out = set()
+    for name in names:
+        full = os.path.realpath(os.path.expanduser(name))
+        hit = [v["path"] for v in rows if v["path"] == full or os.path.basename(v["path"]) == name]
+        if len(hit) != 1:
+            raise SystemExit(f"q worktrees {what}: {'no' if not hit else 'more than one'} work folder is called {name}")
+        out.add(hit[0])
+    return out
+
+
+def make_plan(con, with_: list[str]) -> tuple[int, list[dict], Path]:
+    rows = scan(con)
+    allow = _pick(rows, with_, "plan --with") if with_ else set()
+    if allow:
+        rows = scan(con, allow=allow)
+        left = [v for v in rows if v["path"] in allow and v["verdict"] != "remove"]
+        if left:
+            raise SystemExit(f"q worktrees plan: {os.path.basename(left[0]['path'])} can't be added: {left[0]['why']}. Only a folder kept for "
+                             "ignored files that the main folder has too can be.")
+    d = lists_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    n = max([int(f.stem) for f in d.glob("*.json") if f.stem.isdigit()] or [0]) + 1
+    (d / f"{n}.json").write_text(json.dumps({"n": n, "at": opq.now(), "allow": sorted(allow), "items": rows}, indent=1))
+    f = d / f"{n}.html"
+    f.write_text(page(rows, n))
+    return n, rows, f
+
+
+def apply_list(con, n: int, skip: list[str]) -> int:
+    try:
+        d = json.loads((lists_dir() / f"{int(n)}.json").read_text())
+    except (OSError, ValueError):
+        raise SystemExit(f"q worktrees apply: there is no list {n} (q worktrees plan makes one)")
+    if opq.now() - d["at"] > LIST_MAX_AGE:
+        raise SystemExit(f"q worktrees apply: list {n} is over a week old; make a new one with q worktrees plan")
+    leave = _pick(d["items"], skip, "apply --skip") if skip else set()
+    done, missed = [], 0
+    for v in d["items"]:
+        if v["verdict"] not in ("remove", "clear") or v["path"] in leave:
+            continue
+        try:
+            ok, why = carry_out(con, v, f"list {n}", allow=d.get("allow") or ())
+        except Exception as e:  # noqa: BLE001 — one odd folder never stops the rest
+            ok, why = False, f"left alone: {type(e).__name__}: {e}"
+        print(f"{'ok  ' if ok else 'left'}  {size_text(v['frees']) if ok else '':>10}  {tilde(v['path'])}: {why}")
+        done += [v] if ok else []
+        missed += not ok
+    listed = {v["path"] for v in d["items"] if v["verdict"] == "gone" and v.get("safe") and v["path"] not in leave}
+    if listed:
+        now_gone = scan(con, sizes=False)
+        for v in drop_records(con, [x for x in now_gone if x["verdict"] == "gone" and (x["path"] in listed or not x.get("safe"))], f"list {n}"):
+            print(f"ok    {'':>10}  {tilde(v['path'])}: record dropped")
+    tell_tasks(con, done)
+    print(f"freed {size_text(sum(v['frees'] for v in done))}: {_n(sum(v['verdict'] == 'remove' for v in done), 'folder')} removed, build files cleared in "
+          f"{sum(v['verdict'] == 'clear' for v in done)}" + (f"; {missed} left alone" if missed else ""))
+    return 0
+
+
+def main(argv: list[str], con=None) -> int:
+    p = argparse.ArgumentParser(prog="q worktrees", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="act")
+    s = sub.add_parser("ls"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("plan"); s.add_argument("--with", dest="with_", action="append", default=[], metavar="FOLDER")
+    s = sub.add_parser("apply"); s.add_argument("n", type=int); s.add_argument("--skip", action="append", default=[], metavar="FOLDER")
+    s = sub.add_parser("log"); s.add_argument("-n", type=int, default=30)
+    s = sub.add_parser("restore"); s.add_argument("n", type=int)
+    a = p.parse_args(argv or ["ls"])
+    con = con or opq.db()
+    if a.act == "ls":
+        rows = scan(con)
+        print(json.dumps(rows, indent=1) if a.json else text(rows))
+    elif a.act == "plan":
+        n, rows, f = make_plan(con, a.with_)
+        print(text(rows))
+        acts = [v for v in rows if v["verdict"] in ("remove", "clear")]
+        print(f"\nlist {n}: frees about {size_text(sum(v['frees'] for v in acts))}. Nothing is touched until the operator approves: q worktrees apply {n}")
+        if os.environ.get("OPQ_TASK"):
+            import opq_pages
+            rec = opq_pages.add_page(con, int(os.environ["OPQ_TASK"]), f, f"Work folder clean-up: list {n}", "worktree-list")
+            print(f"its page is on #{os.environ['OPQ_TASK']}: page:{rec['slug']}")
+        else:
+            print(f"its page: {f}")
+    elif a.act == "apply":
+        return apply_list(con, a.n, a.skip)
+    elif a.act == "log":
+        for r in con.execute("SELECT * FROM worktree_log ORDER BY id DESC LIMIT ?", (a.n,)).fetchall()[::-1]:
+            what = {"removed": "removed", "cleared": "build files", "record": "old record"}[r["action"]] + ("" if r["state"] == "done" else f" ({r['state']})")
+            tail = ("put back " + time.strftime("%d %b %H:%M", time.localtime(r["restored_at"])) if r["restored_at"]
+                    else f"q worktrees restore {r['id']}" if r["action"] == "removed" and r["state"] == "done" else r["note"] or "")
+            print(f"{r['id']:>4}  {time.strftime('%d %b %H:%M', time.localtime(r['at']))}  {size_text(r['kb']):>10}  {what:12} {tilde(r['path'])}  "
+                  f"{r['branch'] or 'no branch'} {(r['head'] or '')[:7]}  {r['reason']}  [{r['by_']}]  {tail}")
+    elif a.act == "restore":
+        ok, why = restore(con, a.n)
+        print(why if ok else f"q worktrees restore: {why}", file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 1
+    return 0

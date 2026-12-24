@@ -855,6 +855,12 @@ def launch(con, cfg, t, acct) -> bool:
             log(f"#{t['id']}: {why}")
             LAUNCH_WHY[t["id"]] = why
             return False
+    if not planner and not DRY:  # #52: a task that runs again gets the worktrees back that were removed when it closed
+        try:
+            import opq_worktrees
+            opq_worktrees.bring_back(con, t, log)
+        except Exception as e:  # noqa: BLE001 — the worker can still make its own
+            log(f"#{t['id']} worktrees: {type(e).__name__}: {e}")
     if planner and not DRY:
         (opq.DATA_DIR / "plans").mkdir(parents=True, exist_ok=True)
     r = rc(cmd, acct, env)
@@ -1569,6 +1575,12 @@ def main():
                 log(line)
         except Exception as e:  # noqa: BLE001 — tidying never stops a tick
             log(f"tidy: {type(e).__name__}: {e}")
+        try:  # #52: finished tasks' worktrees: an hour after the operator's OK, and the daily check
+            import opq_worktrees
+            for line in opq_worktrees.tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — cleaning up never stops a tick
+            log(f"worktrees: {type(e).__name__}: {e}")
         try:  # the knowledge base (#69): tasks linked to pages, the operator's decisions, Varys's memory folder read in
             import opq_kb
             for line in opq_kb.tick(con):

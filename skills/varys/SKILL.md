@@ -270,6 +270,23 @@ text) and go in as text, numbers or yes/no: `=…` stays text. Nothing deletes a
   An added tab can't be undone.
 - The cells live in `google/edits/` in the data folder (mode 600), never in the queue or a log, which hold ids and counts.
 
+## Finished work folders (#52)
+
+Each task works in a git worktree of its own. `opq_worktrees.py` takes them away once the task is done, no model:
+
+- **An hour after a task is approved as done** its worktree goes; a daily check gets the rest, `WORKTREE_DAYS` (3) after the task closed.
+- **Only when all of it holds:** Varys made it for the task (the gate's record), it is merged into the repo's main, no open task names it,
+  no program is in it, and nothing in it is uncommitted, untracked, locked or ignored-but-not-rebuildable (a `.env`, data). Never `--force`;
+  the branch stays. GitHub not answering counts as not merged.
+- **Build files** (`target/`, `node_modules/`) of a finished task's folder go after the same number of idle days, merged or not.
+- `q worktrees` lists every one with its verdict and reason; `plan` makes a numbered list with a page; `apply <list>` carries it out, each
+  check made again (the operator's step); `log` says what went; `restore <n>` puts a folder back at the same commit. A task that is sent
+  back gets its folders back by itself.
+
+`WORKTREE_CLEAN` is `off`, `list` (the default: nothing is touched) or `on`. In the settings file, by repo, commas between:
+`WORKTREE_MAIN=~/app=develop` (work lands there, not on the default branch), `WORKTREE_LIST_ONLY=<word>` (a repo whose path or remote has
+the word is never touched), `WORKTREE_JUNK=app=test/out` (more folders a tool makes again).
+
 ## Google Calendar (#346)
 
 `q cal` books meetings and sets reminders on the operator's own Google Calendar, from the chat, a call or the desk, on the

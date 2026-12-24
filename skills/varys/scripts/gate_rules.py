@@ -352,8 +352,9 @@ def run_made() -> dict:
 
 
 def made_by(cmd: str, cwd: str) -> dict:
-    """The worktree paths and branches a command's `git [-C dir] worktree add [-b name] <path>` segments create."""
-    out = {"paths": [], "branches": []}
+    """The worktree paths and branches a command's `git [-C dir] worktree add [-b name] <path>` segments create, and the
+    (old, new) places of its `git worktree move`s. (--orphan takes no value of its own: its name comes with -b.)"""
+    out = {"paths": [], "branches": [], "moves": []}
     d = cwd
     for seg in segments(strip_heredocs(cmd)):
         w = unwrap(words(seg))
@@ -370,14 +371,22 @@ def made_by(cmd: str, cwd: str) -> dict:
                 w = w[2:]
             else:
                 w = w[1:]
+        if w[:2] == ["worktree", "move"]:  # #52: #19's record kept the folder's first place
+            pos = [a for a in w[2:] if not a.startswith("-")]
+            if len(pos) == 2 and not any(has_var(x) for x in pos):
+                old, new = resolve(pos[0], gd), resolve(pos[1], gd)
+                out["moves"].append((old, os.path.join(new, os.path.basename(old)) if os.path.isdir(new) else new))
+            continue
         if w[:2] != ["worktree", "add"]:
             continue
         pos, i, args = [], 0, w[2:]
         while i < len(args):
             a = args[i]
-            if a in ("-b", "-B", "--orphan") and i + 1 < len(args):
+            if a in ("-b", "-B") and i + 1 < len(args):
                 if not has_var(args[i + 1]):
                     out["branches"].append(args[i + 1])
+                i += 2
+            elif a == "--reason":
                 i += 2
             elif a.startswith("-"):
                 i += 1
@@ -396,11 +405,13 @@ def record_made(cmd: str, cwd: str) -> None:
     if f is None:
         return
     got = made_by(cmd, cwd)
-    if not got["paths"] and not got["branches"]:
+    if not any(got.values()):
         return
     cur = run_made()
     for k in ("paths", "branches"):
         cur[k] = (cur[k] + [x for x in got[k] if x not in cur[k]])[-200:]
+    for old, new in got["moves"]:  # only a worktree of this run's own; another's stays the operator's
+        cur["paths"] = [new if x == old else x for x in cur["paths"]]
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(cur))
 
@@ -1012,6 +1023,12 @@ def segment_rule(w: list[str], cwd: str, seg: str) -> Verdict:
             return op("credentials", "q google login signs a Google account in to Varys")
         if (qa[1:2] or [""])[0] in Q_GOOGLE_OK[qa[0]]:
             return ALLOW
+    if qa is not None and qa[:1] == ["worktrees"]:  # #52: looking and putting back pass; carrying a list out is the operator's
+        act = next((x for x in strip_redirects(qa)[1:] if not x.startswith("-")), "ls")
+        return ALLOW if act in ("ls", "plan", "log", "restore") or "--help" in qa or "-h" in qa else op(
+            "delete", f"q worktrees {act} removes work folders")
+    if qa is not None and qa[:1] == ["settings"] and any(re.match(r"['\"]?WORKTREE_CLEAN=['\"]?(on|true|yes|1)\b", x, re.I) for x in qa[1:]):
+        return op("delete", "WORKTREE_CLEAN=on lets the timer remove finished work folders by itself")
     if exe == "q" and w[1:2] == ["slack"]:  # #222: reads (and a DM to the owner) pass; a send to people is the operator's
         act = next((x for x in w[2:] if not x.startswith("-")), "doctor")
         if act == "send" and "--send" in w:

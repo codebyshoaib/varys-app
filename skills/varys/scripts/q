@@ -166,6 +166,10 @@ starts) run these. Stages: inbox → planning → plan_ready (waits for the oper
         | append "<link>" --values-file F | add-tab "<link>" --tab T | apply <n> | undo <n> | show <n> | ls
                                  make and edit sheets (#51, opq_edit). One Varys made: at once. Any other: a card with every
                                  cell, old and new, and only that edit's own yes lets q sheet apply <n> write it. Undo: 30 days
+  q worktrees [ls] | plan [--with <folder>] | apply <list> [--skip <folder>] | log | restore <n>
+                                 finished tasks' git worktrees (#52, opq_worktrees), no model: what would go, a numbered list for
+                                 the operator to approve, carrying it out (their step), what went and how to bring it back.
+                                 WORKTREE_CLEAN on: an hour after a task is approved as done, and a daily check
   q say "text" [--source s]      a message for Varys (the Slack watcher uses it: --source slack is the operator,
                                  so it comes at the next pause; anything else with their next message)
   q say --task N "text"          (#64) the operator's words about task N (the dashboard's task box): on its timeline
@@ -3353,6 +3357,10 @@ def main():
         backoffice_guard(a)
         import importlib
         raise SystemExit(importlib.import_module("opq_" + a.cmd).main(a.rest))
+    if sys.argv[1:2] == ["worktrees"]:  # #52: finished tasks' work folders
+        backoffice_guard(argparse.Namespace(cmd="worktrees", rest=sys.argv[2:]))
+        import opq_worktrees
+        raise SystemExit(opq_worktrees.main(sys.argv[2:]))
     if sys.argv[1:2] == ["slack"]:  # #222: its own options (--help, --json …) go to opq_slack untouched; no DB unless it needs one
         a = argparse.Namespace(cmd="slack", rest=sys.argv[2:])
         backoffice_guard(a)

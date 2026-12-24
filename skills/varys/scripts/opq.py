@@ -698,6 +698,8 @@ def db() -> sqlite3.Connection:
     opq_lists.ensure(con)  # #313: sub-items (parent_id, pos) on a queue from before
     import opq_pins  # #390: pinned links (q pin) and the opens that rank the frequent ones
     con.executescript(opq_pins.SCHEMA)
+    import opq_worktrees  # #52: what the worktree clean-up removed, and how to bring it back
+    con.executescript(opq_worktrees.SCHEMA)
     if not con.execute("SELECT 1 FROM workspaces LIMIT 1").fetchone():
         _first_workspace(con)
     return con
@@ -4327,6 +4329,9 @@ def task_timeline(con, tid) -> dict:
                 add(e, "you", "You approved it as done", _cut_words(mask(text), 12))
         elif k == "reviewed":
             add(e, "you", "You marked it OK", _cut_words(mask(text), 12))
+        elif k == "worktree":  # #52: "Removed 2 work folders\n52 MB freed; branches kept"
+            title, _, why = text.partition("\n")
+            add(e, "queue", title, mask(why))
         elif k == "wake":
             add(e, "you", "You set a wake-up", _cut_words(mask(text), 12))
         elif k == "wake-cleared":
@@ -6521,7 +6526,10 @@ OTHER_KEYS = {"THEME": "paper", "THEME_OWN": "", "THEME_FOLLOW_DEVICE": "on", "G
               "CHAT_EARS": "claude",  # #36: who hears the chat's mic on this computer: claude (its dictation) | whisper (here)
               # #346: the operator's Google Calendar (opq_cal): a hold first, then a SEND card; reminders as events; the working day
               "CAL_BOOKING": "hold", "CAL_REMINDERS": "on", "CAL_DAY_START": "09:00", "CAL_DAY_END": "18:00", "CAL_TZ": "",
-              "MAIL_ALERTS": ""}  # #45: the senders whose new mail is a line on the for-you list (opq_mail): NAME=domain, commas between
+              "MAIL_ALERTS": "",  # #45: the senders whose new mail is a line on the for-you list (opq_mail): NAME=domain, commas between
+              # #52: finished tasks' git worktrees (opq_worktrees): off | list (nothing is touched) | on; days after a task closed; and
+              # by repo, commas between: the branch work lands on, repos never touched (a word), folders that are made again
+              "WORKTREE_CLEAN": "list", "WORKTREE_DAYS": "3", "WORKTREE_MAIN": "", "WORKTREE_LIST_ONLY": "", "WORKTREE_JUNK": ""}
 MODEL_CHOICES = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 EFFORT_CHOICES = [[e, e] for e in EFFORTS]
@@ -6771,6 +6779,12 @@ SETTINGS = [
     _r("done_ok", "queue", "Done needs your OK", "A finished task waits on the board as Done? until you approve it or send it back with words. "
        "Off: tasks close themselves when finished, as before.", ["DONE_APPROVAL"], short="On: nothing is done until you say so.",
        fields=[{**_ft("DONE_APPROVAL", label="done needs your OK"), "now": True}]),
+    # #52: finished tasks' git worktrees
+    _r("worktrees", "queue", "Work folder clean-up", "Removes a finished task's git worktree an hour after you approve it, if it is merged "
+       "and nothing would be lost; a daily check gets the rest. Branches stay. See: q worktrees.",
+       ["WORKTREE_CLEAN", "WORKTREE_DAYS"], short="An hour after your OK, if merged. Branches stay.",
+       fields=[_fc("WORKTREE_CLEAN", [["off", "Off"], ["list", "List only"], ["on", "On"]], label="work folder clean-up"),
+               _fn("WORKTREE_DAYS", 1, 60, 1, "days", pre="daily check removes after", label="work folder clean-up: days")]),
     _r("idle", "queue", "Idle worker", "A worker silent this long is nudged; if it then does nothing, it is parked for a look.",
        ["IDLE_NUDGE_MIN", "IDLE_GIVEUP_MIN", "BG_IDLE_MAX_MIN"], fields=[_fn("IDLE_NUDGE_MIN", 5, 240, 1, "min", pre="nudge after", label="nudge after"),
                                                       _fn("IDLE_GIVEUP_MIN", 5, 240, 1, "min later", " min", "park", "park after"),
@@ -6808,6 +6822,9 @@ SETTINGS = [
     _r("gate_precious", "file", "Gate: precious folders", "Folders whose older files may only be moved aside, never deleted, unattended.",
        ["GATE_PRECIOUS_DIRS"], ro=True, how=f"Not from here: {_BY_HAND}."),
     _r("gate_db", "file", "Gate: database clients", "Clients whose writes need you.", ["GATE_DB_CLIENTS"], ro=True,
+       how=f"Not from here: {_BY_HAND}."),
+    _r("worktree_rules", "file", "Work folder clean-up: by repo", "The branch work lands on where it isn't the default one, repos that are only "
+       "ever listed, and more folders a tool makes again.", ["WORKTREE_MAIN", "WORKTREE_LIST_ONLY", "WORKTREE_JUNK"], ro=True,
        how=f"Not from here: {_BY_HAND}."),
     _r("gate_connectors", "file", "Gate: Google connectors", "The claude.ai Google connectors a session may use; none until you know whose account they are on.",
        ["GATE_CONNECTORS_OK"], ro=True, how=f"Not from here: {_BY_HAND}."),
