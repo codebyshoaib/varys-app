@@ -843,7 +843,7 @@ def strip_redirects(qa: list[str]) -> list[str]:
 
 Q_SLACK_READS = {"doctor", "search", "read", "dms", "who", "watch", "look", "tell-owner"}  # #222: q slack, no send to people
 Q_CAL_OK = {"", "doctor", "today", "free", "ls", "add", "hold", "rm", "help", "-h", "--help"}  # #346
-Q_GOOGLE_OK = {"google": {"", "doctor", "help", "-h", "--help"}, "mail": {"", "search", "unread", "read", "draft", "doctor", "help", "-h", "--help"},
+Q_GOOGLE_OK = {"google": {"", "doctor", "help", "-h", "--help"}, "mail": {"", "search", "unread", "read", "draft", "jobs", "doctor", "help", "-h", "--help"},
                "sheet": {"", "read", "create", "write", "append", "add-tab", "apply", "undo", "show", "ls", "help", "-h", "--help"}}
 # #45, #51: reads, drafts (never a send: gate_mail) and sheets; an edit to a sheet Varys didn't make waits for its own yes inside q
 OWNER_OK = re.compile(r"slack-watch\.py\s+(tell-owner|check|doctor)\b|(^|\s|/)q\s+tell\b")

@@ -501,8 +501,8 @@ rc2, out2 = run(opq_sheet, "create", "X")
 check("the sign-in from before: the step is named, nothing is asked", rc == rc2 == 1 and "write drafts" in out and "q google login" in out and "make and edit sheets" in out2 and len(G["log"]) == k, (out, out2))
 rc, out = run(opq_sheet, "read", PL)
 check("… and reading a sheet still works on it", rc == 0, out)
-check("a second account has a sign-in, and a client if it wants one, of its own", gg.token_path("personal") == HOME / ".config/varys/google-personal.json" and gg.shared("personal").account == "personal"
-      and gg.client_path("personal") == gg.client_path())
+check("a second account has a sign-in and a client of its own, and never the work one's (#66)", gg.token_path("personal") == HOME / ".config/varys/google-personal.json" and gg.shared("personal").account == "personal"
+      and gg.client_path("personal") != gg.client_path())
 (HOME / ".config/varys/google-client-personal.json").write_text("{}")
 check("… found by its name", gg.client_path("personal").name == "google-client-personal.json" and gg.client_path() != gg.client_path("personal"))
 for bad in ("../x", "client", "A b", ""):

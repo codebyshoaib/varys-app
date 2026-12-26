@@ -39,8 +39,8 @@ SERVICE_HOST = re.compile(r"\bapi(?:\.eu)?\.(?:resend|sendgrid|mailgun|postmarka
                           r"|\bemail\.[\w-]+\.amazonaws\.com\b", re.I)
 SERVICE_CALL = re.compile(r"\bemails\.send\s*\(|\bsgMail\.send\b|\bSendGridAPIClient\b|\b(?:boto3|ses|SESClient)\b[\s\S]{0,400}\b(?:send_email|send_raw_email|SendEmailCommand)\b", re.I)
 POSTS = re.compile(r"\.post\s*\(|\bmethod\W{1,6}POST\b|\bdata\s*=|\s-T\s", re.I)
-OURS = re.compile(r"\b(?:import|from)\s+(?:[\w, ]+,\s*)?opq_(?:google|mail|sheet|draft|edit)\b|\bopq_cal\b[^\n]*\b(?:access_token|read_token|signin|call)\b"
-                  r"|\b(?:import_module|__import__)\(\W*opq_(?:google|mail|sheet|draft|edit|cal)\b")
+OURS = re.compile(r"\b(?:import|from)\s+(?:[\w, ]+,\s*)?opq_(?:google|mail|sheet|draft|edit|jobs)\b|\bopq_cal\b[^\n]*\b(?:access_token|read_token|signin|call)\b"
+                  r"|\b(?:import_module|__import__)\(\W*opq_(?:google|mail|sheet|draft|edit|jobs|cal)\b")
 _TOKEN = r"(?:google|gcal)(?:-(?!client)[\w-]+)?\.json"
 TOKEN_IN_CODE = re.compile(r"varys[\W_]{1,12}" + _TOKEN + r"|secrets[\W_]{1,12}google\b[\s\S]{0,200}\btoken[\w-]*\.json", re.I)
 OLDER = os.path.join(".config", "secrets", "google")  # where a sign-in made before Varys's own is kept (its token*.json)
@@ -128,7 +128,7 @@ def token_rule(uw: list[str], w: list[str], cwd: str) -> bool:
         name = next((uw[i + 1] for i, a in enumerate(uw[:-1]) if a in ("-name", "-iname")), None)
         run = next((uw[i + 1] for i, a in enumerate(uw[:-1]) if a in ("-exec", "-execdir", "-ok")), "")
         start = [a for a in uw[1:] if not a.startswith("-")][:1]
-        named = name is not None and any(fnmatch.fnmatch(n, name) for n in ("google.json", "gcal.json"))
+        named = name is not None and any(fnmatch.fnmatch(n, name) for n in ("google.json", "google-personal.json", "gcal.json"))
         return os.path.basename(run) not in LOOK_ONLY and any(_above_token(p) and (named or name is None) for p in dirs(start))
     return False
 
@@ -152,7 +152,7 @@ def code_hit(text: str) -> str:
 
 
 MAIL_MODULES = {"smtplib", "aiosmtplib", "yagmail"}
-OUR_MODULES = {"opq_google", "opq_mail", "opq_sheet", "opq_draft", "opq_edit"}
+OUR_MODULES = {"opq_google", "opq_mail", "opq_sheet", "opq_draft", "opq_edit", "opq_jobs"}
 RUNS_TEXT = re.compile(r"(?<![\w.])(?:exec|eval)\s*\(|\bos\.(?:system|popen|exec\w+|spawn\w+)\b|\bsubprocess\b")
 
 

@@ -1,5 +1,4 @@
-"""opq_google — one Google sign-in for Varys (#45): the operator's own OAuth client, one token, five scopes, and the HTTP
-call that the calendar (opq_cal), mail (opq_mail, opq_draft) and sheets (opq_sheet, opq_edit) share. Stdlib, no model, no connector.
+"""opq_google — Varys's Google sign-ins (#45, #66): the operator's own OAuth client, one token, five scopes, and the HTTP call that the calendar (opq_cal), mail (opq_mail, opq_draft) and sheets (opq_sheet, opq_edit) share. Stdlib, no model, no connector.
 
   Files    the OAuth client (a Desktop-app client), read in place, the first of these that is there:
              $OPQ_GOOGLE_CLIENT · ~/.config/varys/gcal-client.json · ~/.config/secrets/google/client.json
@@ -9,11 +8,14 @@ call that the calendar (opq_cal), mail (opq_mail, opq_draft) and sheets (opq_she
            request goes through one door (SignIn.call), which lets a short list through (reads, a draft made or changed, a sheet
            made, cells written, a tab added, the calendar's own calls) and refuses the rest: a send, a delete, a share. The gate
            (gate_mail) refuses every way around it.
-  Accounts each sign-in has a name; "work" is the only one today. Another would be google-<name>.json, with a client file of
-           its own if it needs one (google-client-<name>.json).
+  Accounts work (the default, all of the above) and personal (#66): the operator's own Gmail, mail only.
+             ~/.config/varys/google-client-personal.json   its own OAuth client, 600: never the work one
+             ~/.config/varys/google-personal.json          its sign-in, 600
+           Two scopes, gmail.readonly and gmail.compose; the door refuses it everything but mail. Its file says whose it is, so
+           neither sign-in works under the other's name, and only a gmail.com address that isn't the work one is taken.
 
-  q google login      the sign-in, once, for all three (the operator's step: a browser, their Google account)
-  q google doctor     the client, the sign-in, its permissions, a refresh, and one read of each service
+  q google login [--account personal]     the sign-in, once (the operator's step: a browser, their Google account)
+  q google doctor [--account personal]    the client, the sign-in, its permissions, a refresh, and one read of each service
 
 A calendar-only sign-in made before #45 (~/.config/varys/gcal.json) keeps working for q cal until q google login is done.
 """
@@ -43,7 +45,8 @@ SHEET_SCOPE = AUTH + "spreadsheets"
 SCOPES = (*CAL_SCOPES, MAIL_SCOPE, DRAFT_SCOPE, SHEET_SCOPE)
 SCOPE_WORDS = {CAL_SCOPES[0]: "calendar events", CAL_SCOPES[1]: "calendar free/busy", MAIL_SCOPE: "read mail", DRAFT_SCOPE: "write drafts",
                SHEET_SCOPE: "make and edit sheets"}
-ACCOUNT = "work"  # the one sign-in there is today
+ACCOUNT, PERSONAL = "work", "personal"  # work is the default everywhere
+ACCOUNTS = {ACCOUNT: SCOPES, PERSONAL: (MAIL_SCOPE, DRAFT_SCOPE)}  # #66: the fewest that read mail and write a draft
 DEFAULT_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 CAL_API = "https://www.googleapis.com/calendar/v3"
@@ -60,6 +63,14 @@ STEPS = """Connect Google (the operator's steps, once; about 10 minutes):
   4. Save that file as {client} (chmod 600).
   5. Run: q google login   (a browser opens; pick the account, tick every permission)
   6. Check: q google doctor"""
+
+STEPS_PERSONAL = """Connect your personal Gmail (the operator's steps, once; about 10 minutes; docs/google-personal-account.md has them in full):
+  1. In an Incognito window, signed in to Google as the personal Gmail only: console.cloud.google.com/auth/overview/personal
+     (Google's Personal mode: no 7-day limit, no "unverified app" warning) → a new project → "Desktop app" → Download JSON.
+  2. In that project: "APIs & Services" → Library → enable the Gmail API. Nothing else.
+  3. Save that file as {client} (chmod 600).
+  4. Run: q google login --account personal   (pick the same Gmail, tick both permissions)
+  5. Check: q google doctor --account personal"""
 
 
 class GoogleError(Exception):
@@ -78,10 +89,8 @@ def _env(name: str) -> str:
 
 
 def client_path(account: str = ACCOUNT) -> Path:
-    if account != ACCOUNT:  # its own client file when it has one, else the shared one
-        own = _home(f"~/.config/varys/google-client-{_name(account)}.json")
-        if own.is_file():
-            return own
+    if _name(account) != ACCOUNT:  # a client file of its own, never the work one (#66)
+        return _home(f"~/.config/varys/google-client-{account}.json")
     own = _env("CLIENT")
     if own:
         return _home(own)
@@ -89,9 +98,55 @@ def client_path(account: str = ACCOUNT) -> Path:
 
 
 def _name(account: str) -> str:
-    if not re.fullmatch(r"[a-z][a-z0-9]{0,23}", account) or account == "client":
-        raise ValueError(f"'{plain(account, 30)}' isn't an account name (small letters and digits)")
+    if account not in ACCOUNTS:
+        raise ValueError(f"'{plain(account, 30)}' isn't an account: {' or '.join(ACCOUNTS)}")
     return account
+
+
+def take_account(argv: list[str]) -> tuple[str | None, list[str]]:
+    """(the account --account names, None when it isn't there; the other words). ValueError: no such account, or two of them."""
+    said, rest, i = None, [], 0
+    while i < len(argv):
+        flag, eq, v = argv[i].partition("=")
+        if flag != "--account":
+            rest.append(argv[i])
+            i += 1
+            continue
+        if not eq:
+            i += 1
+            v = argv[i] if i < len(argv) else ""
+        if not v:
+            raise ValueError(f"--account needs a name: {' or '.join(ACCOUNTS)}")
+        if said and said != v:
+            raise ValueError("--account twice: one at a time")
+        said = _name(v)
+        i += 1
+    return said, rest
+
+
+def flag(account: str) -> str:
+    """What a command line needs to stay on this account ('' for the default)."""
+    return "" if account == ACCOUNT else f" --account {account}"
+
+
+def _same_box(a: str, b: str) -> bool:
+    """The same mailbox: Gmail ignores case, dots and what follows a +."""
+    def key(x):
+        who, _, dom = x.strip().lower().partition("@")
+        gmail = dom in GMAIL
+        return who.partition("+")[0].replace(".", "") if gmail else who, "gmail.com" if gmail else dom
+    return bool(a and b) and key(a) == key(b)
+
+
+GMAIL = ("gmail.com", "googlemail.com")
+
+
+def _email_of(account: str) -> str:
+    """The address an account's file names, '' when there is none (or it can't be read: its own commands say so)."""
+    try:
+        return str(json.loads(token_path(account).read_text()).get("email") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
 
 
 # ── the door ──────────────────────────────────────────────────────────────────────────────────
@@ -131,11 +186,16 @@ def _sheet_ok(path: str, body: dict, formulas: bool) -> bool:
     return bool(body["requests"])
 
 
+def _base(url: str) -> tuple[str, str]:
+    """(which of the three services an address belongs to, the rest of it)."""
+    return next(((b, url[len(b):]) for b in (mail_api(), sheet_api(), cal_api()) if url == b or url.startswith((b + "/", b + ":"))), ("", ""))
+
+
 def allowed(method: str, url: str, body: dict | None = None, formulas: bool = False) -> bool:
     """Is this request on Varys's list? formulas: cells put back as they were (undo) may hold a formula; nothing else may."""
     if re.search(r"[?#\\\s]|/\.{1,2}(?:/|$)|//", url.partition("://")[2]):
         return False
-    base, path = next(((b, url[len(b):]) for b in (mail_api(), sheet_api(), cal_api()) if url == b or url.startswith((b + "/", b + ":"))), ("", ""))
+    base, path = _base(url)
     if not base:
         return False
     if method == "GET":
@@ -175,9 +235,31 @@ class SignIn:
                 raise ValueError("no client_id")
         except (ValueError, OSError, AttributeError) as e:
             raise GoogleError(f"{p} isn't a downloaded OAuth client ({type(e).__name__}); download it again (Desktop app type)", "bad_client")
+        if self.account != ACCOUNT:
+            if p.stat().st_mode & 0o077:
+                raise GoogleError(f"{p} is readable by others; it must be 600: chmod 600 {p}", "loose_perm")
+            if c["client_id"] == self._work_client_id():
+                raise GoogleError(f"{p} is the work app's client, which a personal Gmail can't use; make one in a project of your own.\n"
+                                  + self.steps.format(client=p), "bad_client")
         return {"client_id": c["client_id"], "client_secret": c.get("client_secret", ""),
                 "auth_uri": _env("AUTH_URL") or c.get("auth_uri") or DEFAULT_AUTH,
                 "token_uri": _env("TOKEN_URL") or c.get("token_uri") or DEFAULT_TOKEN_URI}
+
+    @staticmethod
+    def _work_client_id() -> str:
+        try:
+            j = json.loads(client_path().read_text())
+            return (j.get("installed") or j.get("web") or j).get("client_id") or ""
+        except (OSError, ValueError, AttributeError):
+            return ""
+
+    def misfit(self, email: str) -> str:
+        """Why this address can't be this account's; '' when it can (#66: work and personal are never mixed)."""
+        if self.account == ACCOUNT:
+            return "that address is the personal sign-in's" if _same_box(email, _email_of(PERSONAL)) else ""
+        if email.strip().lower().rpartition("@")[2] not in GMAIL:
+            return "that address isn't a personal Gmail (…@gmail.com)"
+        return "that address is the work sign-in's" if _same_box(email, _email_of(ACCOUNT)) else ""
 
     def read(self) -> dict:
         p = self.path
@@ -192,6 +274,8 @@ class SignIn:
                 raise ValueError("no token in it")
         except (ValueError, OSError) as e:
             raise GoogleError(f"{p} can't be read ({type(e).__name__}); sign in again: {self.cmd}", "bad_token")
+        if t.get("account", ACCOUNT) != self.account or self.account != ACCOUNT and self.misfit(str(t.get("email") or "")):
+            raise GoogleError(f"{p} isn't the {self.account} sign-in, so it isn't used; sign in again: {self.cmd}", "wrong_account")
         return t
 
     def write(self, t: dict) -> None:
@@ -229,21 +313,28 @@ class SignIn:
         if scope not in (self.read().get("scope") or "").split():
             raise GoogleError(f"the sign-in doesn't have the permission to {SCOPE_WORDS[scope]} yet: {self.cmd} (the operator's step)", "scopes")
 
+    def covers(self, url: str) -> bool:
+        """The door is narrower for an account that is mail only (#66)."""
+        return self.account == ACCOUNT or _base(url)[0] == mail_api()
+
     # ── the REST call: the one door to Google ──
     def call(self, method: str, url: str, params: dict | None = None, body: dict | None = None, service: str = "Google", _retry: bool = True,
-             formulas: bool = False):
+             formulas: bool = False, bearer: str = ""):
+        """bearer: a token not saved yet (a sign-in asking whose it is); else this sign-in's own."""
+        if not self.covers(url):
+            raise GoogleError(f"refused here, nothing was asked of Google: the {self.account} account is for mail only", "refused")
         if not allowed(method, url, body, formulas):
             raise GoogleError(f"refused here, nothing was asked of Google: {method} isn't on Varys's list for that address (it never sends mail, "
                               "deletes a sheet or tab, or shares one)", "refused")
         full = url + ("?" + urllib.parse.urlencode(params, doseq=True) if params else "")
         req = urllib.request.Request(full, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Authorization": "Bearer " + self.access_token(), "Content-Type": "application/json",
+                                     headers={"Authorization": "Bearer " + (bearer or self.access_token()), "Content-Type": "application/json",
                                               "User-Agent": "varys/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=25) as r:
                 raw = r.read(MAX_BYTES + 1)
         except urllib.error.HTTPError as e:
-            if e.code == 401 and _retry:  # the access token went stale under us: one forced refresh
+            if e.code == 401 and _retry and not bearer:  # the access token went stale under us: one forced refresh
                 self.access_token(fresh=True)
                 return self.call(method, url, params, body, service, False, formulas)
             try:
@@ -310,7 +401,7 @@ class SignIn:
         r = post_form(c["token_uri"], {"client_id": c["client_id"], "client_secret": c["client_secret"], "code": got["code"],
                                        "code_verifier": verifier, "grant_type": "authorization_code", "redirect_uri": redirect})
         if self.strict:
-            gone = missing(r.get("scope"))
+            gone = missing(r.get("scope"), self.scopes)
             if gone:
                 raise GoogleError(f"not saved: Google didn't give {' and '.join(gone)}. Run {self.cmd} again and tick every box on "
                                   "Google's page", "scopes")
@@ -320,29 +411,43 @@ class SignIn:
              "expires_at": time.time() + int(r.get("expires_in", 3600)), "scope": r.get("scope", " ".join(self.scopes))}
         if r.get("refresh_token_expires_in"):  # Google says it only for a sign-in with an end: an app still in Testing (7 days)
             t["ends_at"] = time.time() + int(r["refresh_token_expires_in"])
-        self.write(t)
-        info = self.who()
+        if self.account != ACCOUNT:
+            t["account"] = self.account
+        try:
+            info = self.who(r["access_token"])
+        except GoogleError as e:
+            if self.account == ACCOUNT:
+                self.write(t)
+                raise
+            raise GoogleError(f"not saved: Google didn't say whose sign-in it is ({e}). Then run {self.cmd} again", e.code)
+        wrong = self.misfit(info["email"])
+        if wrong:
+            raise GoogleError(f"not saved: you signed in as {plain(info['email'], 120) or 'nobody it could name'}, and {wrong}. Run {self.cmd} again "
+                              f"and choose the {self.account} one", "wrong_account")
         if self.strict:
             info["ends_at"] = t.get("ends_at")
-        self.write({**self.read(), **info})
+        self.write({**t, **info})  # once, whole
         return info
 
-    def who(self) -> dict:
-        """events.list on the primary calendar carries its name (the account) and time zone: no other scope is needed."""
+    def who(self, bearer: str = "") -> dict:
+        """events.list on the primary calendar carries its name (the account) and time zone: no other scope is needed. A mail-only
+        account asks Gmail."""
+        if self.account != ACCOUNT:
+            return {"email": self.call("GET", mail_api() + "/profile", service="Gmail", bearer=bearer).get("emailAddress") or ""}
         r = self.call("GET", cal_api() + "/calendars/primary/events",
-                      {"maxResults": 1, "timeMin": dt.datetime.now(dt.timezone.utc).isoformat()}, service="Google Calendar")
+                      {"maxResults": 1, "timeMin": dt.datetime.now(dt.timezone.utc).isoformat()}, service="Google Calendar", bearer=bearer)
         return {"email": r.get("summary") or "", "tz": r.get("timeZone") or ""}
 
 
 def token_path(account: str = ACCOUNT) -> Path:
-    if account != ACCOUNT:
-        return _home(f"~/.config/varys/google-{_name(account)}.json")
+    if _name(account) != ACCOUNT:
+        return _home(f"~/.config/varys/google-{account}.json")
     return _home(os.environ.get("OPQ_GOOGLE_TOKEN") or "~/.config/varys/google.json")
 
 
 def shared(account: str = ACCOUNT) -> SignIn:
-    """The one sign-in for calendar, mail and sheets (an account's, by its name)."""
-    return SignIn(token_path(account), account=account)
+    """An account's sign-in, by its name: work for calendar, mail and sheets, personal for mail."""
+    return SignIn(token_path(account), ACCOUNTS[account], "q google login" + flag(account), steps=STEPS if account == ACCOUNT else STEPS_PERSONAL, account=account)
 
 
 def cal_api() -> str:
@@ -357,10 +462,10 @@ def sheet_api() -> str:
     return (os.environ.get("OPQ_SHEETS_API") or SHEET_API).rstrip("/")
 
 
-def missing(scope: str | None) -> list[str]:
-    """The permissions of ours that a granted scope line lacks, in words."""
+def missing(scope: str | None, want=SCOPES) -> list[str]:
+    """The permissions wanted that a granted scope line lacks, in words."""
     have = set((scope or "").split())
-    return [SCOPE_WORDS[s] for s in SCOPES if s not in have]
+    return [SCOPE_WORDS[s] for s in want if s not in have]
 
 
 def open_browser(url: str) -> None:
@@ -424,12 +529,12 @@ def framed(kind: str, lines: list[str]) -> list[str]:
 
 def ends_line(ends_at) -> str:
     return (f"this sign-in ends on {dt.datetime.fromtimestamp(float(ends_at)):%d %b %H:%M}: the app's consent screen is in Testing. "
-            "Publish it (Google Auth Platform › Audience › In production), then q google login again")
+            "Publish it (Google Auth Platform › Audience › In production), then sign in again")
 
 
 def check_sign_in(s: SignIn) -> tuple[bool, dict]:
     """The lines every doctor starts with: the client, the token file, the permissions, a refresh. (fine, the token)."""
-    c = client_path()
+    c = client_path(s.account)
     print(f"OAuth client  {c}: " + ("there" if c.is_file() else "MISSING"))
     if not c.is_file():
         print(s.steps.format(client=c))
@@ -441,8 +546,8 @@ def check_sign_in(s: SignIn) -> tuple[bool, dict]:
             return False, {}
         t = s.read()
         print(f"Sign-in       {s.path}: mode 600" + (f", {t['email']}" if t.get("email") else ""))
-        gone = missing(t.get("scope"))
-        print("Permissions   " + (f"all {len(SCOPES)}" if not gone else f"MISSING {', '.join(gone)}: {s.cmd}"))
+        gone = missing(t.get("scope"), s.scopes)
+        print("Permissions   " + (f"all {len(s.scopes)}" if not gone else f"MISSING {', '.join(gone)}: {s.cmd}"))
         s.access_token(fresh=True)
         print("Refresh       works")
         if t.get("ends_at"):
@@ -462,13 +567,20 @@ def sheets_on(s: SignIn) -> None:
             raise
 
 
-def cmd_doctor() -> int:
-    s = shared()
+def whose(s: SignIn, t: dict) -> str:
+    """Reads Gmail's profile; for an account but work, also whether the mailbox is the one that signed in."""
+    live = s.call("GET", mail_api() + "/profile", service="Gmail").get("emailAddress") or ""
+    if s.account != ACCOUNT and not _same_box(live, str(t.get("email") or "")):
+        raise GoogleError(f"another account's mailbox answers, not {t.get('email')}; sign in again: {s.cmd}", "wrong_account")
+    return "read OK; drafts only, never a send"
+
+
+def cmd_doctor(account: str = ACCOUNT) -> int:
+    s = shared(account)
     ok, t = check_sign_in(s)
     if t:
         def mail():
-            s.call("GET", mail_api() + "/profile", service="Gmail")
-            return "read OK; drafts only, never a send"
+            return whose(s, t)
 
         def cal():
             return f"read OK, time zone {s.who()['tz'] or '(not said)'}"
@@ -476,26 +588,29 @@ def cmd_doctor() -> int:
         def sheets():
             sheets_on(s)
             return "answers"
-        for name, fn in (("Gmail", mail), ("Calendar", cal), ("Sheets", sheets)):
+        for name, fn in (("Gmail", mail), *((("Calendar", cal), ("Sheets", sheets)) if account == ACCOUNT else ())):
             try:
                 print(f"{name:<14}{fn()}")
             except GoogleError as e:
                 print(f"{name:<14}{e}")
                 ok = False
-    print("q google doctor: " + ("OK" if ok else "not OK"))
+        if account != ACCOUNT:
+            print("Not asked for  calendar, sheets: this account is for mail only")
+    print("q google doctor" + ("" if account == ACCOUNT else f" ({account})") + ": " + ("OK" if ok else "not OK"))
     return 0 if ok else 1
 
 
 def run_login(s: SignIn) -> int:
     def say(url):
         print("Your browser opens Google's sign-in. If it doesn't, open this address in it:\n  " + url
-              + ("\nPick the account Varys should use, and tick every permission. Google's words for drafts are \"Manage drafts and send "
+              + ("\nPick " + ("the account Varys should use" if s.account == ACCOUNT else "your personal Gmail, not the work account") + ", and tick every permission. Google's words for drafts are \"Manage drafts and send "
                  "emails\": it has no draft-only permission. Varys never sends; you do, from Gmail." if s.strict else "")
               + "\n(waiting up to 5 minutes for the answer on 127.0.0.1)", flush=True)
         open_browser(url)
     info = s.login(on_url=say)
-    print(f"signed in{' as ' + info['email'] if info.get('email') else ''}; time zone {info.get('tz') or '(not said)'}. "
-          f"Not the account you meant? Run {s.cmd} again. Check: " + ("q google doctor" if s.strict else "q cal doctor"))
+    zone = f"; time zone {info.get('tz') or '(not said)'}" if s.account == ACCOUNT else f" ({s.account})"
+    print(f"signed in{' as ' + info['email'] if info.get('email') else ''}{zone}. "
+          f"Not the account you meant? Run {s.cmd} again. Check: " + ("q google doctor" + flag(s.account) if s.strict else "q cal doctor"))
     if info.get("ends_at"):
         print("Note: " + ends_line(info["ends_at"]))
     return 0
@@ -506,11 +621,17 @@ def main(argv: list[str]) -> int:
     if act in ("", "-h", "--help", "help"):
         print(__doc__.strip())
         return 0
+    try:
+        account, argv = take_account(argv)
+        account, act = account or ACCOUNT, argv[0] if argv else ""
+    except ValueError as e:
+        print(f"q google: {e}", file=sys.stderr)
+        return 2
     if act not in ("login", "doctor") or argv[1:]:
         print(f"q google: unknown '{' '.join(argv)}' (login | doctor)", file=sys.stderr)
         return 2
     try:
-        return run_login(shared()) if act == "login" else cmd_doctor()
+        return run_login(shared(account)) if act == "login" else cmd_doctor(account)
     except GoogleError as e:
         print(f"q google {act}: {e}", file=sys.stderr)
         return 1
