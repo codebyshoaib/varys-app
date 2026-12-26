@@ -8,10 +8,10 @@
            request goes through one door (SignIn.call), which lets a short list through (reads, a draft made or changed, a sheet
            made, cells written, a tab added, the calendar's own calls) and refuses the rest: a send, a delete, a share. The gate
            (gate_mail) refuses every way around it.
-  Accounts work (the default, all of the above) and personal (#66): the operator's own Gmail, mail only.
+  Accounts work (the default, all of the above) and personal (#66): the operator's own Gmail and sheets.
              ~/.config/varys/google-client-personal.json   its own OAuth client, 600: never the work one
              ~/.config/varys/google-personal.json          its sign-in, 600
-           Two scopes, gmail.readonly and gmail.compose; the door refuses it everything but mail. Its file says whose it is, so
+           Three scopes, gmail.readonly, gmail.compose and spreadsheets; the door refuses it the calendar. Its file says whose it is, so
            neither sign-in works under the other's name, and only a gmail.com address that isn't the work one is taken.
 
   q google login [--account personal]     the sign-in, once (the operator's step: a browser, their Google account)
@@ -46,7 +46,7 @@ SCOPES = (*CAL_SCOPES, MAIL_SCOPE, DRAFT_SCOPE, SHEET_SCOPE)
 SCOPE_WORDS = {CAL_SCOPES[0]: "calendar events", CAL_SCOPES[1]: "calendar free/busy", MAIL_SCOPE: "read mail", DRAFT_SCOPE: "write drafts",
                SHEET_SCOPE: "make and edit sheets"}
 ACCOUNT, PERSONAL = "work", "personal"  # work is the default everywhere
-ACCOUNTS = {ACCOUNT: SCOPES, PERSONAL: (MAIL_SCOPE, DRAFT_SCOPE)}  # #66: the fewest that read mail and write a draft
+ACCOUNTS = {ACCOUNT: SCOPES, PERSONAL: (MAIL_SCOPE, DRAFT_SCOPE, SHEET_SCOPE)}  # #66: the fewest that read mail, write a draft and keep their sheets
 DEFAULT_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 CAL_API = "https://www.googleapis.com/calendar/v3"
@@ -66,10 +66,10 @@ STEPS = """Connect Google (the operator's steps, once; about 10 minutes):
 
 STEPS_PERSONAL = """Connect your personal Gmail (the operator's steps, once; about 10 minutes; docs/google-personal-account.md has them in full):
   1. In an Incognito window, signed in to Google as the personal Gmail only: console.cloud.google.com/auth/overview/personal
-     (Google's Personal mode: no 7-day limit, no "unverified app" warning) → a new project → "Desktop app" → Download JSON.
-  2. In that project: "APIs & Services" → Library → enable the Gmail API. Nothing else.
+     (Google's Personal mode: no 7-day limit, no "unverified app" warning) → a new project → "Desktop app", not Web → Download JSON.
+  2. In that project: "APIs & Services" → Library → enable the Gmail API and the Google Sheets API. Nothing else.
   3. Save that file as {client} (chmod 600).
-  4. Run: q google login --account personal   (pick the same Gmail, tick both permissions)
+  4. Run: q google login --account personal   (pick the same Gmail, tick all three permissions)
   5. Check: q google doctor --account personal"""
 
 
@@ -236,6 +236,9 @@ class SignIn:
         except (ValueError, OSError, AttributeError) as e:
             raise GoogleError(f"{p} isn't a downloaded OAuth client ({type(e).__name__}); download it again (Desktop app type)", "bad_client")
         if self.account != ACCOUNT:
+            if "installed" not in j:
+                raise GoogleError(f"{p} is a {'Web' if 'web' in j else 'different kind of'} client; it has to be a Desktop app one (its JSON starts with "
+                                  "\"installed\"). In the same project: Clients → Create client → Desktop app → Download JSON", "bad_client")
             if p.stat().st_mode & 0o077:
                 raise GoogleError(f"{p} is readable by others; it must be 600: chmod 600 {p}", "loose_perm")
             if c["client_id"] == self._work_client_id():
@@ -299,8 +302,8 @@ class SignIn:
                                            "refresh_token": t["refresh_token"], "grant_type": "refresh_token"})
         except GoogleError as e:
             if e.code == "invalid_grant":
-                raise GoogleError("Google ended the sign-in (revoked, a changed password, or unused for six months); "
-                                  f"sign in again: {self.cmd}", "expired")
+                raise GoogleError("Google ended the sign-in " + ("after 7 days: the app is in Testing. " + PUBLISH if week_long(t) else
+                                  "(revoked, a changed password, or unused for six months)") + f"; sign in again: {self.cmd}", "expired")
             raise
         t.update({"access_token": r["access_token"], "expires_at": time.time() + int(r.get("expires_in", 3600))})
         if r.get("refresh_token"):
@@ -314,15 +317,15 @@ class SignIn:
             raise GoogleError(f"the sign-in doesn't have the permission to {SCOPE_WORDS[scope]} yet: {self.cmd} (the operator's step)", "scopes")
 
     def covers(self, url: str) -> bool:
-        """The door is narrower for an account that is mail only (#66)."""
-        return self.account == ACCOUNT or _base(url)[0] == mail_api()
+        """The door is narrower for an account with fewer services: personal has no calendar (#66)."""
+        return self.account == ACCOUNT or _base(url)[0] in (mail_api(), sheet_api())
 
     # ── the REST call: the one door to Google ──
     def call(self, method: str, url: str, params: dict | None = None, body: dict | None = None, service: str = "Google", _retry: bool = True,
              formulas: bool = False, bearer: str = ""):
         """bearer: a token not saved yet (a sign-in asking whose it is); else this sign-in's own."""
         if not self.covers(url):
-            raise GoogleError(f"refused here, nothing was asked of Google: the {self.account} account is for mail only", "refused")
+            raise GoogleError(f"refused here, nothing was asked of Google: the {self.account} account is for mail and sheets only", "refused")
         if not allowed(method, url, body, formulas):
             raise GoogleError(f"refused here, nothing was asked of Google: {method} isn't on Varys's list for that address (it never sends mail, "
                               "deletes a sheet or tab, or shares one)", "refused")
@@ -395,7 +398,8 @@ class SignIn:
         finally:
             srv.server_close()
         if got.get("error"):
-            raise GoogleError(f"Google said: {got['error']} (the sign-in was cancelled or the app isn't allowed)", "denied")
+            raise GoogleError(f"Google said: {plain(got['error'], 80)} (the sign-in was cancelled or the app isn't allowed)" + (
+                ". If the page said the app is being tested: " + PUBLISH if self.account != ACCOUNT else ""), "denied")
         if not got.get("code"):
             raise GoogleError(f"no sign-in came back in time; run {self.cmd} again", "timeout")
         r = post_form(c["token_uri"], {"client_id": c["client_id"], "client_secret": c["client_secret"], "code": got["code"],
@@ -412,14 +416,17 @@ class SignIn:
         if r.get("refresh_token_expires_in"):  # Google says it only for a sign-in with an end: an app still in Testing (7 days)
             t["ends_at"] = time.time() + int(r["refresh_token_expires_in"])
         if self.account != ACCOUNT:
-            t["account"] = self.account
+            t.update(account=self.account, signed_at=time.time())
         try:
             info = self.who(r["access_token"])
         except GoogleError as e:
             if self.account == ACCOUNT:
                 self.write(t)
                 raise
-            raise GoogleError(f"not saved: Google didn't say whose sign-in it is ({e}). Then run {self.cmd} again", e.code)
+            if e.code == "forbidden":
+                raise GoogleError(f"not saved: Gmail refused the first read ({plain(e, 300)}). Most likely the Gmail API is off in the app's project: "
+                                  f"APIs & Services → Library → Gmail API → Enable, wait a minute, then {self.cmd} again", e.code)
+            raise GoogleError(f"not saved: Google didn't say whose sign-in it is ({e}). Run {self.cmd} again", e.code)
         wrong = self.misfit(info["email"])
         if wrong:
             raise GoogleError(f"not saved: you signed in as {plain(info['email'], 120) or 'nobody it could name'}, and {wrong}. Run {self.cmd} again "
@@ -430,8 +437,8 @@ class SignIn:
         return info
 
     def who(self, bearer: str = "") -> dict:
-        """events.list on the primary calendar carries its name (the account) and time zone: no other scope is needed. A mail-only
-        account asks Gmail."""
+        """events.list on the primary calendar carries its name (the account) and time zone: no other scope is needed. An account
+        without a calendar asks Gmail."""
         if self.account != ACCOUNT:
             return {"email": self.call("GET", mail_api() + "/profile", service="Gmail", bearer=bearer).get("emailAddress") or ""}
         r = self.call("GET", cal_api() + "/calendars/primary/events",
@@ -446,7 +453,7 @@ def token_path(account: str = ACCOUNT) -> Path:
 
 
 def shared(account: str = ACCOUNT) -> SignIn:
-    """An account's sign-in, by its name: work for calendar, mail and sheets, personal for mail."""
+    """An account's sign-in, by its name: work for calendar, mail and sheets, personal for mail and sheets."""
     return SignIn(token_path(account), ACCOUNTS[account], "q google login" + flag(account), steps=STEPS if account == ACCOUNT else STEPS_PERSONAL, account=account)
 
 
@@ -527,6 +534,24 @@ def framed(kind: str, lines: list[str]) -> list[str]:
 
 # ── commands ──────────────────────────────────────────────────────────────────────────────────
 
+PUBLISH = "Google Auth Platform → Audience → Publish app, until it says In production"
+WEEK = 7 * 86400
+
+
+def week_long(t: dict) -> bool:
+    """A sign-in that stopped working when one of an app in Testing does: a week after it was made."""
+    return bool(t.get("signed_at")) and WEEK - 3600 <= time.time() - float(t["signed_at"]) <= WEEK + 2 * 86400
+
+
+def end_words(t: dict) -> str:
+    """Whether a sign-in lasts, when Google gave no end: it doesn't say so for an app in Testing, so the first week can't tell (#66)."""
+    end = float(t["signed_at"]) + WEEK
+    if time.time() > end:
+        return "older than 7 days and working, so not a Testing one"
+    return (f"Google gave no end. If the app's Audience page says Testing, it still ends on {dt.datetime.fromtimestamp(end):%d %b %H:%M}: "
+            f"{PUBLISH}, then sign in again. Personal mode or In production: it lasts")
+
+
 def ends_line(ends_at) -> str:
     return (f"this sign-in ends on {dt.datetime.fromtimestamp(float(ends_at)):%d %b %H:%M}: the app's consent screen is in Testing. "
             "Publish it (Google Auth Platform › Audience › In production), then sign in again")
@@ -552,6 +577,8 @@ def check_sign_in(s: SignIn) -> tuple[bool, dict]:
         print("Refresh       works")
         if t.get("ends_at"):
             print("Ends          " + ends_line(t["ends_at"]))
+        elif t.get("signed_at"):
+            print("Ends          " + end_words(t))
         return not gone and not t.get("ends_at"), t
     except GoogleError as e:
         print("Problem       " + str(e))
@@ -588,14 +615,14 @@ def cmd_doctor(account: str = ACCOUNT) -> int:
         def sheets():
             sheets_on(s)
             return "answers"
-        for name, fn in (("Gmail", mail), *((("Calendar", cal), ("Sheets", sheets)) if account == ACCOUNT else ())):
+        for name, fn in (("Gmail", mail), *((("Calendar", cal),) if account == ACCOUNT else ()), ("Sheets", sheets)):
             try:
                 print(f"{name:<14}{fn()}")
             except GoogleError as e:
                 print(f"{name:<14}{e}")
                 ok = False
         if account != ACCOUNT:
-            print("Not asked for  calendar, sheets: this account is for mail only")
+            print("Calendar      not asked for on this account")
     print("q google doctor" + ("" if account == ACCOUNT else f" ({account})") + ": " + ("OK" if ok else "not OK"))
     return 0 if ok else 1
 
@@ -613,6 +640,8 @@ def run_login(s: SignIn) -> int:
           f"Not the account you meant? Run {s.cmd} again. Check: " + ("q google doctor" + flag(s.account) if s.strict else "q cal doctor"))
     if info.get("ends_at"):
         print("Note: " + ends_line(info["ends_at"]))
+    elif s.account != ACCOUNT:
+        print("How long it lasts: " + end_words(s.read()))
     return 0
 
 

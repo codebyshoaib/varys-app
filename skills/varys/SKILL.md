@@ -236,14 +236,15 @@ them to every session):
 `q google doctor` checks all of it, with one read of each service. A Google password change ends the sign-in, as do six
 months unused; the mail alerts say so once.
 
-**A second account, `personal`** (#66): the operator's own Gmail beside work, for mail and drafts only. `--account personal` on
-`q google login | doctor` and on every `q mail` command; without it, work, as before. It has its own client file
+**A second account, `personal`** (#66): the operator's own Gmail beside work, for mail, drafts and sheets. `--account personal` on
+`q google login | doctor` and on every `q mail` and `q sheet` command; without it, work, as before. It has its own client file
 (`google-client-personal.json`, 600, never the work one: an Internal project can't take a personal Gmail) and its own sign-in
-(`google-personal.json`, 600), with two permissions, `gmail.readonly` and `gmail.compose`. Their steps: `docs/google-personal-account.md`.
-The same door and gate cover it, and the door lets it reach nothing but mail. A sign-in is saved only for a `gmail.com` address that isn't
-the work one; its file says whose it is, so neither works under the other's name. Every mail answer starts with its account. **A reply is
-drafted in the account its mail is in**: without the flag Varys looks where that is, with the wrong one it refuses. The alerts, `q cal` and
-`q sheet` stay on work: each would need one more permission.
+(`google-personal.json`, 600), with three permissions, `gmail.readonly`, `gmail.compose` and `spreadsheets`. Their steps: `docs/google-personal-account.md`.
+The same door and gate cover it, and the door refuses it the calendar. A sign-in is saved only for a `gmail.com` address that isn't
+the work one; its file says whose it is, so neither works under the other's name. Every answer starts with its account. **A reply is
+drafted in the account its mail is in**: without the flag Varys looks where that is, with the wrong one it refuses. **A sheet**
+without the flag is worked on in the account Varys made it in, else work; an edit stays in its account, and the card of a personal one says so.
+The alerts and `q cal` stay on work. `q google doctor --account personal` says whether the sign-in may be a 7-day one (an app in Testing).
 
 **Job mail** (`opq_jobs.py`, #66): `q mail jobs`, in personal unless told: company, date, what it is, what they ask for, the deadline, automatic
 or a person, and what looks suspicious (money, ID, bank details, passwords, odd links, a sender that doesn't fit). `--companies

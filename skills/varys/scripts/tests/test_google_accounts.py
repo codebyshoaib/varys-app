@@ -36,6 +36,7 @@ import opq  # noqa: E402
 import opq_google as gg  # noqa: E402
 import opq_jobs  # noqa: E402
 import opq_mail  # noqa: E402
+import opq_sheet  # noqa: E402
 
 fails = 0
 at = lambda who, where: f"{who}@{where}"  # noqa: E731 — made up, and in parts for tools/scrub_check.py
@@ -55,7 +56,7 @@ def b64(s):
 
 
 # ── the stand-in: two apps, two mailboxes; the access token says whose ────────────────────────
-G = {"log": [], "sent": 0, "who": {"cid-work": WORK, "cid-pers": MINE}, "n": 0, "at": {}, "granted": None, "box": {}, "drafts": {}, "profile_down": False}
+G = {"log": [], "sent": 0, "who": {"cid-work": WORK, "cid-pers": MINE}, "n": 0, "at": {}, "granted": None, "box": {}, "sheets": {}, "drafts": {}, "profile_down": False}
 
 
 class Google(http.server.BaseHTTPRequestHandler):
@@ -75,12 +76,15 @@ class Google(http.server.BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if u.path == "/token":
             f = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode()).items()}
+            if f["grant_type"] == "refresh_token" and G.get("ended"):
+                return self.out(400, {"error": "invalid_grant"})
             if f["grant_type"] == "refresh_token" and not f["refresh_token"].endswith(f["client_id"]):
                 return self.out(400, {"error": "unauthorized_client"})
             G["n"] += 1
             a = f"at-{G['n']}"
             G["at"][a] = G["who"][f["client_id"]]
-            return self.out(200, {"access_token": a, "expires_in": 3600, "scope": G["granted"] or G["asked"], "refresh_token": "rt-" + f["client_id"]})
+            return self.out(200, {"access_token": a, "expires_in": 3600, "scope": G["granted"] or G["asked"], "refresh_token": "rt-" + f["client_id"],
+                                  **({"refresh_token_expires_in": G["ends"]} if G.get("ends") else {})})
         me = G["at"].get((self.headers.get("Authorization") or "")[7:])
         G["log"].append((self.command, u.path, q, me))
         G["sent"] += "send" in u.path
@@ -88,6 +92,8 @@ class Google(http.server.BaseHTTPRequestHandler):
             return self.out(401, {"error": {"message": "bad token"}})
         if u.path == "/cal/calendars/primary/events":
             return self.out(200, {"summary": me, "timeZone": "Asia/Tashkent", "items": []})
+        if u.path == "/mail/profile" and G.get("api_off"):
+            return self.out(403, {"error": {"message": "Gmail API has not been used in project 1 before or it is disabled."}})
         if u.path == "/mail/profile":
             return self.out(503, {"error": {"message": "down"}}) if G["profile_down"] else self.out(200, {"emailAddress": me})
         box = G["box"].setdefault(me, {})
@@ -109,8 +115,27 @@ class Google(http.server.BaseHTTPRequestHandler):
             if self.command == "PUT":
                 d.update(raw=json.loads(raw)["message"]["raw"])
             return self.out(200, {"id": m[1], "message": d})
-        if u.path.startswith("/sheets/"):
-            return self.out(404, {"error": {"message": "not found"}})
+        if u.path == "/sheets" and self.command == "POST":
+            G["n"] += 1
+            sid = f"Fake{G['n']}".ljust(44, "0")
+            G["sheets"][sid] = {"owner": me, "cells": {}}
+            return self.out(200, {"spreadsheetId": sid})
+        m = re.fullmatch(r"/sheets/(\w+)(:batchUpdate|/values/.+)?", u.path)
+        s = G["sheets"].get(m[1]) if m else None
+        if s and s["owner"] == me:
+            cells = s["cells"]
+            if m[2] == ":batchUpdate":
+                for x in json.loads(raw)["requests"]:
+                    a = x["updateCells"]["range"]
+                    for i, row in enumerate(x["updateCells"]["rows"]):
+                        for j, v in enumerate(row["values"]):
+                            cells[(a["startRowIndex"] + i, a["startColumnIndex"] + j)] = v.get("userEnteredValue")
+                return self.out(200, {})
+            grid = [[cells.get((i, j)) for j in range(4)] for i in range(4)]
+            if m[2]:
+                return self.out(200, {"values": [[(v or {}).get("stringValue", "") for v in row] for row in grid]})
+            return self.out(200, {"properties": {"title": "Jobs"}, "sheets": [{"properties": {"sheetId": 0, "title": "Sheet1", "gridProperties": {"rowCount": 100, "columnCount": 26}},
+                                  "data": [{"rowData": [{"values": [{"userEnteredValue": v, "formattedValue": v["stringValue"]} if v else {} for v in row]} for row in grid]}]}]})
         return self.out(404, {"error": {"message": "Requested entity was not found."}})
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = go
@@ -167,6 +192,9 @@ check("without it: the personal steps, and nothing asked of Google", rc == 1 and
 client(PC, "cid-work")
 e = err_of(login, "personal")
 check("the work app's client saved as personal is refused, before any sign-in", e and "work app's client" in str(e) and not G["at"] and not PT.exists(), str(e))
+PC.write_text(json.dumps({"web": {"client_id": "cid-pers", "client_secret": "sec-web"}}))
+e = err_of(login, "personal")
+check("a Web client is refused, and it says which kind to make", e and "Desktop app" in str(e) and "Web client" in str(e) and "sec-web" not in str(e) and not G["at"], str(e))
 client(PC, "cid-pers")
 PC.chmod(0o644)
 e = err_of(login, "personal")
@@ -174,7 +202,7 @@ check("a client file others can read is refused, with the fix", e and "chmod 600
 PC.chmod(0o600)
 check("an account nobody made is refused", all(isinstance(err_of(gg.shared, a), ValueError) for a in ("home", "../x", "client", "")))
 
-# ── signing in: two permissions, and only the account it is for ───────────────────────────────
+# ── signing in: three permissions, and only the account it is for ───────────────────────────────
 login("work")
 work_file = WT.read_bytes()
 check("work: the same five permissions, and its file is as it was", set(G["asked"].split()) == set(gg.SCOPES) and set(json.loads(work_file)) <= {
@@ -187,12 +215,16 @@ G["who"]["cid-pers"] = MINE
 G["profile_down"] = True
 check("it can't be told whose it is: nothing is saved", err_of(login, "personal") and not PT.exists())
 G["profile_down"] = False
+G["api_off"] = True
+e = err_of(login, "personal")
+check("the Gmail API is off: it says so and where to turn it on, and saves nothing", e and "Enable" in str(e) and "Library" in str(e) and not PT.exists(), str(e))
+G["api_off"] = False
 G["granted"] = gg.MAIL_SCOPE
 check("a permission left unticked: nothing is saved", err_of(login, "personal").code == "scopes" and not PT.exists())
 G["granted"] = None
 G["log"].clear()
 info = login("personal")
-check("personal asks for two permissions, reading mail and drafts, and nothing else", set(G["asked"].split()) == {gg.MAIL_SCOPE, gg.DRAFT_SCOPE}, G["asked"])
+check("personal asks for three permissions, reading mail, drafts and sheets, and nothing else", set(G["asked"].split()) == {gg.MAIL_SCOPE, gg.DRAFT_SCOPE, gg.SHEET_SCOPE}, G["asked"])
 check("… with Google's account picker, saved at 600 in a file of its own", "select_account" in G["prompt"] and info["email"] == MINE and PT.stat().st_mode & 0o777 == 0o600)
 check("… no calendar was asked, and the work sign-in is untouched", not [c for c in G["log"] if "/cal" in c[1]] and WT.read_bytes() == work_file)
 G["who"]["cid-work"] = MINE
@@ -221,7 +253,9 @@ raw = {"message": {"raw": "x"}}
 for m, u, b in [("POST", M + "/drafts/send", {"id": "r-1"}), ("POST", M + "/messages/send", raw), ("PUT", M + "/drafts/send", raw), ("POST", M + "/messages", raw), ("DELETE", M + "/drafts/r-1", None),
                 ("DELETE", M + "/messages/a", None), ("POST", M + "/messages/a/trash", None), ("POST", M + "/messages/a/modify", {}), ("PUT", M + "/settings/autoForwarding", {}),
                 ("POST", "https://www.googleapis.com/drive/v3/files/x/permissions", {}), ("POST", C + "/calendars/primary/acl", {}),
-                ("GET", C + "/calendars/primary/events", None), ("POST", C + "/calendars/primary/events", {}), ("GET", f"{S}/{SID}", None), ("POST", S, {"properties": {}, "sheets": []})]:
+                ("GET", C + "/calendars/primary/events", None), ("POST", C + "/calendars/primary/events", {}), ("DELETE", f"{S}/{SID}", None),
+                ("POST", f"{S}/{SID}:batchUpdate", {"requests": [{"deleteSheet": {"sheetId": 0}}]}), ("POST", f"{S}/{SID}:batchUpdate", {"requests": [{"addProtectedRange": {}}]}),
+                ("POST", f"{S}/{SID}:batchUpdate", {"requests": [{"updateCells": {"fields": "userEnteredValue", "rows": [{"values": [{"userEnteredValue": {"formulaValue": "=1"}}]}]}}]})]:
     e = err_of(gg.shared("personal").call, m, u, None, b)
     check(f"personal refuses {m} {u.replace(BASE, '')}", e and e.code == "refused", str(e))
 check("… and nothing was asked of Google", not G["log"], G["log"])
@@ -256,10 +290,32 @@ for args in (("unread", "--account", "nope"), ("unread", "--account"), ("unread"
     check(f"refused in one line: {args}", rc == 2 and out.count("\n") == 1, out)
 for mod, name in ((gg, "google"), (opq_mail, "mail")):
     rc, out = run(mod, "doctor", "--account", "personal")
-    check(f"q {name} doctor --account personal: OK, says which, no token or secret shown", rc == 0 and f"q {name} doctor (personal): OK" in out and MINE in out and "all 2" in out
+    check(f"q {name} doctor --account personal: OK, says which, no token or secret shown", rc == 0 and f"q {name} doctor (personal): OK" in out and MINE in out and "all 3" in out and (name == "mail" or "Sheets        answers" in out)
           and not re.search(r"rt-cid|at-\d|sec-cid", out), out)
     rc, out = run(mod, "doctor")
     check(f"q {name} doctor is still the work one", rc == 0 and f"q {name} doctor: OK" in out and WORK in out and MINE not in out, out)
+# how long it lasts: Google doesn't promise to say it for an app in Testing
+aged = lambda days, **kw: PT.write_text(json.dumps({**json.loads(p_file), "signed_at": time.time() - days * 86400, **kw}))  # noqa: E731
+rc, out = run(gg, "doctor", "--account", "personal")
+check("in its first week the doctor says it may be a 7-day one, until when, and how to tell", rc == 0 and "Testing" in out and "still ends on" in out and "Publish app" in out, out)
+aged(9)
+rc, out = run(gg, "doctor", "--account", "personal")
+check("past a week and working: it isn't one", rc == 0 and "not a Testing one" in out, out)
+G["ended"] = True
+aged(7.1)
+rc, out = run(gg, "doctor", "--account", "personal")
+check("ended after a week: the doctor says it was a 7-day one, and the fix", rc == 1 and "after 7 days" in out and "Publish app" in out and "--account personal" in out, out)
+aged(40)
+rc, out = run(gg, "doctor", "--account", "personal")
+check("ended later: the other reasons", rc == 1 and "changed password" in out and "after 7 days" not in out, out)
+G["ended"] = False
+G["ends"] = 604799
+login("personal")
+rc, out = run(gg, "doctor", "--account", "personal")
+check("Google says it ends: the doctor gives the date, and isn't OK", rc == 1 and "this sign-in ends on" in out and "Testing" in out, out)
+G["ends"] = None
+login("personal")
+p_file = PT.read_bytes()
 keep = dict(G["at"])
 G["at"].update({k: OTHER for k, v in keep.items() if v == MINE})
 G["who"]["cid-pers"] = OTHER
@@ -314,6 +370,40 @@ check("the alerts look at work only", "aaa111" in opq_mail.ids("x", 5)[0] and "b
 for args in (("send", "r-1", "--account", "personal"), ("draft", "send", "r-1", "--account", "personal"), ("draft", "delete", "r-1", "--account", "personal")):
     check(f"no such thing: q mail {' '.join(args)}", run(opq_mail, *args)[0] == 2)
 
+# ── sheets, by the same rules ─────────────────────────────────────────────────────────────────
+v = T / "v.json"
+v.write_text(json.dumps([["Company", "Reply"]]))
+rc, out = run(opq_sheet, "create", "Jobs", "--account", "personal")
+own = re.search(r"/d/(\w+)/", out).group(1) if rc == 0 else ""
+check("a sheet made in personal is there, not in work", rc == 0 and out.startswith("personal ") and G["sheets"][own]["owner"] == MINE, out)
+OWN = f"https://docs.google.com/spreadsheets/d/{own}/edit"
+rc, out = run(opq_sheet, "write", OWN, "--at", "A1", "--values-file", str(v))
+check("no --account: it is worked on where Varys made it, at once", rc == 0 and out.startswith("personal ") and G["sheets"][own]["cells"][(0, 0)] == {"stringValue": "Company"}, out)
+rc, out = run(opq_sheet, "read", OWN)
+check("… and read there", rc == 0 and out.startswith("personal ") and "Company" in out, out)
+THEIRS = "Theirs".ljust(44, "0")
+G["sheets"][THEIRS] = {"owner": MINE, "cells": {(0, 0): {"stringValue": "Old"}}}
+LINK = f"https://docs.google.com/spreadsheets/d/{THEIRS}/edit"
+rc, out = run(opq_sheet, "read", LINK)
+check("a sheet work can't open: it names the other account, and doesn't switch by itself", rc == 1 and "--account personal" in out and "Old" not in out, out)
+rc, out = run(opq_sheet, "write", LINK, "--at", "A1", "--values-file", str(v), "--account", "personal")
+n = re.search(r"edit (\d+)", out).group(1) if rc == 0 else "0"
+nd = con.execute("SELECT * FROM needs WHERE category='sheet-edit' ORDER BY id DESC").fetchone()
+check("a sheet of the operator's own: a card that says personal, and nothing written", rc == 0 and nd and "a personal Sheet" in nd["ask"] and G["sheets"][THEIRS]["cells"][(0, 0)] == {"stringValue": "Old"}, out)
+check("… apply without the yes writes nothing", run(opq_sheet, "apply", n)[0] == 1 and G["sheets"][THEIRS]["cells"][(0, 0)] == {"stringValue": "Old"})
+check("… and an edit can't be moved to the other account", run(opq_sheet, "apply", n, "--account", "work")[0] == 2)
+con.execute("UPDATE needs SET status='approved' WHERE id=?", (nd["id"],))
+con.commit()
+rc, out = run(opq_sheet, "apply", n)
+check("… after its yes it is written, in personal", rc == 0 and out.startswith("personal ") and G["sheets"][THEIRS]["cells"][(0, 0)] == {"stringValue": "Company"}, out)
+rc, out = run(opq_sheet, "undo", n)
+nd = con.execute("SELECT * FROM needs WHERE category='sheet-edit' ORDER BY id DESC").fetchone()
+check("undo asks again, on a card that says personal", rc == 0 and out.startswith("personal ") and "a personal Sheet" in nd["ask"] and "back" in nd["ask"], (out, nd["ask"]))
+rc, out = run(opq_sheet, "create", "Work plan")
+check("a new sheet without --account is work's, as before", rc == 0 and out.startswith("work ") and G["sheets"][re.search(r"/d/(\w+)/", out).group(1)]["owner"] == WORK, out)
+for a in (("delete", OWN), ("share", OWN)):
+    check(f"no such thing: q sheet {a[0]}", run(opq_sheet, *a, "--account", "personal")[0] == 2)
+
 # ── the gate: the same rules for the new account ──────────────────────────────────────────────
 W = T / "w"
 W.mkdir()
@@ -326,7 +416,7 @@ for cmd in ("q google login --account personal", "q google --account personal lo
     v = g.classify("Bash", {"command": cmd}, str(W))
     check(f"gate, the operator's step: {cmd}", (v.decision, v.category) == ("operator", "credentials"), (v.decision, v.category))
 for cmd in ("q google doctor --account personal", "q mail unread --account personal", "q mail search x --account personal", "q mail read bbb222 --account personal", "q mail jobs", "q mail jobs --companies Acme",
-            "q mail draft new --file r.txt --reply bbb222 --account personal"):
+            "q sheet create Jobs --account personal", "q mail draft new --file r.txt --reply bbb222 --account personal"):
     v = g.classify("Bash", {"command": cmd}, str(W))
     check(f"gate, passes: {cmd}", v.decision == "allow", (v.decision, v.category))
 
