@@ -337,20 +337,22 @@
         } catch (e) { err.textContent = e.message; go.disabled = false; }
       });
       box.replaceChildren(h("h3", `${st.name}: ${st.kind === "token" ? "one-year token" : "sign-in"}`),
-        st.url ? h("p", "1. Open this link on any device and sign in with the account to add.") : h("p", "Claude didn't show its sign-in link here. Do it by hand:"),
-        st.url ? h("p.settings-code", h("a", { href: st.url, target: "_blank", rel: "noopener noreferrer" }, st.url))
-          : h("ol", (st.steps || []).map(x => h("li", x))),
+        h("p", `1. Open this link on any device and sign in ${st.renew ? `as ${st.name}'s user` : "with the account to add"}.`),
+        h("p.settings-code", h("a", { href: st.url, target: "_blank", rel: "noopener noreferrer" }, st.url)),
         h("p", "2. Paste the code it shows."), code, err, h("div.actions.settings-left", go, close));
     }
     const start = h("button.btn.primary", { type: "button", "data-act": "start" }, "Continue");
+    // Claude opens in the background first (#75): say so at once; a failure's words come in lines, the way by hand last
+    err.style.whiteSpace = "pre-line";
+    const busy = (on) => { start.disabled = on; start.textContent = on ? "Getting the link, up to a minute…" : "Continue"; if (on) err.textContent = ""; };
     if (o.renew) {
       box.append(h("h3", `Sign ${o.renew} in again`),
         h("p", `Varys opens Claude's ${o.kind === "token" ? "token" : "sign-in"} page for ${o.renew} on this computer and shows you its link. You sign in on any device and paste the code back.`),
         err, h("div.actions.settings-left", start, close));
       start.addEventListener("click", async () => {
-        start.disabled = true; err.textContent = "";
+        busy(true);
         try { login({ ...(await api("/api/account", { action: "renew", name: o.renew })), renew: true }); }
-        catch (e) { err.textContent = e.message; start.disabled = false; }
+        catch (e) { err.textContent = e.message; busy(false); }
       });
       return box;
     }
@@ -366,9 +368,9 @@
           h("p.settings-note", "A token runs planners and workers for a year, with no Remote Control and no claude.ai connectors. A sign-in works like your own account and ends every 4 weeks."))),
       err, h("div.actions.settings-left", start, close));
     start.addEventListener("click", async () => {
-      start.disabled = true; err.textContent = "";
+      busy(true);
       try { login(await api("/api/account", { action: "start", kind, name: name.value.trim(), dir: dir.value.trim(), owner: owner.value.trim() })); }
-      catch (e) { err.textContent = e.message; start.disabled = false; }
+      catch (e) { err.textContent = e.message; busy(false); }
     });
     return box;
   }

@@ -1370,11 +1370,9 @@ def cmd_doc(a, con):
 
 
 def _login_link_text(st, token=False) -> str:
-    who = "the seat's account (not yours)" if token else "the Claude account to add"
-    if st.get("url"):
-        return (f"1. Open this link on any device and sign in as {who}:\n{st['url']}\n"
-                "2. Send the code it shows: q account code <code>   (or paste it on the dashboard)")
-    return "Claude didn't show its sign-in link here; do it by hand:\n  " + "\n  ".join(st["steps"])
+    who = ("the seat's account (not yours)" if token else f"{st['name']}'s user" if st.get("kind") == "relogin" else "the Claude account to add")
+    return (f"1. Open this link on any device and sign in as {who}:\n{st['url']}\n"
+            "2. Send the code it shows: q account code <code>   (or paste it on the dashboard)")
 
 
 def accounts_rows(con=None) -> list[dict]:
@@ -1430,6 +1428,15 @@ def cmd_account(a, con):
         raise SystemExit("q account: only the operator adds, renames or removes accounts (Varys, on their word)")
     if act == "watch" and not a.dry_run and os.environ.get("OPQ_ROLE") in ("worker", "planner", "publisher"):
         raise SystemExit("q account watch: a queue session looks with --dry-run (the tick says it for real)")
+    say = lambda line: print(line, flush=True)  # noqa: E731  #75: before the wait for Claude's link, not after
+    if act in ("add", "renew"):  # a closed terminal undoes a half-made sign-in too, as Ctrl+C does
+        import signal
+
+        def stop(*_):
+            raise KeyboardInterrupt
+        for sig in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, sig):
+                signal.signal(getattr(signal, sig), stop)
     try:
         if act == "add" and a.vampire:
             if not args:
@@ -1441,12 +1448,12 @@ def cmd_account(a, con):
                 lines = oa.add_token_file(args[0] if args else None, a.token_file, a.dir, a.owner)
                 print("\n".join(lines))
                 return
-            st = oa.start_token(args[0] if args else None, a.dir, a.owner)
+            st = oa.start_token(args[0] if args else None, a.dir, a.owner, say=say)
             print(f"Adding {st['name']} as a one-year-token seat (its folder {oa._tilde(st['dir'])} is made once the token works).")
             print(_login_link_text(st, token=True))
             return
         if act == "add":
-            st = oa.start_login(args[0] if args else None, a.dir)
+            st = oa.start_login(args[0] if args else None, a.dir, say=say)
             print(f"Adding {st['name']} in {oa._tilde(st['dir'])}.")
             print(_login_link_text(st))
             return
@@ -1456,7 +1463,7 @@ def cmd_account(a, con):
             if a.token_file:
                 print("\n".join(oa.add_token_file(None, a.token_file, renew_name=args[0])))
                 return
-            st = oa.renew(args[0])
+            st = oa.renew(args[0], say=say)
             print((f"A new one-year token for {st['name']}." if st["kind"] == "token" else f"Signing {st['name']} in again."))
             if st.get("kind") == "relogin":  # #430: parked first, so no running session writes the old login back over the new one
                 print(f"Parked {len(st.get('parked') or [])} queue session(s) on {st['name']} first (they resume on the new sign-in)"
@@ -1555,6 +1562,14 @@ def cmd_account(a, con):
             return
     except ValueError as e:
         raise SystemExit(f"q account {act}: {e}")
+    except KeyboardInterrupt:
+        if act not in ("add", "renew"):
+            raise
+        try:
+            print(f"\nq account {act}: stopped. Nothing was changed and nothing is left running.", file=sys.stderr)
+        except OSError:  # the terminal is gone
+            pass
+        raise SystemExit(130)
     raise SystemExit("q account add [name] [--dir ~/.claudeN] [--token [--owner \"<label>\"] | --token-file <file> | --vampire <seat>] | code <code> | "
                      "finish <name> | renew <name> | owner <name> \"<label>\" | hand <name> --to \"<owner>\" [--nights] [--reserve N] | "
                      "take <name> | watch [--dry-run] [--at <date>] | status | cancel | "

@@ -381,7 +381,8 @@ unreachable, never a blank page; needs playwright-core and a Chromium).
   `opq_seats.pin` into the new folder's `settings.json` as `env.CLAUDE_CODE_OAUTH_TOKEN` (mode 600; no backup beside it)
   with `.oauth-token.json` (dates, no token), `.claude.json` gets the first-run keys, then `finish()`. `--token-file`
   takes one made elsewhere; `q account renew <name>` gives a token seat a new token and signs any other account in
-  again (`/login` typed into a session on it). The usage endpoint answers such a token 429, so `opq.usage()` reads the
+  again (`/login` typed into a session on it, in `<data>/sign-in`, the one folder trusted for it; each screen is read before a key is
+  pressed, and no link is an error with its cause and everything undone, #75). The usage endpoint answers such a token 429, so `opq.usage()` reads the
   `anthropic-ratelimit-unified-5h|7d-*` headers of a one-token `/v1/messages` request (`opq_seats.probe_usage`; a 429
   still reads, 401/403 = `auth: token-refused`, dead), cached 10 min, 3 near a cap. A token seat has no Remote Control
   (`rc-new` leaves `--remote-control` out on a profile with a pinned token) and no claude.ai connectors: setup, `q

@@ -15,22 +15,29 @@ the one-year token is read off the screen, then the session and its scrollback g
 reply, pinned into the new folder's settings.json (mode 600, opq_seats.pin) and nowhere else; the first-run screens are
 filled in; then finish() as for a sign-in. `--token-file` takes a token made elsewhere. `q account renew <name>` gives a
 token seat a new token, or signs a sign-in account in again (/login in a session on it).
+
+#75, the walk to the link: Claude opens in a small folder of its own (<data>/sign-in, the only folder trusted for it), and each
+screen is read before a key is pressed: "Trust this folder?" has "No, exit" marked, so a blind Enter ends Claude (27 Dec: main's
+renewal waited on a session that was gone). Any failure or Ctrl+C undoes everything (_sign_in) and says why, never with a code or token.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
 
 import opq
-import sessions  # noqa: E402  (the session tools' module: opq puts their folder on the path)
+import portable  # noqa: E402  (the session tools' modules: opq puts their folder on the path)
+import sessions  # noqa: E402
 
 LOGIN_SESSION = "gf-login-{name}"
 TOKEN_SESSION = "gf-token-{name}"
-_URL = re.compile(r"https://claude\.ai/oauth/authorize\?\S+")
+_URL = re.compile(r"https://claude\.(?:ai|com/cai)/oauth/authorize\?\S+")
 # the settings that name accounts: name=value lists, and the two that are one name
 KV_KEYS = ("LAUNCH_CAP", "HARD_CAP", "LAUNCH_CAP_7D", "HARD_CAP_7D", "TARGET_PRESENT", "TARGET_AWAY", "ACCOUNT_COLOURS",
            "ACCOUNT_OWNERS", "ACCOUNT_MODES")
@@ -69,8 +76,9 @@ def _pane(session: str) -> str:
     return sessions.read(session, join=True, history=200) or ""  # join: a wrapped line comes back whole (the link)
 
 
-def start_login(name: str | None = None, folder: str | None = None) -> dict:
-    """Make the folder, open Claude there in a background session, walk to the sign-in link. {name, dir, session, url, steps}."""
+def start_login(name: str | None = None, folder: str | None = None, say=None) -> dict:
+    """Make the folder, open Claude there in a background session, walk to the sign-in link. {name, dir, session, url}.
+    say: called with a line to show before the wait."""
     dn, dd = next_slot()
     name, folder = (name or dn).strip(), os.path.abspath(os.path.expanduser(folder or dd))
     _check_name(name)
@@ -82,38 +90,14 @@ def start_login(name: str | None = None, folder: str | None = None) -> dict:
     if os.path.exists(folder) and os.listdir(folder) and not opq.plat.has_login(folder, Path.home()):
         if not (Path(folder) / "settings.json").exists() and not (Path(folder) / ".claude.json").exists():
             raise ValueError(f"{_tilde(folder)} exists and isn't a Claude folder: pick another")
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    session = LOGIN_SESSION.format(name=name)
-    sessions.close(session)
-    cmd = f"CLAUDE_CONFIG_DIR={json.dumps(folder)} {json.dumps(opq.claude_bin())}"
-    ok = sessions.start(session, cmd, cwd=str(opq.DATA_DIR) if opq.DATA_DIR.is_dir() else None, size=(220, 50))
-    st = {"name": name, "dir": folder, "session": session, "url": None, "at": opq.now()}
-    if not ok:
-        st["steps"] = _steps(name, folder)
-        return st
-    url, answered = None, set()
-    for _ in range(int(float(os.environ.get("OPQ_LOGIN_WAIT") or 40)) * 4):
-        screen = _pane(session)
-        m = _URL.search(screen)
-        if m:
-            url = m.group(0)
-            break
-        # its first screens: the text style, the login method (a Claude account), "press Enter to continue"
-        for key, pat in (("style", r"text style|Dark mode"), ("method", r"Select login method|Claude account with subscription"),
-                         ("enter", r"Press Enter to continue")):
-            if key not in answered and re.search(pat, screen):
-                sessions.keys(session, "Enter")
-                answered.add(key)
-                if key == "enter":
-                    answered.discard("enter")
-        time.sleep(0.25)
-    st["url"] = url
-    if not url:
-        st["steps"] = _steps(name, folder)
-    con = opq.db()
-    opq.kv_set(con, "account_add", json.dumps(st))
-    opq.event(con, None, "account", f"login started for {name} in {_tilde(folder)}")
-    return st
+    if pending():
+        cancel()
+    made = not os.path.exists(folder)
+    st = {"name": name, "dir": folder, "session": LOGIN_SESSION.format(name=name), "url": None, "at": opq.now()}
+    if say:
+        say(f"Opening Claude in {_tilde(folder)} to get a sign-in link for {name}: {how_long()}")
+    return _sign_in(st, [opq.claude_bin()], {"CLAUDE_CONFIG_DIR": folder}, by_hand=_steps(name, folder), made=folder if made else None,
+                    before=lambda: os.makedirs(folder, mode=0o700, exist_ok=True), done=f"login started for {name} in {_tilde(folder)}")
 
 
 def _check_new_folder(name: str, folder: str):
@@ -127,27 +111,166 @@ def _check_new_folder(name: str, folder: str):
         raise ValueError(f"{_tilde(folder)} isn't empty: a token seat starts in a new folder (pick another)")
 
 
-def _walk_to_link(session: str) -> str | None:
-    """Answer Claude's first screens (the text style, the login method, Enter to continue) until it shows its sign-in
-    link; the link, or None after OPQ_LOGIN_WAIT seconds."""
-    answered = set()
-    for _ in range(int(float(os.environ.get("OPQ_LOGIN_WAIT") or 40)) * 4):
-        screen = _pane(session)
+class NoLink(Exception):
+    """Why there is no sign-in link, in words for the operator (no code, no token)."""
+
+
+def _wait() -> float:
+    return float(os.environ.get("OPQ_LOGIN_WAIT") or 60)
+
+
+def how_long() -> str:
+    return "usually 5 to 20 seconds, a minute at most. Ctrl+C stops it and changes nothing."
+
+
+# what Claude's screens ask, by the words on them; the lowest one on the screen is the one that waits for a key
+_ASKS = (("trust", re.compile(r"Yes, I trust this folder")), ("style", re.compile(r"text style|Dark mode")),
+         ("method", re.compile(r"Select login method|Claude account with subscription")), ("enter", re.compile(r"Press Enter to continue")))
+_ON_YES = re.compile(r"❯\s*(?:\d+\.\s*)?Yes, I trust this folder")
+
+
+def _asking(screen: str) -> str | None:
+    at = {k: max((m.start() for m in pat.finditer(screen)), default=-1) for k, pat in _ASKS}
+    k = max(at, key=at.get)
+    return k if at[k] >= 0 else None
+
+
+def _screen_words(screen: str) -> str:
+    """The end of a screen for an error message: no rules, no shell line, and nothing that could be a code, a token, a link's
+    query or an address."""
+    # herdr's shell line that started it goes; what is above it stays (a shell may draw that line again below the output)
+    lines = [ln.strip()[:160] for ln in (screen or "").splitlines() if re.search(r"\w", ln) and "unset HISTFILE" not in ln]
+    text = "\n".join(lines[-8:])
+    text = re.sub(r"(https?://[^\s?#]+)[?#]\S*", r"\1", text)
+    text = re.sub(r"\S+@\S+", "…", text)
+    text = re.sub(r"sk-ant-\S+", "…", text)
+    return re.sub(r"[A-Za-z0-9_\-]{24,}(?:#\S*)?", "…", text)
+
+
+def _walk_to_link(session: str, login: bool = False) -> str:
+    """Take Claude through its screens to the sign-in link and return it. login: a session on an account that is set up: type /login
+    once its prompt is there. A key is pressed only for a screen that was read, and again if that screen is still there 3 s later (the
+    key came too early). NoLink says why there is none: Claude ended, or OPQ_LOGIN_WAIT seconds passed."""
+    end = time.monotonic() + _wait()
+    last, seen, pressed = "", None, {}
+
+    def press(what: str, key: str, every: float = 3):
+        if time.monotonic() - pressed.get(what, -99) >= every:
+            pressed[what] = time.monotonic()
+            sessions.keys(session, key)
+
+    while time.monotonic() < end:
+        screen = sessions.read(session, join=True) or ""  # what shows now: a question already answered may sit in the scrollback
+        last = screen if screen.strip() else last
         m = _URL.search(screen)
         if m:
-            return m.group(0)
-        for key, pat in (("style", r"text style|Dark mode"), ("method", r"Select login method|Claude account with subscription"),
-                         ("enter", r"Press Enter to continue")):
-            if key not in answered and re.search(pat, screen):
-                sessions.keys(session, "Enter")
-                answered.add(key)
-                if key == "enter":
-                    answered.discard("enter")
+            if m.group(0) == seen:  # the same twice: not caught half drawn
+                return seen
+            seen = m.group(0)
+            time.sleep(0.2)
+            continue
+        if sessions.exited(session) or (not screen and not sessions.alive(session)):
+            # with the scrollback: tmux scrolls a line away to write "Pane is dead", and it can be the error
+            raise NoLink("Claude closed before it showed one" + _said(_pane(session).strip() or last))
+        ask = _asking(screen)
+        if ask == "trust":  # only ever asked about SIGN_IN_FOLDER, or an account's own new folder
+            yes = bool(_ON_YES.search(screen))
+            press("yes" if yes else "down", "Enter" if yes else "Down", 3 if yes else 0.7)
+        elif ask:
+            press(ask, "Enter")
+        elif login:
+            box = opq.prompt_box(session)
+            if box == "" and time.monotonic() - pressed.get("login", -99) >= 4:
+                pressed["login"] = time.monotonic()
+                sessions.type(session, "/login")
+            elif box and box.split()[0] == "/login":
+                press("go", "Enter", 2)
         time.sleep(0.25)
-    return None
+    raise NoLink(f"none came in {_wait():.0f} seconds" + _said(last))
 
 
-def start_token(name: str | None = None, folder: str | None = None, owner: str | None = None, renew: str | None = None) -> dict:
+def _said(screen: str) -> str:
+    words = _screen_words(screen)
+    return ".\nIts last screen:\n" + "\n".join("  | " + ln for ln in words.splitlines()) if words else " (it showed nothing)"
+
+
+def _sign_in_folder() -> str:
+    """Where Claude opens for a sign-in: an empty folder of its own, so trusting it opens nothing else to Claude."""
+    d = opq.DATA_DIR / "sign-in"
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return str(d)
+
+
+def _session_env(env: dict) -> dict:
+    """This process's environment for a Claude of its own: without the markers of a Claude, queue or terminal session around us, or
+    a key that would stand in for the sign-in; env on top (None: unset)."""
+    drop = re.compile(r"CLAUDECODE$|CLAUDE_CODE_|CLAUDE_CONFIG_DIR$|ANTHROPIC_(API_KEY|AUTH_TOKEN)$|OPQ_(ROLE|TASK|SESSION|UNATTENDED)$|TMUX|HERDR_")
+    out = {k: v for k, v in os.environ.items() if not drop.match(k)}
+    out["TERM"] = sessions.default_terminal()
+    return {**out, **{k: v for k, v in env.items() if v is not None}}
+
+
+def _sign_in(st: dict, argv: list[str], env: dict, by_hand: list[str], done: str, login: bool = False, before=None,
+             made: str | None = None, cwd: str | None = None) -> dict:
+    """Open Claude (argv) in st's background session, walk it to the link and remember the sign-in (pending). Whatever stops it (no
+    link, an error, Ctrl+C) is undone first: the session, the hold, the pending record, a folder made for it (made). No link is a
+    ValueError with the cause and the way by hand. before: run first, inside the same undo."""
+    try:
+        if before:
+            before()
+        if sessions.BACKEND == "bg":
+            raise NoLink("a sign-in can't be walked through in the background on this system")
+        sessions.close(st["session"])
+        # kept after its program ends: a death at startup can be read, and so can setup-token's last screen (the token)
+        if not sessions.start(st["session"], argv, cwd=cwd or _sign_in_folder(), env=_session_env(env), size=(220, 50), keep_on_exit=True):
+            raise NoLink(f"the background session didn't start ({_screen_words(sessions.LAST_ERROR) or 'no reason given'})")
+        st["url"] = _walk_to_link(st["session"], login=login)
+        con = opq.db()
+        opq.kv_set(con, "account_add", json.dumps(st))
+        opq.event(con, None, "account", done)
+        return st
+    except BaseException as e:
+        _undo(st, made)
+        if not isinstance(e, NoLink):
+            raise
+        opq.event(opq.db(), None, "account", f"no link for {st['name']}: " + str(e).split("\n")[0].split(" (")[0].rstrip("."))
+        raise ValueError(f"no sign-in link for {st['name']}: {e}\nNothing was changed and nothing is left running.\n"
+                         "By hand:\n" + "\n".join(f"  {i}. {x}" for i, x in enumerate(by_hand, 1))) from None
+
+
+def _undo(st: dict, made: str | None = None):
+    """Take back a sign-in that got no link. A second Ctrl+C waits until this is done."""
+    old = None
+    try:
+        old = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except ValueError:  # not the main thread (the dashboard): no Ctrl+C there
+        pass
+    try:
+        pid = sessions.pid(st["session"])
+        for _ in range(3):  # Ctrl+C can land while the session is being made: look again
+            sessions.clear(st["session"])
+            sessions.close(st["session"])
+            time.sleep(0.2)
+            if not sessions.alive(st["session"]):
+                break
+        end = time.monotonic() + 3
+        while (st.get("tmp") or made) and pid and portable.pid_alive(pid) and time.monotonic() < end:
+            time.sleep(0.1)  # its last writes, before its folder goes
+        _drop_tmp(st)
+        if made and os.path.isdir(made) and not opq.plat.has_login(made, Path.home()):
+            shutil.rmtree(made, ignore_errors=True)
+        if (pending() or {}).get("session") == st["session"]:
+            opq.kv_set(opq.db(), "account_add", "")
+    finally:
+        if st.get("kind") == "relogin":
+            import opq_loginguard
+            opq_loginguard.release(st["name"])
+        if old is not None:
+            signal.signal(signal.SIGINT, old)
+
+
+def start_token(name: str | None = None, folder: str | None = None, owner: str | None = None, renew: str | None = None,
+                say=None) -> dict:
     """#163: `claude setup-token` in a background session under a throwaway config folder (mode 700), walked to its sign-in link.
     renew: an existing token seat whose token this replaces. {name, dir, session, url, kind: token, …}"""
     if renew:
@@ -164,27 +287,18 @@ def start_token(name: str | None = None, folder: str | None = None, owner: str |
     opq.STATE_DIR.mkdir(parents=True, exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="gf-token-", dir=str(opq.STATE_DIR))
     os.chmod(tmp, 0o700)
-    session = TOKEN_SESSION.format(name=name)
-    sessions.close(session)
-    # the pane stays after setup-token exits, so the token can be read; the session is killed as soon as it is
-    cmd = (f"env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR={json.dumps(tmp)} "
-           f"{json.dumps(opq.claude_bin())} setup-token; sleep 900")
-    ok = sessions.start(session, cmd, cwd=tmp, size=(220, 50))
-    st = {"name": name, "dir": folder, "session": session, "url": None, "at": opq.now(), "kind": "token", "tmp": tmp,
+    st = {"name": name, "dir": folder, "session": TOKEN_SESSION.format(name=name), "url": None, "at": opq.now(), "kind": "token", "tmp": tmp,
           "owner": (owner or "").strip() or None, "renew": bool(renew)}
-    if ok:
-        st["url"] = _walk_to_link(session)
-    if not st["url"]:
-        st["steps"] = [f"In a terminal: claude setup-token (signed in as the seat's account in the browser)",
-                       f"Save the token it prints in a file only you can read, then: q account add {name} --token-file <file>",
-                       "Delete the file afterwards"]
-    con = opq.db()
-    opq.kv_set(con, "account_add", json.dumps(st))
-    opq.event(con, None, "account", f"token sign-in started for {name}" + (" (a new token)" if renew else f" in {_tilde(folder)}"))
-    return st
+    if say:
+        say(f"Opening Claude to get a sign-in link for {name}'s one-year token: {how_long()}")
+    return _sign_in(st, [opq.claude_bin(), "setup-token"], {"CLAUDE_CONFIG_DIR": tmp}, cwd=tmp,
+                    by_hand=["In a terminal: claude setup-token (signed in as the seat's account in the browser)",
+                             f"Save the token it prints in a file only you can read, then: q account {'renew' if renew else 'add'} {name} --token-file <file>",
+                             "Delete the file afterwards"],
+                    done=f"token sign-in started for {name}" + (" (a new token)" if renew else f" in {_tilde(folder)}"))
 
 
-def start_relogin(name: str) -> dict:
+def start_relogin(name: str, say=None) -> dict:
     """#163: sign a sign-in account in again: Claude on that account in a background session, /login typed in, walked to the link."""
     folder = opq.account_dir_or_none(name)
     if not folder:
@@ -192,48 +306,44 @@ def start_relogin(name: str) -> dict:
     if pending():
         cancel()
     import opq_loginguard
-    # #430: park first. A session already running holds the OLD login in memory and writes it back over the new one.
-    opq_loginguard.hold(name, "signing in again")
-    parked = opq_loginguard.park_account(opq.db(), name, f"login: signing {name} in again")
-    others = opq_loginguard.other_claudes(folder, str(Path.home() / ".claude"))
-    session = LOGIN_SESSION.format(name=name)
-    sessions.close(session)
-    env = (f"CLAUDE_CONFIG_DIR={json.dumps(folder)}" if opq.account_env(name).get("CLAUDE_CONFIG_DIR")
-           else "env -u CLAUDE_CONFIG_DIR")
-    cwd = str(opq.DATA_DIR) if opq.DATA_DIR.is_dir() else None
-    ok = sessions.start(session, f"{env} {json.dumps(opq.claude_bin())} --model haiku", cwd=cwd, size=(220, 50))
-    st = {"name": name, "dir": folder, "session": session, "url": None, "at": opq.now(), "kind": "relogin",
-          "before": (opq._creds(folder) or {}).get("refreshTokenExpiresAt"), "parked": parked, "others": others}
-    if ok:
-        time.sleep(2)
-        sessions.type(session, "/login")
-        sessions.keys(session, "Enter")
-        st["url"] = _walk_to_link(session)
-    if not st["url"]:
-        st["steps"] = [f"In a terminal: {'CLAUDE_CONFIG_DIR=' + _tilde(folder) + ' ' if opq.account_env(name).get('CLAUDE_CONFIG_DIR') else ''}claude",
-                       "Type /login, pick a Claude account, open the link, sign in as this account's user",
-                       "Paste the code it gives back, then /exit"]
-    con = opq.db()
-    opq.kv_set(con, "account_add", json.dumps(st))
-    opq.event(con, None, "account", f"sign-in again started for {name}")
-    return st
+    st = {"name": name, "dir": folder, "session": LOGIN_SESSION.format(name=name), "url": None, "at": opq.now(), "kind": "relogin",
+          "before": (opq._creds(folder) or {}).get("refreshTokenExpiresAt")}
+    if say:
+        say(f"Opening Claude on {name} in the background to get a sign-in link: {how_long()}")
+
+    def park():
+        # #430: park first. A session already running holds the OLD login in memory and writes it back over the new one.
+        opq_loginguard.hold(name, "signing in again")
+        st["parked"] = opq_loginguard.park_account(opq.db(), name, f"login: signing {name} in again")
+        st["others"] = opq_loginguard.other_claudes(folder, str(Path.home() / ".claude"))
+    env = opq.account_env(name)
+    if name == ((opq.config().get("GODFATHER_ACCOUNT") or "").strip() or _names()[0]):
+        by_hand = ["In a terminal, run `varys`"]
+    else:
+        by_hand = [f"In a terminal: {'CLAUDE_CONFIG_DIR=' + _tilde(folder) + ' ' if env.get('CLAUDE_CONFIG_DIR') else ''}claude"]
+    by_hand += [f"Type /login there, pick a Claude account, open the link and sign in as {name}'s user", "Paste the code it gives back"]
+    return _sign_in(st, [opq.claude_bin(), "--model", "haiku"], env, by_hand=by_hand, login=True, before=park,
+                    done=f"sign-in again started for {name}")
 
 
-def renew(name: str) -> dict:
+def renew(name: str, say=None) -> dict:
     """q account renew: a new token on a token seat; a new sign-in on any other account."""
     if name not in _names():
         raise ValueError(f"no account called {name!r}")
     import opq_seats
-    return start_token(renew=name) if opq_seats.is_token_seat(opq.account_dir(name)) else start_relogin(name)
+    return start_token(renew=name, say=say) if opq_seats.is_token_seat(opq.account_dir(name)) else start_relogin(name, say=say)
 
 
 def _close_session(st: dict):
     """Close the flow's session, its scrollback first (it showed a token or a code), and the throwaway folder."""
     sessions.clear(st["session"])
     sessions.close(st["session"])
+    _drop_tmp(st)
+
+
+def _drop_tmp(st: dict):
     tmp = st.get("tmp")
     if tmp and os.path.basename(tmp).startswith("gf-token-") and os.path.realpath(tmp).startswith(os.path.realpath(str(opq.STATE_DIR)) + "/"):
-        import shutil
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -413,7 +523,7 @@ def add_vampire(name: str, seat: str, folder: str | None = None, owner: str | No
 
 def _steps(name: str, folder: str) -> list[str]:
     return [f"In a terminal: CLAUDE_CONFIG_DIR={_tilde(folder)} claude", "Pick a Claude account, open the link it shows, sign in",
-            "Paste the code it gives back, then /exit", f"Then: q account finish {name}"]
+            "Paste the code it gives back, then /exit", f"Then: q account finish {name} --dir {_tilde(folder)}"]
 
 
 def pending() -> dict | None:

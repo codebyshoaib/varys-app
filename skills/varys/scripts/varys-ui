@@ -1989,11 +1989,11 @@ class Handler(BaseHTTPRequestHandler):
                         st = oa.start_login((body.get("name") or "").strip() or None, (body.get("dir") or "").strip() or None)
                         if (body.get("owner") or "").strip():
                             opq.kv_set(opq.db(), "account_add_owner", json.dumps({"name": st["name"], "owner": body["owner"].strip()}))
-                    return self._json(200, {"ok": True, "name": st["name"], "dir": oa._tilde(st["dir"]), "url": st.get("url"), "steps": st.get("steps"),
+                    return self._json(200, {"ok": True, "name": st["name"], "dir": oa._tilde(st["dir"]), "url": st.get("url"),
                                             "kind": st.get("kind") or "login"})
                 if act == "renew":  # #163: a new token on a token seat; a new sign-in on any other
                     st = oa.renew(str(body.get("name") or ""))
-                    return self._json(200, {"ok": True, "name": st["name"], "dir": oa._tilde(st["dir"]), "url": st.get("url"), "steps": st.get("steps"),
+                    return self._json(200, {"ok": True, "name": st["name"], "dir": oa._tilde(st["dir"]), "url": st.get("url"),
                                             "kind": st.get("kind"), "renew": True})
                 if act == "later":  # #163: hide a credential card until its next level
                     name, mark = str(body.get("name") or ""), str(body.get("mark") or "")

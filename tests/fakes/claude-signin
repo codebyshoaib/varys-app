@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""A stand-in for Claude Code's sign-in screens as 2.1.358 draws them (task #75), key by key on a raw terminal, no network and no
+model. tests/fakes/claude plays whole sessions line by line; this one plays only what `q account add | renew` walks through:
+
+  the folder-trust question     a folder not trusted in <config>/.claude.json: "No, exit" is the marked answer, so a blind Enter ends it
+  the text style, the login method, the short sign-in link, the code
+  the ordinary prompt           /login opens the login method
+  setup-token                   the link, the code, then a token
+  -p, --version, auth status    a word each, for the checks a token seat gets
+
+What to play, from the environment: FAKE_SLOW=<seconds> before the first screen, keys typed meanwhile are lost; FAKE_DIES=1 an error
+and exit; FAKE_NOLINK=1 it hangs instead of showing the link. Every key press is logged to $HOME/.fake-signin.log."""
+import json
+import os
+import re
+import select
+import sys
+import termios
+import time
+import tty
+from pathlib import Path
+
+HOME = Path.home()
+CFG = os.environ.get("CLAUDE_CONFIG_DIR")
+CJ = Path(CFG) / ".claude.json" if CFG else HOME / ".claude.json"
+CREDS = Path(CFG or HOME / ".claude") / ".credentials.json"
+LINK = "https://claude.ai/oauth/authorize?z-FakeLink_" + "x" * 32
+RULE = "─" * 120
+TOKEN = "sk-" + "ant-" + "oat01-" + "T" * 95  # composed, never a literal
+
+
+def log(m):
+    with open(HOME / ".fake-signin.log", "a") as f:
+        f.write(f"{os.getpid()} {m}\n")
+
+
+def draw(*lines):
+    sys.stdout.write("\x1b[2J\x1b[H" + "\r\n".join(lines))
+    sys.stdout.flush()
+
+
+def key() -> str:
+    b = os.read(0, 1)
+    if not b:
+        sys.exit(1)
+    if b == b"\x1b" and select.select([0], [], [], 0.05)[0]:
+        b += os.read(0, 2)
+    k = {b"\r": "Enter", b"\n": "Enter", b"\x1b[A": "Up", b"\x1b[B": "Down", b"\x1bOA": "Up", b"\x1bOB": "Down",
+         b"\x03": "C-c"}.get(b) or b.decode(errors="replace")
+    log(f"key {k!r}")
+    if k == "C-c":
+        sys.exit(130)
+    return k
+
+
+def menu(head, options, foot) -> int:
+    at = 0
+    while True:
+        draw(*head, "", *(f"  {'❯' if i == at else ' '} {o}" for i, o in enumerate(options)), "", f"  {foot}")
+        k = key()
+        if k in ("Up", "Down"):
+            at = max(0, min(len(options) - 1, at + (1 if k == "Down" else -1)))
+        elif k == "Enter":
+            return at
+
+
+def line(*head) -> str:
+    s = ""
+    while True:
+        draw(*head, f"  > {s}")
+        k = key()
+        if k == "Enter":
+            return s
+        s += k
+
+
+def trusted() -> bool:
+    try:
+        p = json.loads(CJ.read_text()).get("projects") or {}
+    except (OSError, ValueError):
+        p = {}
+    here = Path.cwd()
+    return any((p.get(str(d)) or {}).get("hasTrustDialogAccepted") for d in (here, *here.parents))
+
+
+def trust():
+    a = menu([RULE, "  Trust this folder?", "", f"  {Path.cwd()}", "", "  Files here can run code without asking."],
+             ["No, exit", "Yes, I trust this folder"], "enter to confirm · esc to cancel")
+    if a == 0:
+        log("trust refused: exit")
+        sys.exit(1)
+    d = json.loads(CJ.read_text()) if CJ.exists() else {}
+    d.setdefault("projects", {}).setdefault(str(Path.cwd()), {})["hasTrustDialogAccepted"] = True
+    CJ.write_text(json.dumps(d))
+    log(f"trusted {Path.cwd()}")
+
+
+def code(again="") -> str:
+    if os.environ.get("FAKE_NOLINK"):
+        draw(RULE, "  Login", "", "  Connecting to someone@example.com with Abc123def456Abc123def456Abc123 …")
+        time.sleep(600)
+    c = line("  Login", "", "  Browser didn't open? Use the URL below to sign in (c to copy)", "", LINK, "", again, "  Paste code here if prompted")
+    return c if c.startswith("FAKE-CODE") else code("  OAuth error: Invalid code.")
+
+
+def login():
+    menu([RULE, "  Login", "", "  Select login method:"], ["1. Claude account with subscription · Individual, Team, or Enterprise",
+                                                            "2. Anthropic Console account · API usage billing"], "esc to cancel")
+    code()
+    CREDS.write_text(json.dumps({"claudeAiOauth": {"accessToken": "fake-at", "refreshToken": "fake-rt", "expiresAt": (int(time.time()) + 3600) * 1000,
+                                                   "refreshTokenExpiresAt": (int(time.time()) + 28 * 86400) * 1000}}))
+    log("signed in")
+
+
+def main(argv):
+    if argv[:1] == ["--version"]:
+        return print("2.1.358 (Claude Code)")
+    if argv[:2] == ["auth", "status"]:
+        return print(json.dumps({"loggedIn": True, "authMethod": "oauth_token"}))
+    if "-p" in argv:
+        return print("ok")
+    log(f"start {argv} in {Path.cwd()} CLAUDECODE={os.environ.get('CLAUDECODE')} OPQ_ROLE={os.environ.get('OPQ_ROLE')}")
+    if os.environ.get("FAKE_DIES"):
+        time.sleep(0.5)
+        print(f"Error: cannot start (no space left on device)\nkey was {TOKEN}")
+        sys.exit(3)
+    old = termios.tcgetattr(0)
+    tty.setraw(0)
+    try:
+        time.sleep(float(os.environ.get("FAKE_SLOW") or 0))
+        termios.tcflush(0, termios.TCIFLUSH)
+        if argv[:1] == ["setup-token"]:
+            code()
+            draw("✓ Long-lived authentication token created successfully!", "", "Your OAuth token (valid for 1 year):", "", TOKEN, "",
+                 "Store this token securely. You won't be able to see it again.", "")
+            return
+        if not CJ.exists():
+            menu(["  Let's get started.", "", "  Choose the text style that looks best with your terminal"], ["1. Dark mode ✔", "2. Light mode"], "")
+            CJ.write_text("{}")
+            login()
+        if not trusted():
+            trust()
+        s = ""
+        while True:
+            draw(" ▐▛███▛█   Claude Code v2.1.358", "", RULE, f"❯ {s}" if s else '❯ \x1b[2mTry "how does main.py work?"\x1b[22m', RULE, "  ? for shortcuts")
+            k = key()
+            if k != "Enter":
+                s += k
+            elif s == "/login":
+                login()
+                s = ""
+            elif s == "/exit":
+                return
+            else:
+                s = ""
+    finally:
+        termios.tcsetattr(0, termios.TCSADRAIN, old)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

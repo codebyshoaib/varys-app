@@ -231,7 +231,7 @@ opened = []
 oa.sessions.start = lambda name, cmd, **kw: opened.append((name, closed[:])) or True
 oa.sessions.type = lambda *a, **k: None
 oa.sessions.keys = lambda *a, **k: None
-oa._walk_to_link = lambda session: "https://claude.example/login?x=1"
+oa._walk_to_link = lambda session, login=False: "https://claude.example/login?x=1"
 oa.time.sleep = lambda s: None
 res = oa.start_relogin("main")
 check("renew parks the account's sessions before Claude is opened", (sorted(res["parked"]), "q7-g" in (opened[0][1] if opened else [])),

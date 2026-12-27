@@ -279,6 +279,8 @@ def session(argv: list[str]) -> int:
     except Exception as e:  # noqa: BLE001
         log(f"error: {type(e).__name__}: {e}")
     status(os.environ.get("FAKE_CLAUDE_STATUS", "idle"))  # the demo keeps its workers "busy"
+    if "-n" not in opts and "--remote-control" not in opts and sys.stdin.isatty():
+        print("─" * 80 + "\n❯ ", end="", flush=True)  # the prompt box q account renew waits for before it types /login (#75)
     for line in sys.stdin:
         log(f"typed into {name}: {line.strip()[:160]!r}")
         if "/exit" in line:
