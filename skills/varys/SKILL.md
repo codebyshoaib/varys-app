@@ -293,6 +293,9 @@ Each task works in a git worktree of its own. `opq_worktrees.py` takes them away
 - **Only when all of it holds:** Varys made it for the task (the gate's record), it is merged into the repo's main, no open task names it,
   no program is in it, and nothing in it is uncommitted, untracked, locked or ignored-but-not-rebuildable (a `.env`, data). Never `--force`;
   the branch stays. GitHub not answering counts as not merged.
+- **Made again, so no reason to keep a merged folder:** tool caches (`.ruff_cache`, `.pytest_cache`, `.mypy_cache`, `__pycache__`), and a real
+  `.venv`/`venv` with a requirements, pyproject or lock file beside it. Any file in one that isn't the tool's or a package's own (a `.env`, a
+  key, data) keeps the folder, and the reason names it. A folder put back comes without its environment: `uv sync` or `pip install` again.
 - **Build files** (`target/`, `node_modules/`) of a finished task's folder go after the same number of idle days, merged or not.
 - `q worktrees` lists every one with its verdict and reason; `plan` makes a numbered list with a page; `apply <list>` carries it out, each
   check made again (the operator's step); `log` says what went; `restore <n>` puts a folder back at the same commit. A task that is sent

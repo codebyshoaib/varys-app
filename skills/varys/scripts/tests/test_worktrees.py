@@ -3,13 +3,15 @@
 
 What may go (merged, squash-merged with and without GitHub), what never may (untracked, .env, not merged, reverted, an open
 task, a program in it, a detached commit, a repo that is off limits, a folder Varys didn't make), build files, the list the
-operator approves, the hour after a task closes, the daily check, putting back, the records of folders gone, the gate.
+operator approves, Python environments and tool caches (#76), the hour after a task closes, the daily check, putting back, the records of folders gone, the gate.
 Run: tests/sandbox.sh python3 tests/test_worktrees.py"""
 import os as _o, pwd as _pw, sys as _s  # #430 home guard: tests write fake logins under HOME, so never a real one
 _h, _sb = _o.path.realpath(_o.environ.get("HOME") or "/nonexistent"), _o.path.realpath(_o.environ.get("SANDBOX") or "/nonexistent")
 if not _o.environ.get("SANDBOX") or not (_h + "/").startswith(_sb + "/") or _h == _o.path.realpath(_pw.getpwuid(_o.getuid()).pw_dir):
     raise SystemExit("REFUSING to run %s: it writes fake logins under HOME (%s). Run it in a sandbox: tests/sandbox.sh python3 %s (or tests/run-unit.sh <name>)" % (_s.argv[0], _h, _s.argv[0]))
+import base64
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -323,6 +325,190 @@ check("… the link goes, not what it leads to", (ok, link.exists(), (shared / "
 check("another folder links to its node_modules: kept", (verdict(src_), see(src_)["why"]), ("keep", "app-wt-build links to its node_modules"))
 (b / "node_modules").unlink()
 
+# ── Python environments and tool caches (#76) ────────────────────────────────────────────────
+def put(at, rel, text="1"):
+    f = Path(at, rel)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+    return f
+
+
+def rm(*ps):
+    subprocess.run(["rm", "-rf", *map(str, ps)], check=True)
+
+
+def package(site, name, files):
+    """A package as pip and uv install it: its files, and a RECORD with the size and hash of each."""
+    rows = []
+    for rel, text in files.items():
+        put(site, rel, text)
+        rows.append(f"{rel},sha256={base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b'=').decode()},{len(text.encode())}")
+    put(site, f"{name}-1.0.dist-info/RECORD", "\n".join([*rows, f"{name}-1.0.dist-info/RECORD,,"]) + "\n")
+
+
+ACTIVATE = 'VIRTUAL_ENV="/x/.venv"\nexport VIRTUAL_ENV\n_OLD_VIRTUAL_PATH="$PATH"\nPATH="$VIRTUAL_ENV/bin:$PATH"\nexport PATH\n    PS1="(.venv) ${PS1:-}"\n    export PS1\n'
+
+
+def venv(at):
+    """What uv makes, small: names in it look private (cacert.pem, credentials.py, a .csv), as in every real one."""
+    at = Path(at)
+    put(at, "pyvenv.cfg", "home = /usr/bin\n"); put(at, "CACHEDIR.TAG"); put(at, ".gitignore", "*"); put(at, ".lock", "")
+    put(at, "bin/activate", ACTIVATE); put(at, "bin/activate.fish", 'set -gx VIRTUAL_ENV "/x"\n'); put(at, "bin/activate_this.py")
+    (at / "bin/python").symlink_to("/usr/bin/python3")
+    site = at / "lib/python3.12/site-packages"
+    package(site, "certifi", {"certifi/__init__.py": "x = 1\n", "certifi/cacert.pem": "CERT\n", "../../../bin/tool": "#!/x\n"})
+    package(site, "botocore", {"botocore/credentials.py": "y = 1\n", "botocore/data/t.csv": "1,2\n"})
+    put(site, "botocore/__pycache__/credentials.cpython-312.pyc"); put(site, "_virtualenv.py"); put(site, "_virtualenv.pth")
+    return site
+
+
+py = repo("py")
+commit(py, ".gitignore", ".env\n*.pem\n*.sqlite3\ndata/\nmedia/\nbackend/.venv/\nvenv/\n.venv\n__pycache__/\n.mypy_cache/\n")
+commit(py, "backend/pyproject.toml", "[project]\n")
+e, _ = work(py, "env")
+site = venv(e / "backend/.venv")
+check("a real .venv beside a pyproject is made again, and the reason says it goes", (verdict(e), see(e)["why"]), ("remove", "merged into main; backend/.venv goes too"))
+check("… when not merged it is no build folder to clear", (see(e)["builds"], see(e)["junk"]), ([], ["backend/.venv"]))
+held = lambda *what: "merged into main, but it holds " + ", ".join(what) + ", which git ignores"  # noqa: E731
+for rel in (".env", "lib/python3.12/site-packages/certifi/mine.pem", "data/x.bin", "src/mylib/main.py", "notes.txt", "pip.conf", "bin/mine.sh"):
+    f = put(e, f"backend/.venv/{rel}")
+    check(f".venv with {rel} of its own keeps it, by name", (verdict(e), see(e)["why"]), ("keep", held(f"backend/.venv/{rel}")))
+    f.unlink()
+check("… and without them it goes again", verdict(e), "remove")
+f = put(site, "certifi/cacert.pem", "CERT\nMINE\n")
+check("a package's key file that was changed keeps it", (verdict(e), "certifi/cacert.pem" in see(e)["why"]), ("keep", True))
+put(site, "certifi/cacert.pem", "CERZ\n")
+check("… also at the same size", (verdict(e), "certifi/cacert.pem" in see(e)["why"]), ("keep", True))
+put(site, "certifi/cacert.pem", "CERT\n")
+put(site, "certifi/__init__.py", "x = 12345\n")
+check("a package file someone changed keeps it", (verdict(e), "certifi/__init__.py" in see(e)["why"]), ("keep", True))
+put(site, "certifi/__init__.py", "x = 1\n")
+for name, line in (("activate", "export STRIPE_KEY=abc\n"), ("activate", "STRIPE_KEY=abc\n"), ("activate.fish", "set -gx STRIPE_KEY abc\n")):
+    was = (e / "backend/.venv/bin" / name).read_text()
+    put(e, f"backend/.venv/bin/{name}", was + line)
+    check(f"a key written into bin/{name} keeps it: {line.strip()}", (verdict(e), f"bin/{name}" in see(e)["why"]), ("keep", True))
+    put(e, f"backend/.venv/bin/{name}", was)
+if os.getuid():
+    shut = put(e, "backend/.venv/lib/closed/x").parent
+    shut.chmod(0)
+    check("a folder in it that can't be read keeps it", (verdict(e), see(e)["why"]), ("keep", held("backend/.venv (not all of it can be read)")))
+    shut.chmod(0o755); rm(shut)
+for i in range(9):
+    put(e, f"backend/.venv/src/lib/{i}.py")
+check("many files of its own: five by name, the rest counted",
+      see(e)["why"], held(*(f"backend/.venv/src/lib/{i}.py" for i in range(5)), "4 more in backend/.venv"))
+check("… all of them in the list for a program", len(see(e)["blocks"]), 9)
+rm(e / "backend/.venv/src")
+(e / "backend/.venv/pyvenv.cfg").rename(e / "cfg")
+rm(e / "cfg")
+check("a .venv with no pyvenv.cfg isn't one", (verdict(e), see(e)["why"]), ("keep", held("backend/.venv (no pyvenv.cfg in it)")))
+rm(e / "backend/.venv")
+venv(e / "venv")
+check("a venv with nothing beside it to make it from", (verdict(e), see(e)["why"]), ("keep", held("venv (no requirements, pyproject or lock file beside it)")))
+rm(e / "venv")
+for name in ("requirements.txt", "requirements-dev.txt", "uv.lock", "poetry.lock", "Pipfile.lock"):
+    w_, _ = work(py, "with-" + name.replace(".", "-"), files=(f"../svc-{name}/{name}",))
+    venv(w_ / f"svc-{name}/venv")
+    check(f"a venv beside {name} is made again", verdict(w_), "remove")
+(e / "backend/.venv").symlink_to(py / "nowhere")
+check("a .venv that is a link to nothing keeps it", verdict(e), "keep")
+(e / "backend/.venv").unlink()
+venv(T / "shared-env")
+(e / "backend/.venv").symlink_to(T / "shared-env")
+check("a .venv that is a link to a real one: only the link goes", verdict(e), "remove")
+(e / "backend/.venv").unlink()
+
+# caches: whole, and file by file (the tool writes its own .gitignore into them, so git lists what is inside)
+put(e, ".ruff_cache/.gitignore", "*\n"); put(e, ".ruff_cache/CACHEDIR.TAG"); put(e, ".ruff_cache/0.17.8/12345678901234567")
+put(e, "backend/.pytest_cache/.gitignore", "*\n"); put(e, "backend/.pytest_cache/README.md"); put(e, "backend/.pytest_cache/CACHEDIR.TAG")
+put(e, "backend/.pytest_cache/v/cache/nodeids"); put(e, "backend/.pytest_cache/v/cache/lastfailed")
+put(e, ".mypy_cache/3.12/credentials.data.json"); put(e, ".mypy_cache/3.12/app/secret.meta.json"); put(e, ".mypy_cache/3.12/cache.db")
+put(e, "backend/__pycache__/credentials.cpython-312.pyc")
+check("git lists some caches file by file", any(rel.startswith(".ruff_cache/") and len(rel) > 12 for _, rel in wt.status(str(e))))
+check("tool caches are made again, listed whole or file by file", (verdict(e), see(e)["why"]), ("remove", "merged into main"))
+for rel in (".ruff_cache/.env", ".ruff_cache/0.17.8/key.pem", "backend/.pytest_cache/v/dump.sqlite3", ".mypy_cache/data/rows.bin",
+            "backend/__pycache__/notes.txt", ".mypy_cache/id_rsa", "backend/.pytest_cache/v/id_rsa"):
+    f = put(e, rel)
+    check(f"{rel} in a cache keeps it, by name", (verdict(e), see(e)["why"]), ("keep", held(rel)))
+    rm(f)
+rm(e / ".mypy_cache/data")
+check("… and without them it goes again", verdict(e), "remove")
+
+put(q, "dist/a.js"); put(q, ".turbo/.gitignore", "*\n"); put(q, ".turbo/x.log")
+check("dist and .turbo are made again", verdict(q), "remove")
+for rel in ("dist/key.pem", ".turbo/.env"):
+    f = put(q, rel)
+    check(f"… not with {rel} in it", (verdict(q), see(q)["why"]), ("keep", held(rel)))
+    rm(f)
+rm(q / "dist", q / ".turbo")
+
+# every blocker by name; what git doesn't ignore
+venv(e / "backend/.venv")
+put(e, ".env"); put(e, "media/a.png"); put(e, "backend/db.sqlite3"); put(e, "backend/.venv/token.pem")
+check("every ignored thing in the way is named, not what is made again",
+      (verdict(e), see(e)["why"]), ("keep", held(".env", "backend/.venv/token.pem", "backend/db.sqlite3", "media")))
+for x in (".env", "media/a.png", "backend/db.sqlite3", "backend/.venv/token.pem"):
+    put(py, x)
+check("the main folder has the same: only for files it can compare", see(e)["why"].endswith("(the main folder has the same)"), False)
+rm(e / "media")
+check("… said when all of them are", (see(e)["why"].endswith("(the main folder has the same)"), verdict(e, allow=[str(e)])), (True, "remove"))
+rm(e / ".env", e / "backend/db.sqlite3", e / "backend/.venv/token.pem")
+for i in range(8):
+    put(e, f"s{i}/media/x")
+check("eight ignored folders: all eight by name", see(e)["why"], held(*(f"s{i}/media" for i in range(8))))
+rm(*(e / f"s{i}" for i in range(8)))
+commit(py, "tool/.ruff_cache/kept.txt"); g(e, "merge", "-q", "main")
+put(e, "tool/.ruff_cache/new.txt")
+check("an untracked file in a cache folder keeps it", (verdict(e), "never saved to git" in see(e)["why"]), ("keep", True))
+rm(e / "tool/.ruff_cache/new.txt")
+put(e, "tool/.ruff_cache/kept.txt", "changed")
+check("an uncommitted change in a cache folder keeps it", (verdict(e), see(e)["why"]), ("keep", "1 change not committed"))
+g(e, "checkout", "-q", ".")
+ahead, _ = work(py, "env-ahead", None)
+venv(ahead / "backend/.venv")
+check("not merged, with a .venv and caches: kept whole", (verdict(ahead), see(ahead)["why"], see(ahead)["frees"]), ("keep", "1 commit not in main", 0))
+
+# off limits stays off limits
+commit(big, "pyproject.toml"); commit(big, ".gitignore", ".venv/\n")
+b3, _ = work(big, "env")
+venv(b3 / ".venv")
+check("a repo off limits, with a .venv: listed only", (verdict(b3), see(b3)["why"]), ("list", "a bigco repo"))
+tool2 = py / ".claude" / "worktrees" / "agent-2"
+g(py, "worktree", "add", "-q", "-b", "agent-2", str(tool2))
+made(task(), tool2, branches=["agent-2"])
+venv(tool2 / "backend/.venv")
+check("under .claude/worktrees, with a .venv: listed only", (verdict(tool2), see(tool2)["why"]), ("list", "a tool made it"))
+for x in (b3, tool2):
+    v = see(x)
+    check("… and carrying it out does nothing", (wt.carry_out(con, v, "test")[0], x.exists()), (False, True))
+
+# for real: the folder goes with its .venv and caches, the branch stays, nothing is forced
+asked, real_git = [], wt.run_git
+wt.run_git = lambda at, *a, **k: (asked.append(a), real_git(at, *a, **k))[1]
+v, tip = see(e), g(e, "rev-parse", "HEAD")
+put(e, "backend/.venv/.env")
+check("a .env that came after the look: left alone", (wt.carry_out(con, v, "test")[0], (e / "backend/.venv/.env").exists()), (False, True))
+rm(e / "backend/.venv/.env")
+check("the folder goes with its .venv", (wt.carry_out(con, v, "test")[0], e.exists()), (True, False))
+check("… never forced", ([a for a in asked if a[:2] == ("worktree", "remove")], [a for a in asked if {"--force", "-f"} & set(a)]),
+      ([("worktree", "remove", "--", str(e))], []))
+check("… its branch stays", g(py, "rev-parse", "env"), tip)
+wt.run_git = real_git
+
+# the weekly line
+row = lambda name, why, kb=1024, verdict="keep", wait=False, **kw: {"path": f"/r/{name}", "why": why, "kb": kb, "frees": 0, "verdict": verdict, "wait": wait, **kw}  # noqa: E731
+rows = [row("a-wt-1", "1 commit not in main"), row("b-wt-2", held(".env", "media", "x", "y"), 2048, short="holds .env, media and 2 more"),
+        row("c-wt-3", "2 commits not in main", verdict="clear"), row("d-wt-4", "#9 is still open", wait=True), row("e-wt-5", "a bigco repo", verdict="list")]
+check("the weekly line names each finished folder kept, and why", wt.weekly_line(rows, "on"),
+      "3 finished work folders are kept, 4 MB: b-wt-2 (holds .env, media and 2 more); a-wt-1 (1 commit not in main); c-wt-3 (2 commits not in main). "
+      "More: q worktrees")
+many = wt.weekly_line([row(f"x-wt-{i}", "1 commit not in main") for i in range(14)], "on")
+check("… ten at most, the rest counted, on one line", (many.count("x-wt-"), "; and 4 more." in many, "\n" in many), (10, True, False))
+check("… nothing kept, nothing said", wt.weekly_line(rows[3:], "on"), None)
+k_, _ = work(py, "short")
+put(k_, ".env"); put(k_, "media/a"); put(k_, "data/b"); put(k_, "x.sqlite3")
+check("a folder's short reason, for that line", see(k_)["short"], "holds .env, data and 2 more")
+
 # ── the list, and carrying it out ────────────────────────────────────────────────────────────
 con.execute("DELETE FROM worktree_log")
 
@@ -419,6 +605,12 @@ check("a word it doesn't know is List only", wt.mode(), "list")
 config()
 check("On: the daily check waits the days out", (bool(wt.tick(con)), old.exists(), young.exists()), (True, False, True))
 check("… and once a day", wt.tick(con), [])
+big_b, _ = work(app, "bigbuild", None, ago=9 * wt.DAY)
+put(big_b, "target/big", "1" * 3_000_000)
+touched, wt.last_touched = wt.last_touched, lambda *a: 0
+kb = next(v for v in wt.sweep(con)[1] if v["path"] == str(big_b))["kb"]
+wt.last_touched = touched
+check("build files cleared by the daily check: the size it reports is what is left", ((big_b / "target").exists(), kb < 1000), (False, True))
 opq.kv_set(con, "worktrees_daily_at", 0)
 wt.tick(con, dry=True)
 check("a dry tick does nothing", opq.kv_get(con, "worktrees_daily_at"), "0")

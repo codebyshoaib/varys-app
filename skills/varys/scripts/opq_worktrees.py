@@ -9,7 +9,8 @@
 A worktree is REMOVED only when all of it holds: Varys made it for a task (the gate's record, made/<task>.json), the task
 is done or dropped and no open task names the folder, no process is in it, it is merged into the repo's main, nothing in it
 is uncommitted, untracked, locked or half done, no commit in it is held by no branch, and every ignored file in it can be
-made again (a .env or data keeps the folder: `git worktree remove` would delete those without a word). Anything Varys
+made again (a .env or data keeps the folder: `git worktree remove` would delete those without a word). Tool caches and a
+Python environment (.venv, venv) can be, but only when every file in them is accounted for: see venv_left. Anything Varys
 didn't make, a repo named in WORKTREE_LIST_ONLY and anything under .claude/worktrees is only ever listed.
 Removing is `git worktree remove`, never --force. The branch stays, so a folder can come back.
 
@@ -25,8 +26,11 @@ Settings: WORKTREE_CLEAN off | list | on (list: nothing is touched) · WORKTREE_
 from __future__ import annotations
 
 import argparse
+import base64
+import csv
 import datetime
 import filecmp
+import hashlib
 import html
 import json
 import os
@@ -59,9 +63,27 @@ MOUNTS = ("/media/", "/run/media/", "/mnt/", "/Volumes/")  # a folder "gone" fro
 SKIP_DIRS = {"node_modules", "target", "venv", "__pycache__"}
 REPO_DEPTH = 4
 LIST_MAX_AGE = 7 * DAY
+WEEKLY_MAX = 10             # folders named in the weekly line, the largest first
 # Ignored files that tools make again. dist and .next only beside a package.json. Any other ignored file keeps the folder.
-JUNK_NAMES = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".turbo", ".parcel-cache", ".DS_Store",
-              "tsconfig.tsbuildinfo", "next-env.d.ts"}
+JUNK_FILES = {".DS_Store", "tsconfig.tsbuildinfo", "next-env.d.ts"}
+# Tool caches, and the files each tool writes in its own (#76). Any other file in one is somebody's, and keeps the folder.
+# None: the tool's files have no fixed names, so only a PRIVATE one does.
+_TAGS = r"\.gitignore|CACHEDIR\.TAG|"
+CACHES = {"__pycache__": r"[^/]+\.(py[co](\.\d+)?|nb[ci])",
+          ".pytest_cache": _TAGS + r"README\.md|v/[\w/-]+",
+          ".mypy_cache": _TAGS + r"missing_stubs|\d[\d.]*/(.+\.(data|meta|meta_ex|err)\.(json|ff)|@plugins_snapshot\.json|cache(\.\d+)?\.db(-\w+)?)",
+          ".ruff_cache": _TAGS + r"(content|\d[\w.+-]*)/[0-9a-f]+",
+          ".turbo": None, ".parcel-cache": None}
+# A Python environment, what it is made again from, and the files the tool that made it writes besides the packages' own.
+VENVS = {".venv", "venv"}
+VENV_FROM = re.compile(r"requirements[\w.-]*\.(txt|in)|pyproject\.toml|(uv|poetry|pdm|Pipfile)\.lock|pylock([.-][\w.-]+)?\.toml")
+VENV_OWN = re.compile(r"pyvenv\.cfg|\.gitignore|CACHEDIR\.TAG|\.lock|(.+/)?site-packages/_virtualenv\.(py|pth)|"
+                      r"(bin|Scripts)/((de)?activate(_this\.py|\.\w+)?|pydoc\.bat|pythonw?[\d.]*(\.exe)?)", re.I)
+# An activate script is the usual place to paste a key: a variable it sets that no tool's script does.
+ACTIVATE_SETS = re.compile(r"""^[ \t]*@?(?:(?:export|setenv|set(?:[ \t]+-\w+)*)[ \t]+["']?([A-Z][A-Z0-9_]*)\b|(?:\$env:)?([A-Z][A-Z0-9_]*)[ \t]*=)"""
+                           r"""|environ\[["'](\w+)["']\][ \t]*=""", re.M)
+ACTIVATE_OWN = re.compile(r"PATH|PS1|PROMPT|PYTHONHOME|VIRTUAL_ENV\w*|CURRENT_(DIR|PATH)|SCRIPT_PATH|T(CL|K)_LIBRARY|PKG_CONFIG_PATH")
+NAMED = 5  # files named out of one cache or environment; the rest are counted
 JUNK_JS = {"dist", ".next"}
 BUILD = {"target": "Cargo.toml", "node_modules": "package.json"}
 # never thrown away with a folder that is otherwise made again
@@ -321,28 +343,152 @@ def status(path: str) -> list[tuple[str, str]] | None:
     return out
 
 
-def _private_in(folder: str) -> str | None:
-    for root, dirs, files in os.walk(folder):
-        for n in files:
-            if PRIVATE.search(n):
-                return n
-    return None
+def _files(folder: str):
+    """Every file under folder, relative to it, links left out (removing one takes the link only). What can't be read raises."""
+    def stop(e):
+        raise e
+    for root, dirs, files in os.walk(folder, onerror=stop):
+        dirs.sort()
+        for n in sorted(files):
+            full = os.path.join(root, n)
+            if not os.path.islink(full):
+                yield os.path.relpath(full, folder)
 
 
-def ignored_kind(path: str, rel: str, junk: list[str]) -> str | None:
-    """build (target/, node_modules/), junk (made again by a tool), or None: not known, so it keeps the folder."""
-    rel = rel.rstrip("/")
-    full, name = os.path.join(path, rel), os.path.basename(rel)
+def _private(full: str) -> list[str]:
+    """What in it (or itself, "") must never be thrown away."""
+    if os.path.isdir(full):
+        return [f for f in _files(full) if PRIVATE.search(os.path.basename(f))]
+    return [""] if PRIVATE.search(os.path.basename(full)) else []
+
+
+def cache_left(full: str) -> list[str]:
+    """The files in a tool's cache that the tool didn't write."""
+    shape = CACHES[os.path.basename(full)]
+    if shape is None:
+        return _private(full)
+    bare = lambda f: "." not in os.path.basename(f) and PRIVATE.search(os.path.basename(f))  # noqa: E731 — id_rsa, not credentials.pyc
+    return [f for f in _files(full) if not re.fullmatch(shape, f) or bare(f)]
+
+
+def venv_left(full: str) -> list[str]:
+    """The files in a Python environment that making it again wouldn't bring back. Names can't tell (every one holds a
+    cacert.pem and a credentials.py), so each file must be in a package's RECORD at the size it says, with the same hash
+    where the name looks private, or be one the environment's own tool writes."""
+    files, record = list(_files(full)), {}
+    for f in files:
+        if f.endswith(".dist-info/RECORD"):
+            site = os.path.dirname(os.path.dirname(f))
+            with open(os.path.join(full, f), newline="", errors="surrogateescape") as fh:
+                for r in csv.reader(fh):
+                    if r:
+                        record[os.path.normpath(os.path.join(site, r[0]))] = (r + ["", ""])[1:3]
+
+    def known(f: str) -> bool:
+        at = os.path.join(full, f)
+        if f.endswith(".pyc"):
+            return True
+        if f in record:
+            digest, size = record[f]
+            if size and size != str(os.path.getsize(at)):
+                return False
+            return not PRIVATE.search(os.path.basename(f)) or _hash_is(at, digest)
+        if not VENV_OWN.fullmatch(f):
+            return False
+        if "activate" in f.lower():
+            sets = {x for m in ACTIVATE_SETS.finditer(Path(at).read_text(errors="replace")) for x in m.groups() if x}
+            return all(x.startswith("_OLD_") or ACTIVATE_OWN.fullmatch(x) for x in sets)
+        return True
+
+    return [f for f in files if not known(f)]
+
+
+def _hash_is(at: str, digest: str) -> bool:
+    kind, _, want = digest.partition("=")
+    if not want or kind not in hashlib.algorithms_guaranteed or kind.startswith("shake"):
+        return False
+    h = hashlib.new(kind, Path(at).read_bytes()).digest()
+    return base64.urlsafe_b64encode(h).rstrip(b"=").decode() == want.rstrip("=")
+
+
+def _venv_beside(full: str) -> str | None:
+    """Why this .venv can't be made again, or None: it is a real one and the project beside it says what goes in."""
+    if not os.path.isfile(os.path.join(full, "pyvenv.cfg")):
+        return "no pyvenv.cfg in it"
     beside = os.path.dirname(full)
-    if os.path.islink(full):  # removing the folder takes the link, never what it points to
-        return "junk" if name in BUILD else None
-    if name in BUILD and os.path.isdir(full) and os.path.isfile(os.path.join(beside, BUILD[name])):
-        return "build"
-    if name in JUNK_NAMES or name.endswith(".pyc"):
-        return "junk"
-    if (name in JUNK_JS and os.path.isfile(os.path.join(beside, "package.json"))) or any(_within(rel, j.strip("/")) for j in junk):
-        return "junk" if not (_private_in(full) if os.path.isdir(full) else PRIVATE.search(name)) else None
+    if not any(VENV_FROM.fullmatch(n) and os.path.isfile(os.path.join(beside, n)) for n in os.listdir(beside)):
+        return "no requirements, pyproject or lock file beside it"
     return None
+
+
+def _holder(path: str, rel: str) -> str | None:
+    """The tool cache or Python environment rel is, or is in: git lists one file by file when the tool put a .gitignore in it."""
+    parts = rel.split("/")
+    for i, name in enumerate(parts):
+        top = "/".join(parts[:i + 1])
+        full = os.path.join(path, top)
+        if os.path.isdir(full) and not os.path.islink(full) and \
+                (name in CACHES or (name in VENVS and os.path.isfile(os.path.join(full, "pyvenv.cfg")))):
+            return top
+    return None
+
+
+def sort_ignored(path: str, rels: list[str], junk: list[str]) -> tuple[list[str], list[str], list[dict]]:
+    """The ignored things of a worktree: (build files: target/, node_modules/; what a tool makes again; what keeps the
+    folder). The last are {"path", "in": the cache or environment it was found in, "note"}, every one of them."""
+    builds, made, blocks, seen = [], [], [], set()
+    for rel in (r.rstrip("/") for r in rels):
+        top = _holder(path, rel) or rel
+        if top in seen:
+            continue
+        seen.add(top)
+        full, name = os.path.join(path, top), os.path.basename(top)
+        beside, note, left = os.path.dirname(full), "", None  # left: what in it can't be made again; None: not known
+        if os.path.islink(full):  # removing the folder takes the link, never what it points to
+            if name in BUILD or (name in VENVS and not _venv_beside(full)):
+                left = []
+        elif name in BUILD and os.path.isdir(full) and os.path.isfile(os.path.join(beside, BUILD[name])):
+            builds.append(top)
+            continue
+        elif name in (*CACHES, *VENVS) and os.path.isdir(full):
+            try:
+                note = (_venv_beside(full) or "") if name in VENVS else ""
+                left = None if note else venv_left(full) if name in VENVS else cache_left(full)
+            except (OSError, ValueError, csv.Error):
+                note = "not all of it can be read"
+        elif name in JUNK_FILES or name.endswith(".pyc"):
+            left = []
+        elif name in JUNK_JS and os.path.isfile(os.path.join(beside, "package.json")):
+            left = _private(full)
+        if left != [] and not os.path.islink(full) and any(_within(top, j.strip("/")) for j in junk):  # the settings file says so
+            left = _private(full)
+        if left == []:
+            made.append(top)
+        elif left is None:
+            blocks.append({"path": top, "in": "", "note": note})
+        else:
+            blocks += [{"path": os.path.join(top, f) if f else top, "in": top if f else "", "note": ""} for f in left]
+    return builds, made, blocks
+
+
+def _shown(rel: str) -> str:
+    """A file's name as it can be printed and kept in the queue, on one line."""
+    return re.sub(r"[\x00-\x1f\x7f]", "?", rel.encode("utf-8", "surrogateescape").decode("utf-8", "replace"))
+
+
+def name_blocks(blocks: list[dict]) -> list[str]:
+    """Every one by name, but at most NAMED out of one cache or environment, then how many more it holds."""
+    out, count = [], {}
+    for b in blocks:
+        n = count[b["in"]] = count.get(b["in"], 0) + 1
+        if not b["in"] or n <= NAMED:
+            out.append(_shown(b["path"]) + (f" ({b['note']})" if b["note"] else ""))
+    return out + [f"{n - NAMED} more in {_shown(top)}" for top, n in count.items() if top and n > NAMED]
+
+
+def short_blocks(blocks: list[dict]) -> str:
+    names = [_shown(b["path"]) for b in blocks]
+    return "holds " + (" and ".join(names) if len(names) < 3 else f"{names[0]}, {names[1]} and {len(names) - 2} more")
 
 
 def disk_kb(path: str) -> int:
@@ -512,7 +658,7 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
     path = w["path"]
     ids = makers(look.records, repo, w)
     v = {"path": path, "repo": repo, "branch": w["branch"], "head": w["head"], "detached": w["detached"], "tasks": ids,
-         "verdict": "keep", "why": "", "wait": False, "builds": [], "junk": [], "notes": []}
+         "verdict": "keep", "why": "", "wait": False, "builds": [], "junk": [], "blocks": [], "notes": []}
 
     def say(verdict, why, wait=False):
         v.update(verdict=verdict, why=why, wait=wait)
@@ -563,17 +709,8 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
         if hit:
             return say("keep", f"{os.path.basename(other)} links to its {os.path.basename(hit)}")
     junk = _by_repo(repo, str(look.cfg.get("WORKTREE_JUNK") or ""))
-    changed, unknown = [], []
-    for xy, rel in st:
-        kind = ignored_kind(path, rel, junk) if xy == "!!" else None
-        if xy != "!!":
-            changed.append((xy, rel))
-        elif kind == "build":
-            v["builds"].append(rel.rstrip("/"))
-        elif kind == "junk":
-            v["junk"].append(rel.rstrip("/"))
-        else:
-            unknown.append(rel.rstrip("/"))
+    changed = [(xy, rel) for xy, rel in st if xy != "!!"]
+    v["builds"], v["junk"], v["blocks"] = sort_ignored(path, [rel for xy, rel in st if xy == "!!"], junk)
     is_merged, how = merged(repo, w, look.cfg)
     v["merged"] = is_merged
     block = None
@@ -593,18 +730,19 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
         block = f"git is told to ignore changes to {hidden[0][2:]}"
     elif not _held(repo, w["head"], branches=True):
         block = "its commit is on no branch"
-    if not block and unknown:
-        same = all(_same(os.path.join(path, x), os.path.join(repo, x)) for x in unknown)
+    if not block and v["blocks"]:
+        same = all(_same(os.path.join(path, b["path"]), os.path.join(repo, b["path"])) for b in v["blocks"])
         v["same"] = same
-        first = unknown[0] + (f" and {len(unknown) - 1} more" if len(unknown) > 1 else "")
+        names = ", ".join(name_blocks(v["blocks"]))
         if same and path in look.allow:
-            v["notes"].append(f"{first}: the main folder has the same")
+            v["notes"].append(f"{names}: the main folder has the same")
         else:
-            block = f"{how}, but it holds {first}, which git ignores" + (" (the main folder has the same)" if same else "")
+            block = f"{how}, but it holds {names}, which git ignores" + (" (the main folder has the same)" if same else "")
+            v["short"] = short_blocks(v["blocks"])
     if not block:
-        extra = [x for x in v["junk"] if x in junk or any(_within(x, j) for j in junk)]
+        extra = [_shown(x) for x in v["junk"] if os.path.basename(x) in VENVS or any(_within(x, j.strip("/")) for j in junk)]
         if extra:
-            v["notes"].append(f"{', '.join(extra)} goes too")
+            v["notes"].append(f"{', '.join(extra)} {'goes' if len(extra) == 1 else 'go'} too")
         return say("remove", "; ".join([how, *v["notes"]]))
     v["notes"] = []
     if v["builds"] and not half:
@@ -644,7 +782,7 @@ def scan(con, closed_for: float = CLOSE_GRACE, idle_for: float = 0, only=None, s
                 v = judge(look, repo, w, closed_for, idle_for)
             except Exception as e:  # noqa: BLE001 — one odd folder never stops the rest, and is never touched
                 v = {**w, "repo": repo, "tasks": [], "verdict": "keep", "why": f"couldn't be checked ({type(e).__name__})", "wait": False,
-                     "builds": [], "junk": [], "notes": []}
+                     "builds": [], "junk": [], "blocks": [], "notes": []}
             v["kb"] = v["frees"] = 0
             if sizes and v["verdict"] != "gone":
                 v["kb"] = disk_kb(v["path"])
@@ -828,6 +966,7 @@ def sweep(con, by: str = "daily check") -> tuple[list[str], list[dict]]:
             out.append(f"{tilde(v['path'])}: {why}")
             if ok:
                 done.append(v)
+                v["kb"] = max(0, v["kb"] - v["frees"])  # what it still takes, for the weekly line
         for v in drop_records(con, rows, by):
             out.append(f"{tilde(v['path'])}: dropped the record of a folder already gone")
         tell_tasks(con, done)
@@ -836,6 +975,7 @@ def sweep(con, by: str = "daily check") -> tuple[list[str], list[dict]]:
 
 
 def weekly_line(rows: list[dict], m: str) -> str | None:
+    """Once a week, one line for the operator: which finished folders are still there, and what keeps each."""
     kept = sorted((v for v in rows if v["verdict"] in ("keep", "clear") and not v["wait"]), key=lambda v: -v["kb"])
     could = [v for v in rows if v["verdict"] in ("remove", "clear")]
     bits = []
@@ -843,9 +983,10 @@ def weekly_line(rows: list[dict], m: str) -> str | None:
         bits.append(f"{_n(len(could), 'finished work folder')} could be cleaned up, {size_text(sum(v['frees'] for v in could))}: q worktrees plan "
                     "(the setting is List only).")
     if kept:
-        big = "; ".join(f"{os.path.basename(v['path'])}, {size_text(v['kb'])}: {v['why']}" for v in kept[:2])
-        bits.append(f"{_n(len(kept), 'work folder')} {'is' if len(kept) == 1 else 'are'} kept, {size_text(sum(v['kb'] for v in kept))}. Largest: {big}.")
-    return " ".join(bits + ["All of them: q worktrees"]) if bits else None
+        each = "; ".join(f"{_shown(os.path.basename(v['path']))} ({v.get('short') or v['why']})" for v in kept[:WEEKLY_MAX])
+        more = f"; and {len(kept) - WEEKLY_MAX} more" if len(kept) > WEEKLY_MAX else ""
+        bits.append(f"{_n(len(kept), 'finished work folder')} {'is' if len(kept) == 1 else 'are'} kept, {size_text(sum(v['kb'] for v in kept))}: {each}{more}.")
+    return " ".join(bits + ["More: q worktrees"]) if bits else None
 
 
 def tick(con, dry: bool = False) -> list[str]:
@@ -872,7 +1013,8 @@ def tick(con, dry: bool = False) -> list[str]:
 # ── the list the operator approves ────────────────────────────────────────────────────────────
 
 GROUPS = [
-    ("remove", "Remove", "Task closed, work already in the repo's main branch, nothing unsaved. The branch stays, so any folder can be put back."),
+    ("remove", "Remove", "Task closed, work already in the repo's main branch, nothing unsaved. Python environments "
+     "and tool caches go with it. The branch stays, so any folder can be put back."),
     ("clear", "Clear build files, keep the folder", "Only target/ and node_modules/. The next build makes them again, so that one build is slower."),
     ("wait", "Not yet", "Its task is still open or has only just closed, another open task names it, or a program is running in it."),
     ("keep", "Keep", "Not merged, or something in it would be lost."),
