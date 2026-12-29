@@ -5,6 +5,7 @@ THE REQUEST (as the operator gave it, with anything Varys added)
 
 @@BRIEF@@
 
+@@RULES@@
 @@KB@@
 @@REGISTER@@
 @@SEAT@@

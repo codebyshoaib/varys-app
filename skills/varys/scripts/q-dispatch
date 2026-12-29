@@ -736,6 +736,13 @@ def fill(tpl_name: str, t, con=None, acct: str | None = None) -> str:
     # its workspace's tracker (what the briefs say about beads, or nothing) and how it makes changes (#43)
     for k, v in opq.workspace_texts(con or opq.db(), t).items():
         tpl = tpl.replace(f"@@{k}@@", v)
+    try:  # the operator's standing rules, the card they approved (nothing until they have)
+        import opq_rules
+        rules = opq_rules.brief_block(con or opq.db())
+    except Exception as e:  # noqa: BLE001 — a brief is never held up by the card
+        log(f"#{t['id']}: rules card: {type(e).__name__}: {e}")
+        rules = ""
+    tpl = tpl.replace("@@RULES@@\n", rules + "\n\n" if rules else "").replace("@@RULES@@", rules)
     try:  # #69: what the knowledge base holds on the people and projects this task names (≤ 25 lines; nothing if none)
         import opq_kb
         kb = opq_kb.brief_block(con or opq.db(), t)

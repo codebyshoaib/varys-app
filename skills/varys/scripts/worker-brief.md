@@ -4,6 +4,7 @@ TASK: @@TITLE@@
 
 @@BRIEF@@
 
+@@RULES@@
 @@KB@@
 @@REGISTER@@
 @@SEAT@@

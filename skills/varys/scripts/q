@@ -71,6 +71,7 @@ starts) run these. Stages: inbox → planning → plan_ready (waits for the oper
                                  (q add --workspace <name>, q set <id> workspace=<name>; --dir still overrides)
        set <name> --stages a,b,c (or stages=a,b,c; none clears)   (#134) where finished work can be, in order: the
                                  report card's Where track and what q done --where accepts; empty by default
+  q rules | draft <file> | approve [--said "<their words>"]   the operator's standing rules, 10 lines, in every brief
   q kb "<name|alias>" | search <words> | people | projects | decisions [--all]
        | add person|project|decision "<name>" [--alias A]… [--about "<one line>"] [--said "…" --task N]
        | note <page> "<fact, ≤280 characters>" [--said "<the operator's words>"] [--source task:N|need:N|slack:<url>|<url>|<path>|chat]
@@ -3319,6 +3320,7 @@ def main():
     s.add_argument("--alias", action="append"); s.add_argument("--about"); s.add_argument("--said"); s.add_argument("--source")
     s.add_argument("--task"); s.add_argument("--allow-contact", dest="allow_contact", action="store_true")
     s.add_argument("--all", action="store_true"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("rules"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # the rules card in every brief
     s = sub.add_parser("doc"); s.add_argument("args", nargs="*")  # #91: the document library
     s.add_argument("--about", action="append"); s.add_argument("--by"); s.add_argument("--task"); s.add_argument("--title")
     s.add_argument("--text-file", dest="text_file"); s.add_argument("--file"); s.add_argument("--owner"); s.add_argument("--edited")
@@ -3445,6 +3447,9 @@ def main():
         return
     if a.cmd == "gate":
         return cmd_gate(a)
+    if a.cmd == "rules":
+        import opq_rules
+        return opq_rules.cli(con, a.args, a.said)
     if a.cmd == "wait":
         return cmd_wait(a, con)
     if a.cmd in ("pause", "resume"):
