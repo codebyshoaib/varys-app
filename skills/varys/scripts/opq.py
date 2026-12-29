@@ -259,6 +259,8 @@ DEFAULTS = {
     "MONITOR_MORNING": "09:30",
     "MONITOR_EXPLAIN_MAX": "6",
     "MONITOR_EXPLAIN_MODEL": "haiku",
+    # The small model that chooses which saved facts go in a task's brief (opq_recall); off = the newest on the pages it names.
+    "KB_PICK_MODEL": "haiku",
     "MONITOR_MAX_PER_TICK": "4",
     "HOME_FIRST": "phone",
 }

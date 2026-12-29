@@ -1060,9 +1060,10 @@ def _fact_line(f: dict) -> str:
     return f"  - {text}{said} ({', '.join(b for b in bits if b)})"
 
 
-def brief_block(con, t) -> str:
-    """The pages a task names, for its planner's or worker's brief: at most BRIEF_LINES lines; nothing when it names
-    none. Evidence first (facts that point at a task, a file, a thread), then the newest."""
+def brief_block(con, t, picked: list | None = None) -> str:
+    """What the KB holds for a task's planner or worker: at most BRIEF_LINES lines. picked: the facts opq_recall chose for
+    it, most useful first, whatever page they are on. Without them (None), the pages the task names: evidence first (facts
+    that point at a task, a file, a thread), then the newest; nothing when it names none."""
     try:
         link_task(con, t)  # a task the tick hasn't read yet
     except Exception:  # noqa: BLE001 — a brief is never held up by the KB
@@ -1075,15 +1076,25 @@ def brief_block(con, t) -> str:
         docs = opq_docs.brief_lines(con, [p["id"] for p in ps], t["id"])
     except Exception:  # noqa: BLE001 — a brief is never held up by the library
         docs = []
-    if not ps and not docs:
+    if not ps and not docs and not picked:
         return ""
     ps.sort(key=lambda p: (p["kind"] != "project", -con.execute("SELECT count(*) FROM kb_facts WHERE page_id=? AND forgotten=0", (p["id"],)).fetchone()[0]))
+    named = [p["name"] for p in ps]
+    chosen: dict = {}  # page id -> its picked facts, in the order they were picked
+    if picked is not None:
+        for i in picked:
+            f = con.execute("SELECT f.* FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id WHERE f.id=? AND f.forgotten=0 AND p.archived=0", (i,)).fetchone()
+            if f:
+                chosen.setdefault(f["page_id"], []).append(dict(f))
+        ps = [page_by_id(con, i) for i in chosen]
+        if not ps and not docs and not named:
+            return ""
     head = "WHAT GODFATHER KNOWS (from its knowledge base; check before relying on it)"
     foot = ('More: q kb "<name>" · add what you learn: q kb note <page> "<fact>" --source <task|need|url|path> '
             '(no secrets, no phone numbers or emails; summarise colleagues, quote only the operator)')
     if docs:
         foot = foot.replace('More: q kb "<name>" · ', 'More: q kb "<name>" · q doc search <words> · ')
-    out, left, skipped = [head], BRIEF_LINES - 2 - len(docs), []
+    out, left, skipped = [head], BRIEF_LINES - 2 - len(docs), [n for n in named if n not in {p["name"] for p in ps}]
     standing = standing_quotes(con)
     used = set()  # #263: a decision or fact shown under one page isn't shown again under the next (it linked to several)
     for p in ps:
@@ -1102,12 +1113,16 @@ def brief_block(con, t) -> str:
         room = left - 1
         dl = [f"  Decided {d['day']}: " + (f"\"{_cut(main_quote(d['said'], standing), 140)}\"" if d["said"] else _cut(d["text"] or d["name"], 140))
               + (f" (#{d['tasks'][0]})" if d["tasks"] else "") for d in decs][: max(0, min(2, room - 1))]
-        fl = [_fact_line(f) for f in fs[: max(0, min(3, room - len(dl)))]]
+        if picked is not None:  # the picked facts first; the page's decisions only in what every pick leaves free
+            fs = chosen[p["id"]]
+            still = sum(1 + len(chosen[q["id"]]) for q in ps[ps.index(p) + 1:])
+            dl = dl[: max(0, room - len(fs) - still)]
+        fl = [_fact_line(f) for f in fs[: max(0, min(3 if picked is None else len(fs), room - len(dl)))]]
         for d in decs:
             used.add(("d", d["said"]))
         for f in fs[:len(fl)]:
             used.add(("f", f["id"])); used.add(("t", " ".join((f["text"] or "").split())))
-        more = len(fs) - len(fl)
+        more = (len(fs) if picked is None else len(_facts(con, p["id"]))) - len(fl)
         out.append(top + (f" [+{more} more: q kb \"{p['name']}\"]" if more > 0 else ""))
         out += fl + dl
         left -= 1 + len(fl) + len(dl)

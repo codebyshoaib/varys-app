@@ -745,7 +745,8 @@ def fill(tpl_name: str, t, con=None, acct: str | None = None) -> str:
     tpl = tpl.replace("@@RULES@@\n", rules + "\n\n" if rules else "").replace("@@RULES@@", rules)
     try:  # #69: what the knowledge base holds on the people and projects this task names (≤ 25 lines; nothing if none)
         import opq_kb
-        kb = opq_kb.brief_block(con or opq.db(), t)
+        import opq_recall  # which facts fit this task, chosen by a small model; None: the newest on the pages it names
+        kb = opq_kb.brief_block(con or opq.db(), t, None if DRY else opq_recall.pick(con or opq.db(), t, acct))
     except Exception as e:  # noqa: BLE001 — a brief is never held up by the KB
         log(f"#{t['id']}: kb block: {type(e).__name__}: {e}")
         kb = ""
