@@ -998,7 +998,7 @@ def cmd_mon(a, con):
 
 
 KB_ACTS = ("show", "search", "people", "projects", "decisions", "add", "note", "now", "forget", "confirm", "unforget", "unlink",
-           "merge", "import", "export", "tidy")
+           "merge", "import", "export", "tidy", "check-new")
 
 
 def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
@@ -1008,14 +1008,15 @@ def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
         out.append(f"  decided {v['day']} by the operator (recorded by {v['recorded']})" + (f": \"{v['said']}\"" if v.get("said") else ""))
     if v["now"]:
         out.append(f"  now   {v['now']['line']}  ({v['now']['by']}, {v['now']['day']})")
-    facts = v["facts"] if not all_ else [kb.fact_view(dict(f)) for f in con.execute(
-        "SELECT * FROM kb_facts WHERE page_id=? ORDER BY at DESC, id DESC", (v["id"],))]
+    facts = v["facts"] if not all_ else [kb.fact_view(f) for f in kb.with_marks(con, kb._facts(con, v["id"], True))]
     for f in facts:
         tags = [f["by"], f["source"]["label"]] + (["not confirmed"] if f["unconfirmed"] else []) + (["stale?"] if f["stale"] else []) \
-            + (["confirmed"] if f["confirmed"] else []) + (["FORGOTTEN"] if f["forgotten"] else [])
+            + (["confirmed"] if f["confirmed"] else []) + (["REPLACED" if f["replaced"] else "FORGOTTEN"] if f["forgotten"] else [])
         out.append(f"  [{f['id']}] {f['day']:7} {f['text']}  — {' · '.join(t for t in tags if t)}")
         if f["said"]:
             out.append(f"  {'':12} the operator: \"{f['said']}\"")
+        for m in f["marks"]:
+            out.append(f"  {'':12} {m}")
         if f["source"]["url"]:
             out.append(f"  {'':12} {f['source']['url']}")
     tail = []
@@ -1030,6 +1031,8 @@ def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
         out.append("  " + " · ".join(tail))
     for d in v["decisions"][:5]:
         out.append(f"    {d['day']:7} {d['name']}" + (f": \"{opq._cut(d['quote'], 90)}\"" if d["said"] else ""))
+    if v["replaced"] and not all_:
+        out.append(f"  {v['replaced']} replaced by a newer fact (q kb show \"{v['name']}\" --all to see; q kb unforget <n> brings one back)")
     if v["forgotten"] and not all_:
         out.append(f"  {v['forgotten']} forgotten (q kb show \"{v['name']}\" --all to see)")
     return "\n".join(out)
@@ -1038,7 +1041,8 @@ def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
 def cmd_kb(a, con):
     """The knowledge base (#69): people, projects and decisions. q kb <name|alias> · search <words> · people|projects|
     decisions · add <kind> <name> [--alias A]… [--about "…"] · note <page> "<fact>" [--said "…"] [--source …] · now <page>
-    "<line>" · forget|confirm <fact> · unlink <page> <task> · merge <from> <into> · import|export <dir> · tidy [--check]."""
+    "<line>" · forget|confirm <fact> · unlink <page> <task> · merge <from> <into> · import|export <dir> · tidy [--check] · check-new [--all]
+    [--check]: mark the facts a newer one makes out of date (--all: every fact, not only the new; --check: only say)."""
     import opq_kb as kb
     args = list(a.args)
     act = args.pop(0) if args and args[0] in KB_ACTS else ("show" if args else "")
@@ -1046,6 +1050,8 @@ def cmd_kb(a, con):
     if (act in ("forget", "confirm", "unforget", "unlink", "merge") and role in kb.KEEPERS
             or act in ("forget", "confirm", "unforget", "unlink") and role == "backoffice"):  # #62's back office may merge (the tidy)
         raise SystemExit(f"q kb {act}: only the operator decides that (Varys, on their word); add what you know with q kb note")
+    if act == "check-new" and (role in ("worker", "planner", "publisher", "backoffice") or a.all and role == "schedule"):
+        raise SystemExit("q kb check-new: the hourly schedule does that; only the operator goes through every fact (Varys, on their word)")
     try:
         if not act:
             c = {k: len(kb.pages(con, k)) for k in kb.KINDS}
@@ -1166,6 +1172,16 @@ def cmd_kb(a, con):
                 raise SystemExit("q kb export <folder>")
             n = kb.export_dir(con, args[0])
             print(f"wrote {n} page(s) and index.md to {args[0]} (a copy: the queue stays the truth)")
+            return
+        if act == "check-new":
+            import opq_replace
+            r = opq_replace.check(con, all_=a.all, dry=a.check)
+            for p in r["pairs"] if a.check else []:
+                print(f"  [{p[0]}] by [{p[1]}]: {p[2]} · {p[3]}")
+            n = {k: sum(p[2] == k for p in r["pairs"]) for k in ("part", "replaced", "asked")}
+            print(f"{'would mark' if a.check else 'looked at'} {r['facts']} fact(s): {n['part']} partly out of date, {n['replaced']} replaced, "
+                  f"{n['asked']} against the operator's words" + (f"; {r['failed']} without a usable answer" if r["failed"] else "")
+                  + (f"; stopped: {r['error']}" if r["error"] else ""))
             return
         if act == "tidy":
             r = kb.tidy(con, model=a.check)

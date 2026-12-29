@@ -104,7 +104,7 @@ Answer with one line of JSON and nothing else: {{"facts": [12, 7]}}
 
 
 def prompt(t, facts: list[dict]) -> str:
-    lines = "\n".join(f"[{f['id']}] ({f['page']}) {f['text']}" for f in sorted(facts, key=lambda f: f["id"]))
+    lines = "\n".join(f"[{f['id']}] ({f['page']}) {f['text']}" + (f" [{'; '.join(f['marks'])}]" if f.get("marks") else "") for f in sorted(facts, key=lambda f: f["id"]))
     return _ASK.format(n=PICK_MAX, request=request_text(t)[:REQUEST_MAX].replace("</request>", ""), facts=lines.replace("</facts>", ""))
 
 
@@ -139,7 +139,8 @@ def pick(con, t, acct: str | None = None, run=None) -> list[int] | None:
         facts = shortlist(con, t)
         if not facts:
             return None
-        text = prompt(t, facts)
+        import opq_kb
+        text = prompt(t, opq_kb.with_marks(con, facts))
         return parse(run(text) if run else _claude(text, acct, cfg, model), {f["id"] for f in facts})
     except Exception:  # noqa: BLE001 — a brief is never held up by this
         return None

@@ -338,6 +338,9 @@ if any, the "worth knowing" lines; a page of the task (`page:<name>`) opens in i
 - **the knowledge base's weekly look** (from the back office, only when it matters) — it merged the clear duplicates;
   what it passes on (a fact that may be wrong, a contradiction): ask the operator in one line when it fits ("is X
   still the contact for Y?"), then `q kb confirm` or `q kb forget`.
+- **two saved facts disagree** — a session noted something that goes against what the operator said. Ask which holds now, in one
+  short plain question about the thing itself ("Is the shed still to be green, or blue as it is now?"), then `q kb confirm <n>` on
+  the right one. Until then theirs holds. "Bring that fact back" / "that note was still right": `q kb unforget <n>`.
 
 ## A call from the phone: the voice protocol
 

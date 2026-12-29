@@ -425,6 +425,8 @@ def set_fact(con, fid, action: str, who: str | None = None) -> dict:
         con.execute("UPDATE kb_facts SET forgotten=0 WHERE id=?", (f["id"],))
     else:
         raise ValueError("forget, confirm or unforget")
+    import opq_replace
+    opq_replace.settled(con, f["id"], action)
     # the audit line names the fact, never its words: a forgotten fact must not live on in the event log (or the snapshot)
     opq.event(con, f["task_id"], "kb", f"{action} fact {f['id']} on {f['page_name']}", who)
     return _fact(con, f["id"])
@@ -768,6 +770,8 @@ def import_dir(con, folder, who: str | None = None, memory: bool = False) -> dic
         old = {r["text"]: r for r in con.execute("SELECT * FROM kb_facts WHERE source_kind=? AND source_ref=?", (kind, str(f)))}
         for text, r in old.items():
             if text not in facts and not r["confirmed"] and not r["forgotten"]:
+                import opq_replace
+                opq_replace.deleted(con, r["id"])
                 con.execute("DELETE FROM kb_facts WHERE id=?", (r["id"],))
         for text in facts:
             if text in old or con.execute("SELECT 1 FROM kb_facts WHERE page_id=? AND text=?", (p["id"], text)).fetchone():
@@ -814,6 +818,13 @@ def tick(con) -> list[str]:
             out.append(line)
     except ValueError as e:  # the gate refused it, or schedules aren't there: the tidy can be set by hand
         out.append(f"kb: no weekly tidy ({e})")
+    try:
+        import opq_replace
+        line = opq_replace.ensure_schedule(con)
+        if line:
+            out.append(line)
+    except ValueError as e:
+        out.append(f"kb: no hourly look for outdated facts ({e})")
     return out
 
 
@@ -832,11 +843,19 @@ def stale(f: dict, ts: float | None = None) -> bool:
     return not f["confirmed"] and not f["forgotten"] and (ts or opq.now()) - f["at"] > STALE_DAYS * 86400
 
 
+def with_marks(con, facts: list[dict]) -> list[dict]:
+    """The facts, each with what a newer one changed about it ("marks")."""
+    import opq_replace
+    m = opq_replace.marks(con, [f["id"] for f in facts])
+    return [{**f, "marks": m.get(f["id"], [])} for f in facts]
+
+
 def fact_view(f: dict, ts: float | None = None) -> dict:
     return {"id": f["id"], "text": f["text"], "said": f["said"], "actor": f["actor"], "by": actor_label(f["actor"]), "at": f["at"],
             "day": day(f["at"]), "task": f["task_id"], "source": {"kind": f["source_kind"], "ref": f["source_ref"],
             "label": source_label(f["source_kind"], f["source_ref"]), "url": source_url(f["source_kind"], f["source_ref"])},
-            "confirmed": bool(f["confirmed"]), "unconfirmed": unconfirmed(f), "stale": stale(f, ts), "forgotten": bool(f["forgotten"])}
+            "confirmed": bool(f["confirmed"]), "unconfirmed": unconfirmed(f), "stale": stale(f, ts), "forgotten": bool(f["forgotten"]),
+            "replaced": f["forgotten"] == 2, "marks": f.get("marks") or []}
 
 
 def _links(con, pid) -> list[dict]:
@@ -912,7 +931,8 @@ def page_view(con, key) -> dict | None:
     tasks = _links(con, p["id"])
     v = {**{k: p[k] for k in ("id", "kind", "slug", "name", "aliases", "summary", "fields", "created_at", "updated_at", "created_by")},
          "now": {"line": p["now_line"], "at": p["now_at"], "day": day(p["now_at"]), "by": actor_label(p["now_by"])} if p["now_line"] else None,
-         "facts": [fact_view(f, ts) for f in facts],
+         "facts": [fact_view(f, ts) for f in with_marks(con, facts)],
+         "replaced": con.execute("SELECT count(*) FROM kb_facts WHERE page_id=? AND forgotten=2", (p["id"],)).fetchone()[0],
          "forgotten": con.execute("SELECT count(*) FROM kb_facts WHERE page_id=? AND forgotten=1", (p["id"],)).fetchone()[0],
          "tasks": [{"id": t["id"], "title": t["title"] or "", "status": t["status"] or "?", "how": t["how"]} for t in tasks],
          "related": related(con, p), "first_seen": day(p["created_at"])}
@@ -1057,7 +1077,8 @@ def _fact_line(f: dict) -> str:
         bits.append(f"{STALE_DAYS}+ days old")
     said = f' The operator: "{_cut(f["said"], 160)}"' if f["said"] else ""
     text = f["text"] if not said or f["text"].endswith((".", "!", "?", "…")) else f["text"] + "."
-    return f"  - {text}{said} ({', '.join(b for b in bits if b)})"
+    changed = f" [{'; '.join(f['marks'])}]" if f.get("marks") else ""
+    return f"  - {text}{said} ({', '.join(b for b in bits if b)}){changed}"
 
 
 def brief_block(con, t, picked: list | None = None) -> str:
@@ -1117,7 +1138,7 @@ def brief_block(con, t, picked: list | None = None) -> str:
             fs = chosen[p["id"]]
             still = sum(1 + len(chosen[q["id"]]) for q in ps[ps.index(p) + 1:])
             dl = dl[: max(0, room - len(fs) - still)]
-        fl = [_fact_line(f) for f in fs[: max(0, min(3 if picked is None else len(fs), room - len(dl)))]]
+        fl = [_fact_line(f) for f in with_marks(con, fs)[: max(0, min(3 if picked is None else len(fs), room - len(dl)))]]
         for d in decs:
             used.add(("d", d["said"]))
         for f in fs[:len(fl)]:
@@ -1162,7 +1183,8 @@ def export_dir(con, folder) -> int:
                 for f in v["facts"]:
                     src = f["source"]["url"] or f["source"]["ref"] or f["source"]["label"]
                     md.append(f"- {f['day']} · {f['text']}" + (f" — the operator: “{f['said']}”" if f["said"] else "")
-                              + f" ({f['by']}" + (f", {src}" if src else "") + (", not confirmed" if f["unconfirmed"] else "") + ")")
+                              + f" ({f['by']}" + (f", {src}" if src else "") + (", not confirmed" if f["unconfirmed"] else "") + ")"
+                              + (f" [{'; '.join(f['marks'])}]" if f["marks"] else ""))
                 md.append("")
             if v["tasks"]:
                 md += ["## Tasks", ""] + [f"- #{t['id']} {t['title']} ({t['status']})" for t in v["tasks"]] + [""]

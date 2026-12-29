@@ -261,6 +261,8 @@ DEFAULTS = {
     "MONITOR_EXPLAIN_MODEL": "haiku",
     # The small model that chooses which saved facts go in a task's brief (opq_recall); off = the newest on the pages it names.
     "KB_PICK_MODEL": "haiku",
+    # The model that says which older facts a new one makes out of date (opq_replace), hourly when there are new ones; off = never.
+    "KB_REPLACE_MODEL": "sonnet",
     "MONITOR_MAX_PER_TICK": "4",
     "HOME_FIRST": "phone",
 }
@@ -685,6 +687,8 @@ def db() -> sqlite3.Connection:
     if "answered_at" not in have:  # #109, once: a queue that already has answered looks goes on from the last one
         con.execute(SEED_ANSWERED_AT)
     con.executescript(KB)
+    import opq_replace  # which facts a newer one made out of date
+    opq_replace.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
@@ -3124,6 +3128,13 @@ def front_pending(con) -> list:
             if text != m["text"]:
                 con.execute("UPDATE messages SET text=? WHERE id=?", (text, m["id"]))
                 m = {**dict(m), "text": text}
+        if m["kind"] == "kb-ask":  # two facts that disagree: worded now, and dropped once settled
+            import opq_replace
+            text = opq_replace.question(con, m["ref"])
+            if not text:
+                con.execute("UPDATE messages SET delivered_at=?, via='not said: settled already' WHERE id=?", (now(), m["id"]))
+                continue
+            m = {**dict(m), "text": text}
         want = FRONT_STATE.get(m["kind"] or "")
         if want and m["task_id"] and m["task_status"] not in want:
             con.execute("UPDATE messages SET delivered_at=?, via=? WHERE id=?", (now(), f"not said: #{m['task_id']} moved on", m["id"]))

@@ -295,6 +295,7 @@
     row.append(
       h("div.tx", h("span.ft", { dir: "auto" }, V.mdInline(f.text)),
         f.said ? h("span.said", { dir: "auto" }, `“${f.said}”, you said`) : null,
+        (f.marks || []).map(m => h("span.fm.people-mark", { dir: "auto" }, m.charAt(0).toUpperCase() + m.slice(1))),
         h("span.fm", from.length ? [/^from /i.test(src.label || "") ? "" : "from ", ...from.flatMap((x, i) => i ? [", ", x] : [x]), `, ${f.day}`] : f.day,
           f.by && f.by !== "the operator" ? ` · by ${f.by}` : "")),
       h("div.actions", right), err);
@@ -324,6 +325,7 @@
       if (v.now) out.push(h("p.people-now", h("span.k", v.kind === "project" ? "State" : "Now"), h("span", V.mdInline(v.now.line)), h("span.fm", `${v.now.by}, ${v.now.day}`)));
       out.push(sec("What Varys knows", v.facts.length || null, h("div.people-facts",
         v.facts.length ? v.facts.map(f => factRow(f, again)) : empty("Nothing yet. Sessions add what they learn, or tell Varys in the chat."),
+        v.replaced ? h("p.people-note", `${v.replaced} ${plural(v.replaced, "fact", "facts")} replaced by a newer one, hidden. To bring one back, tell Varys.`) : null,
         v.forgotten ? h("p.people-note", `${v.forgotten} forgotten ${plural(v.forgotten, "fact is", "facts are")} hidden.`) : null)));
     }
     const tasks = v.tasks || [];
