@@ -119,6 +119,23 @@ check("labelled again, theirs still stands", points(shed)[0]["label"] == "new re
 check("a label for one the model couldn't do", q("learn", "point", str(two), "wrong", "The handle fell off")[0] == 0 and backs(shed)[1]["state"] == "labelled" and points(shed)[-1]["set_by"] == "operator", points(shed))
 check("q learn lists them", "handle fell off" in q("learn")[1].lower() and "new request" in q("learn")[1])
 
+# from before this: the event log's 300 characters, the rest from the conversation
+old = task("Old one", status="done", report="The newest report")
+cv = T / "c.jsonl"
+one, two_ = "The logo is upside down. " + "y" * 400, "Now add a footer"
+cv.write_text("".join(json.dumps({"type": "user", "message": {"content": c}}) + "\n" for c in (
+    f"Review of your work: {one}\n\nFix that, then finish with q done again.", [{"type": "text", "text": f"The operator sent this back from Done?: {two_}\n\nDo that, then finish with q done again."}])))
+for k, tx in (("worker-started", ""), ("step", '{"title": "Drew the logo", "why": "as asked"}'), ("done-check", "Logo done"), ("redo", one[:300]), ("redo", "and twice"), ("worker-resumed", ""), ("done-check", "Logo turned"), ("redo", two_)):
+    opq.event(con, old, k, tx, "operator")
+    con.execute("UPDATE events SET at=at+? WHERE id=(SELECT max(id) FROM events)", (-90000 + 100 * con.execute("SELECT count(*) FROM events WHERE task_id=?", (old,)).fetchone()[0],))
+n = con.execute("SELECT count(*) FROM sendbacks").fetchone()[0]
+st = learn.past(con, lambda c, t: [str(cv)] if t == old else [])
+b = backs(old)
+check("past send-backs, in full, once a trip", len(b) == 2 and b[0]["text"].startswith(one) and "and twice" in b[0]["text"] and b[1]["text"] == two_, (st, b))
+check("with what the worker had done by then, not the newest report", "Drew the logo" in b[0]["report"] and "Logo turned" not in b[0]["report"] and "Logo turned" in b[1]["report"], b)
+check("the ones kept already aren't kept twice, nor on a second run", con.execute("SELECT count(*) FROM sendbacks").fetchone()[0] == n + 2 and learn.past(con, lambda c, t: [])["kept"] == 0)
+con.execute("DELETE FROM sendbacks WHERE task_id=?", (old,))
+
 # the tick, and the switch
 started = []
 t3 = task("Third")

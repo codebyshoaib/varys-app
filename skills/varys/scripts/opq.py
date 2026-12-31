@@ -270,7 +270,7 @@ DEFAULTS = {
     "RETRO_MODEL": "sonnet",
     # Learning from mistakes (opq_learn): on = every send-back is kept and labelled by this model; off = none of it.
     "LEARN": "on",
-    "LEARN_MODEL": "haiku",
+    "LEARN_MODEL": "sonnet",
     "MONITOR_MAX_PER_TICK": "4",
     "HOME_FIRST": "phone",
 }

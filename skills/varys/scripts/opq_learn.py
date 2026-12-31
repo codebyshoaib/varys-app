@@ -85,6 +85,63 @@ def record(con, t, text: str, who: str | None = None):
         return None
 
 
+_BACK = re.compile(r"(?:Review of your work: |The operator sent this back from Done\?: )(.*?)\n\n(?:Fix|Do) that, then finish with q done again\.", re.S)
+
+
+def _full_words(files: list[str]) -> list[str]:
+    """Every send-back's whole text in a task's conversations."""
+    out = []
+    for f in files:
+        try:
+            lines = [ln for ln in open(f, errors="replace") if "then finish with q done again." in ln]
+        except OSError:
+            continue
+        for ln in lines:
+            try:
+                c = json.loads(ln)["message"]["content"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            t = c if isinstance(c, str) else "\n".join(x.get("text") or "" for x in c if isinstance(x, dict)) if isinstance(c, list) else ""
+            out += [m.strip() for m in _BACK.findall(t)]
+    return out
+
+
+def past(con, files=None) -> dict:
+    """The send-backs from before this, once each: {kept, cut (only the event's first 300 characters are left)}."""
+    import opq_act
+    import opq_retro
+    st, words = {"kept": 0, "cut": 0}, {}
+    for e in con.execute("SELECT e.* FROM events e JOIN tasks t ON t.id=e.task_id WHERE e.kind='redo' AND trim(COALESCE(e.text,''))!='' ORDER BY e.at, e.id").fetchall():
+        tid = e["task_id"]
+        near = con.execute("SELECT * FROM sendbacks WHERE task_id=? AND abs(at-?)<5", (tid, e["at"])).fetchone()
+        if near:
+            continue
+        if tid not in words:
+            words[tid] = _full_words((files or opq_retro.transcripts)(con, tid))
+        text = e["text"].strip()
+        full = next((w for w in words[tid] if _flat(w).startswith(_flat(text))), None)
+        st["cut"] += full is None and len(e["text"]) >= 300
+        text = full or text
+        same = con.execute("SELECT id, text FROM sendbacks WHERE task_id=? AND at<? AND NOT EXISTS (SELECT 1 FROM events w WHERE w.task_id=? AND w.kind IN "
+                           "('worker-started','worker-resumed') AND w.at>=sendbacks.at AND w.at<=?) ORDER BY at DESC LIMIT 1", (tid, e["at"], tid, e["at"])).fetchone()
+        if same:
+            if text not in same["text"]:
+                con.execute("UPDATE sendbacks SET text=text||?, state='waiting', tries=0, next_at=0 WHERE id=?", ("\n\n" + text, same["id"]))
+            continue
+        since = con.execute("SELECT max(at) FROM events WHERE task_id=? AND kind IN ('worker-started','worker-resumed') AND at<=?", (tid, e["at"])).fetchone()[0] or 0
+        report = []
+        for r in con.execute("SELECT kind, text FROM events WHERE task_id=? AND at>=? AND at<=? AND kind IN ('step','done-check') ORDER BY at, id", (tid, since, e["at"])):
+            try:
+                d = json.loads(r["text"]) if r["kind"] == "step" else None
+            except ValueError:
+                d = None
+            report.append(f"- {d.get('title')}: {d.get('why') or ''}" if isinstance(d, dict) else f"Finished: {r['text']}")
+        con.execute("INSERT INTO sendbacks(task_id, at, who, text, plan, report) VALUES (?,?,?,?,?,?)",
+                    (tid, e["at"], (e["actor"] or "operator").partition("#")[0], text, opq_act._plan_text(opq.get_task(con, tid))[:PLAN_MAX], "\n".join(report)[:REPORT_MAX]))
+        st["kept"] += 1
+    return st
+
+
 # ── labelled ──────────────────────────────────────────────────────────────────────────────────
 
 _ASK = """A worker (an unattended coding agent) finished a task and it was sent back with the words in <sent_back>. Split those words into the separate \
@@ -261,7 +318,7 @@ def tick(con, cfg: dict, start=None) -> list[str]:
 # ── q learn ───────────────────────────────────────────────────────────────────────────────────
 
 USE = ('use: q learn · q learn label <point> <missed|wrong|unclear|new request> [--said "<their words>"] · '
-       'q learn point <send-back> <label> "<what it was>" [--said "…"]')
+       'q learn point <send-back> <label> "<what it was>" [--said "…"] · q learn past (once: the send-backs from before this)')
 
 
 def show(con, limit: int = 20) -> str:
@@ -282,6 +339,9 @@ def cli(con, args: list[str], said: str | None = None) -> str:
         raise ValueError("only the operator decides here (Varys, on their word)")
     if act == "run" and len(args) == 1:
         return "\n".join(run_due(con)) or "nothing to label"
+    if act == "past" and len(args) == 1:
+        st = past(con)
+        return f"{st['kept']} send-back(s) from before this kept, {st['cut']} of them cut short"
     if role and not said:
         raise ValueError('quote the operator: --said "<their words>"')
     if act == "label" and len(args) >= 3:
