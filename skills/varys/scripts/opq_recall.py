@@ -130,18 +130,45 @@ def _claude(text: str, acct: str | None, cfg: dict, model: str) -> str:
     return r.stdout
 
 
-def pick(con, t, acct: str | None = None, run=None) -> list[int] | None:
-    """The facts for this task's brief, most useful first; None: use the old way (KB_PICK_MODEL=off, or no usable answer)."""
+LESSONS_MAX = 80          # lessons the model chooses from, those of the task's own projects first
+_LESSONS = """
+
+One more thing. <lessons> are mistakes made before, each with the tasks it fits. Name those that could well be made on THIS task, {n} at most, the likeliest \
+first; most tasks need few or none, and one about another kind of work never fits. Put them in the same line of JSON: {{"facts": [12, 7], "lessons": [3]}}
+
+<lessons>
+{lessons}
+</lessons>"""
+
+
+def parse_lessons(answer: str, allowed: set) -> list[int] | None:
+    m = re.search(r'"lessons"\s*:\s*(\[[\d,\s]*\])', answer or "")
+    return [i for i in dict.fromkeys(json.loads(m.group(1))) if i in allowed] if m else None
+
+
+def pick_both(con, t, acct: str | None = None, lessons: list[dict] | None = None, run=None) -> tuple[list[int] | None, list[int] | None]:
+    """(facts, lessons) for this task's brief in one question. Without lessons to choose from the question is the one for facts alone."""
     try:
         cfg = opq.config()
         model = cfg.get("KB_PICK_MODEL") or "haiku"
         if model == "off":
-            return None
+            return None, None
         facts = shortlist(con, t)
-        if not facts:
-            return None
+        if not facts and not lessons:
+            return None, None
         import opq_kb
+        import opq_lesson
         text = prompt(t, opq_kb.with_marks(con, facts))
-        return parse(run(text) if run else _claude(text, acct, cfg, model), {f["id"] for f in facts})
+        if lessons:
+            some = sorted(lessons, key=lambda x: (x["wide"], -x["id"]))[:LESSONS_MAX]
+            text += _LESSONS.format(n=opq_lesson.BRIEF_MAX, lessons="\n".join(f"[{x['id']}] {x['text']} (fits: {x['fits']})" for x in some).replace("</lessons>", ""))
+        answer = run(text) if run else _claude(text, acct, cfg, model)
+        head = re.sub(r',\s*"lessons"\s*:\s*\[[\d,\s]*\]', "", answer or "")
+        return (parse(head, {f["id"] for f in facts}) if facts else None), (parse_lessons(answer, {x["id"] for x in lessons}) if lessons else None)
     except Exception:  # noqa: BLE001 — a brief is never held up by this
-        return None
+        return None, None
+
+
+def pick(con, t, acct: str | None = None, run=None) -> list[int] | None:
+    """The facts for this task's brief, most useful first; None: use the old way (KB_PICK_MODEL=off, or no usable answer)."""
+    return pick_both(con, t, acct, None, run)[0]

@@ -571,6 +571,7 @@
         } }, "Queue it");
         return h("li", h("span", line(x)), b);
       }))));
+      if ((c.checks || []).length) doc.push(h("div.task-docl", h("h4", "Checked, because it went wrong before"), h("ul.task-next", c.checks.map(x => h("li", h("span", line(`${x.text} ${x.answer}`)))))));
       if ((c.evidence || []).length) doc.push(h("div.task-docl", h("h4", "Evidence"), h("div.task-ev", c.evidence.map(e => (e.url && /^page:/.test(e.url)
         ? h("a.task-chip", { href: `#/task/${t.id}/files/${encodeURIComponent(e.url)}` }, e.label || e.url.slice(5)) : evChip(e))))));
     }

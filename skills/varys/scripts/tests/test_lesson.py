@@ -208,5 +208,127 @@ check("a point it wasn't asked about is dropped", bads == [], bads)
 check("no JSON is no answer", les.parse("sorry", {p}, set(), set()) is None)
 check("q lesson lists them", "lamp in the request" in q("lesson")[1])
 
+# in the brief
+import opq_recall  # noqa: E402
+con.execute("DELETE FROM lessons"); con.execute("DELETE FROM lesson_repeats"); con.execute("DELETE FROM lesson_used")
+
+
+def add(text, page=shed, scope="project", who="worker", wide=0, **kw):
+    kw = {"required": 0, "always": 0, "fits": "shed work", "live_at": opq.now(), **kw}
+    return con.execute("INSERT INTO lessons(text, fits, scope, page_id, audience, wide, state, required, always, at, live_at) VALUES (?,?,?,?,?,?,'live',?,?,?,?)",
+                       (text, kw["fits"], scope, page, who, wide, kw["required"], kw["always"], opq.now(), kw["live_at"])).lastrowid
+
+
+ids = [add(f"Lesson number {i}") for i in range(7)]
+roof = opq.get_task(con, later)
+b = les.brief_block(con, later, "worker", ids[:6])
+check("five at most, in the order picked", b.count("(lesson L") == 5 and f"L{ids[0]})" in b and f"L{ids[5]})" not in b, b)
+check("it says it is no approval", "never an approval" in b)
+check("what the brief carried is kept", [r[0] for r in con.execute("SELECT lesson_id FROM lesson_used WHERE task_id=? ORDER BY lesson_id", (later,))] == ids[:5])
+check("none that fits: no block", les.brief_block(con, later, "worker", []) == "" and les.brief_block(con, other, "worker", ids) == "")
+always = add("Always look up", always=1)
+check("one that always goes is there unpicked", "Always look up" in les.brief_block(con, later, "worker", []))
+con.execute("UPDATE tasks SET body='Paint the shed roof with the ladder' WHERE id=?", (later,))
+opq_kb.note(con, "Shed", "The ladder is in the shed loft")
+cfgd = opq.config
+opq.config = lambda *a: {**cfgd(), "KB_PICK_MODEL": "haiku"}
+asked = []
+fid = con.execute("SELECT id FROM kb_facts ORDER BY id DESC LIMIT 1").fetchone()[0]
+roof = opq.get_task(con, later)
+f0 = opq_recall.pick_both(con, roof, None, None, lambda p: asked.append(p) or f'{{"facts": [{fid}]}}')
+f1 = opq_recall.pick_both(con, roof, None, les.live(con, later), lambda p: asked.append(p) or f'{{"facts": [{fid}], "lessons": [{ids[2]}, 9999]}}')
+check("one question for both; unknown numbers are dropped", f0 == ([fid], None) and f1 == ([fid], [ids[2]]), (f0, f1))
+check("without lessons the question about facts is the one it was", "lessons" not in asked[0] and asked[1].startswith(asked[0]))
+check("an answer without lessons still gives the facts", opq_recall.pick_both(con, roof, None, les.live(con, later), lambda p: f'{{"facts": [{fid}]}}') == ([fid], None))
+opq.config = cfgd
+with open(f"{T}/config", "a") as fh:
+    fh.write("LEARN=off\n")
+check("switched off: no lessons in briefs", les.brief_block(con, later, "worker", ids) == "")
+Path(f"{T}/config").write_text(Path(f"{T}/config").read_text().replace("LEARN=off\n", ""))
+
+# made again: a check that must be answered
+job = task("Paint the shed floor", "running", shed)
+x = add("Paint two coats")
+les.brief_block(con, job, "worker", [x])
+s, (p,) = back(job, ("wrong", "One coat only"))
+les.repeat(con, x, p, job, "any painting")
+check("told and made again: a required check", row(x)["required"] == 1 and row(x)["fits"] == "shed work", row(x))
+y = add("Clean the brush")
+for n, want in ((1, 0), (2, 1)):
+    tt = task(f"Brush {n}", page=shed)
+    s, (p,) = back(tt, ("wrong", "Dirty brush"))
+    les.repeat(con, y, p, tt, "anything with a brush")
+    check(f"not told, time {n}: {'always there now' if want else 'fits more tasks'}", row(y)["required"] == 0 and row(y)["always"] == want and row(y)["fits"] == "anything with a brush", row(y))
+con.execute("UPDATE lessons SET always=0")
+b = les.brief_block(con, job, "worker", [x])
+check("the brief says how to answer it", "REQUIRED CHECK Paint two coats" in b and f'--check "L{x}:' in b, b)
+done_ = lambda *extra: q("done", str(job), "--outcome", "The floor is painted", *extra, role="worker", task=job)  # noqa: E731
+rc, out = done_()
+check("q done refuses without an answer", rc != 0 and f"L{x}" in out and opq.get_task(con, job)["status"] == "running", out)
+check("nor with a bare doesn't apply", done_("--check", f"L{x}: doesn't apply")[0] != 0)
+rc, out = done_("--check", f"L{x}: two coats, photo in floor.png", "--helped", f"L{x}", "--wrong", f"L{ids[1]}: the number is off")
+t_ = opq.get_task(con, job)
+check("with one it goes through, on the card and in the report", rc == 0 and t_["status"] == "done_check" and opq.done_check_card(con, t_)["checks"][0]["answer"] == "two coats, photo in floor.png" and "photo in floor.png" in t_["report"], (out, t_["report"]))
+check("doesn't apply, with why, is an answer", les.answers(con, job, [f"L{x}: doesn't apply, no paint in this job"]) != {})
+
+# set aside
+wrong_, wide_ = add("The number is odd"), add("Films are blue", scope="all", wide=1)
+fine = task("Shed mat", "done_check", shed)
+les.brief_block(con, fine, "worker", [wrong_, wide_])
+les.said(con, fine, [], {wrong_: "it is even", wide_: "they are green"}, {})
+les.tidy(con)
+check("called wrong counts for nothing before the task is approved", row(wrong_)["state"] == "live")
+opq.update(con, fine, status="done")
+les.tidy(con)
+check("then a project lesson goes, and a wider one asks", row(wrong_)["state"] == "retired" and "it is even" in row(wrong_)["why"] and row(wide_)["state"] == "live" and row(wide_)["ask"] == "retire", (row(wrong_), row(wide_)))
+les.no(con, wide_)
+les.tidy(con)
+check("no: it stays, and isn't asked again for the same", row(wide_)["ask"] == "" and row(wide_)["state"] == "live")
+bad_, sent = add("Doubtful"), task("Shed hook", "done_check", shed)
+les.brief_block(con, sent, "worker", [bad_])
+les.said(con, sent, [], {bad_: "no"}, {})
+back(sent, ("wrong", "x"))
+opq.update(con, sent, status="done")
+les.tidy(con)
+check("a worker whose work came back can't put one aside", row(bad_)["state"] == "live")
+old_ = add("Nobody needs this", live_at=opq.now() - 61 * 86400)
+les.tidy(con)
+check("60 days unused: set aside", row(old_)["state"] == "retired" and row(ids[0])["state"] == "live")
+s, (p,) = back(task("Shed z", page=shed), ("wrong", "z"))
+les.repeat(con, old_, p, job + 500)
+check("the mistake is back, and so is the lesson", row(old_)["state"] == "live")
+
+# for Varys
+g = add("Say where the result goes in the first line", who="godfather", fits="painting the shed for them")
+rc, out = q("add", "Painting the shed for them again", role="godfather")
+check("Varys hears its own lesson when it adds a task", rc == 0 and "where the result goes" in out, out)
+check("nobody else does", "where the result goes" not in q("add", "Painting the shed for them once more")[1])
+check("nor on a task it doesn't fit", "where the result goes" not in q("add", "Book a dentist", role="godfather")[1])
+
+# the look back knows the lessons
+import opq_retro  # noqa: E402
+con.execute("UPDATE lessons SET task_id=? WHERE id=?", (job, ids[0]))
+check("the look back is told what was learned", "Lesson number 0" in opq_retro.prompt(con, {"task_id": job, "why": "x"}, ("a", "b"), []) and "Lesson number" not in opq_retro.prompt(con, {"task_id": other, "why": "x"}, ("a", "b"), []))
+
+# the label test
+con.execute("DELETE FROM sendback_points"); con.execute("DELETE FROM sendbacks"); con.execute("DELETE FROM lesson_repeats"); opq.kv_set(con, "learn_passed", 0)
+many = [back(task(f"m{i}"), ("wrong", f"a{i}"), ("new request", f"b{i}")) for i in range(20)]
+for s, _ in many[:-1]:
+    learn.looked(con, s)
+check("not before every send-back was looked at", not learn.score(con)["passed"] and learn.score(con)["left"] == 1)
+learn.looked(con, many[-1][0])
+for s, pp in many[:5]:
+    learn.relabel(con, pp[1], "wrong")
+r = learn.score(con)
+check("below the mark: no", r["pct"] == 87.5 and not r["passed"] and "not passed" in learn.test(con), r)
+for s, pp in many[1:5]:
+    learn.relabel(con, pp[1], "new request")
+check("missed against wrong is no disagreement", learn.relabel(con, many[7][1][0], "missed") and learn.score(con)["pct"] == 97.5, learn.score(con))
+check("Varys can't run the test for them", q("learn", "test", role="godfather")[0] != 0)
+out = learn.test(con)
+check("passed: lessons may go live", les.passed(con) and "passed" in out, out)
+r = les.rate(con)
+check("the rate counts a task once", r["before"]["mistakes"] <= r["before"]["tasks"] and "trend" in les.rate_text(con), les.rate_text(con))
+
 print(f"lesson: {'all passed' if not fails else str(fails) + ' failed'}")
 sys.exit(1 if fails else 0)

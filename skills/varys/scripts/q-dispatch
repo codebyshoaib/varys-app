@@ -726,6 +726,19 @@ SEAT_NOTE = ("ON A ONE-YEAR-TOKEN SEAT: this session runs on @@ACCOUNT@@, which 
              "the environment (env, printenv) or an account folder's settings.json: they hold the token.\n")
 
 
+def may_learn(con, t, tpl_name: str) -> list[dict]:
+    """The lessons this task's session may be told; none when that can't be worked out."""
+    try:
+        import opq_kb
+        import opq_learn
+        import opq_lesson
+        opq_kb.link_task(con, t)  # a task the tick hasn't read yet
+        return opq_lesson.live(con, t["id"], "planner" if tpl_name.startswith("planner") else "worker") if opq_learn.on() else []
+    except Exception as e:  # noqa: BLE001 — a brief is never held up by a lesson
+        log(f"#{t['id']}: lessons: {type(e).__name__}: {e}")
+        return []
+
+
 def fill(tpl_name: str, t, con=None, acct: str | None = None) -> str:
     tpl = (opq.SKILL_DIR / "scripts" / tpl_name).read_text()
     seat = SEAT_NOTE.replace("@@ACCOUNT@@", acct) if acct and opq.is_token_account(acct) else ""
@@ -746,13 +759,23 @@ def fill(tpl_name: str, t, con=None, acct: str | None = None) -> str:
     try:  # #69: what the knowledge base holds on the people and projects this task names (≤ 25 lines; nothing if none)
         import opq_kb
         import opq_recall  # which facts fit this task, chosen by a small model; None: the newest on the pages it names
-        kb = opq_kb.brief_block(con or opq.db(), t, None if DRY else opq_recall.pick(con or opq.db(), t, acct))
+        facts, fit = None, None
+        if not DRY:
+            facts, fit = opq_recall.pick_both(con or opq.db(), t, acct, may_learn(con or opq.db(), t, tpl_name))
+        kb = opq_kb.brief_block(con or opq.db(), t, facts)
         if kb and not DRY:
             import opq_used
             opq_used.carried(con or opq.db(), t["id"], kb)
     except Exception as e:  # noqa: BLE001 — a brief is never held up by the KB
         log(f"#{t['id']}: kb block: {type(e).__name__}: {e}")
-        kb = ""
+        kb, fit = "", None
+    try:  # lessons from work that came back, five at most, outside the knowledge base's 25 lines
+        import opq_lesson
+        learned = opq_lesson.brief_block(con or opq.db(), t["id"], "planner" if tpl_name.startswith("planner") else "worker", fit, note=not DRY)
+    except Exception as e:  # noqa: BLE001 — nor by a lesson
+        log(f"#{t['id']}: lessons: {type(e).__name__}: {e}")
+        learned = ""
+    kb = "\n\n".join(x for x in (kb, learned) if x)
     tpl = tpl.replace("@@KB@@\n", kb + "\n\n" if kb else "").replace("@@KB@@", kb)
     return (tpl.replace("@@ID@@", str(t["id"])).replace("@@TITLE@@", t["title"])
             .replace("@@STAKE@@", t["stake"] or "?").replace("@@SIZE@@", t["size"] or "?")

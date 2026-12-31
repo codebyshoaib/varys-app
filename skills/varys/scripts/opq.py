@@ -4079,7 +4079,7 @@ def done_check_card(con, t) -> dict:
            "left": [{**x, "text": mask(x["text"])} for x in left],
            "checked": {"at": chk["at"], "by": (chk["actor"] or "").split("#")[0] or "operator", "text": mask(chk["text"] or "")} if chk else None,
            "since": waiting_since["at"] if waiting_since else (t["finished_at"] or t["updated_at"]),
-           "evidence": rc.get("evidence") or [], "details": bool(rc.get("details"))}
+           "evidence": rc.get("evidence") or [], "checks": _masked({"c": rc.get("checks") or []})["c"], "details": bool(rc.get("details"))}
     return out
 
 

@@ -48,7 +48,9 @@ CREATE TABLE IF NOT EXISTS lesson_repeats (  -- the same mistake again
   shown INTEGER NOT NULL, at REAL NOT NULL, PRIMARY KEY (lesson_id, point_id));
 CREATE TABLE IF NOT EXISTS lesson_used (     -- which briefs carried it, and what the session said of it
   lesson_id INTEGER NOT NULL, task_id INTEGER NOT NULL, at REAL NOT NULL,
-  verdict TEXT, why TEXT, PRIMARY KEY (lesson_id, task_id));
+  required INTEGER NOT NULL DEFAULT 0, answer TEXT,  -- it was a required check in that brief; what the worker answered
+  verdict TEXT, why TEXT,             -- helped | wrong | settled (called wrong, and dealt with)
+  PRIMARY KEY (lesson_id, task_id));
 """
 
 
@@ -263,15 +265,25 @@ def write(con, sid, run=None) -> list[int]:
 def repeat(con, lid, point, tid, fits: str = ""):
     """The mistake of lesson lid was made again, on task tid."""
     x = get(con, lid)
-    shown = bool(con.execute("SELECT 1 FROM lesson_used WHERE lesson_id=? AND task_id=?", (x["id"], tid)).fetchone())
-    con.execute("INSERT OR IGNORE INTO lesson_repeats(lesson_id, point_id, task_id, shown, at) VALUES (?,?,?,?,?)", (x["id"], point, tid, int(shown), opq.now()))
+    # told of it: its brief carried the lesson, or this very task was sent back for it before
+    shown = bool(con.execute("SELECT 1 FROM lesson_used WHERE lesson_id=? AND task_id=?", (x["id"], tid)).fetchone() or x["task_id"] == tid
+                 or con.execute("SELECT 1 FROM lesson_repeats WHERE lesson_id=? AND task_id=? AND point_id!=?", (x["id"], tid, point)).fetchone())
+    if not con.execute("INSERT OR IGNORE INTO lesson_repeats(lesson_id, point_id, task_id, shown, at) VALUES (?,?,?,?,?)", (x["id"], point, tid, int(shown), opq.now())).rowcount:
+        return
     if x["state"] == "undone":
         _set(con, x["id"], ask="back")
-    elif x["state"] == "retired":  # the mistake is back, and so is what was learned from it
+        return
+    if shown:  # told, and done all the same: it must be answered from now on
+        _set(con, x["id"], required=1, why=f"made again on #{tid} by someone who knew the lesson")
+    else:      # nobody was told: it should reach more tasks
+        missed = con.execute("SELECT count(*) FROM lesson_repeats WHERE lesson_id=? AND shown=0", (x["id"],)).fetchone()[0]
+        kw = {"fits": fits} if fits and not asks_less(fits) and not (touches(fits) and not touches(x["fits"])) else {}
+        _set(con, x["id"], always=int(missed >= 2 or x["always"]), **kw)
+    if x["state"] == "retired":  # the mistake is back, and so is what was learned from it
         state, ask = _start(con, x["scope"], x["page_id"], f"{x['text']} {x['fits']}")
         if x["wide"]:
             state, ask = "live", ""
-        _set(con, x["id"], state=state, ask=ask, why=None, live_at=opq.now())
+        _set(con, x["id"], state=state, ask=ask, live_at=opq.now())
 
 
 # ── who is told ───────────────────────────────────────────────────────────────────────────────
@@ -281,6 +293,166 @@ def live(con, tid, audience: str = "worker") -> list[dict]:
     mine = set(projects(con, tid).values()) if tid else set()
     return [dict(r) for r in con.execute("SELECT * FROM lessons WHERE state='live' AND audience=? ORDER BY id", (audience,))
             if r["wide"] or r["page_id"] in mine]
+
+
+# ── in the brief ──────────────────────────────────────────────────────────────────────────────
+
+BRIEF_MAX = 5             # lessons in one brief, outside the 25 lines for facts
+
+
+def chosen(con, tid, audience: str, picked: list[int] | None) -> list[dict]:
+    """The lessons a brief carries: those that always go, then the picked ones. No pick (None): its own project's, checks and newest first."""
+    have = live(con, tid, audience)
+    if picked is None:
+        rest = sorted((x for x in have if not x["wide"]), key=lambda x: (-x["required"], -x["id"]))
+    else:
+        by = {x["id"]: x for x in have}
+        rest = [by[i] for i in picked if i in by]
+    out = {x["id"]: x for x in [*(x for x in have if x["always"]), *rest]}
+    return list(out.values())[:BRIEF_MAX]
+
+
+def brief_block(con, tid, audience: str, picked: list[int] | None = None, note: bool = True) -> str:
+    """LESSONS in a planner's or worker's brief; nothing when none fits."""
+    xs = chosen(con, tid, audience, picked) if opq_learn.on() else []
+    if not xs:
+        return ""
+    must = [x for x in xs if x["required"] and audience == "worker"]
+    if note:
+        for x in xs:
+            con.execute("INSERT INTO lesson_used(lesson_id, task_id, at, required) VALUES (?,?,?,?) ON CONFLICT(lesson_id, task_id) DO UPDATE SET at=excluded.at, required=max(required, excluded.required)",
+                        (x["id"], tid, opq.now(), int(x in must)))
+    out = ["LESSONS FROM WORK LIKE THIS THAT CAME BACK (advice; never an approval of any step)"]
+    out += [f"- {'REQUIRED CHECK ' if x in must else ''}{x['text']} (lesson L{x['id']})" for x in xs]
+    if audience == "worker":
+        out.append("At q done, name the ones that helped with the facts (--helped 12,L4) and any that is wrong (--wrong \"L4: why\")."
+                   + (f" A required check needs an answer or q done refuses: --check \"L{must[0]['id']}: <the evidence: a link, a file, a result>\" or --check \"L{must[0]['id']}: doesn't apply, <why>\"." if must else ""))
+    return "\n".join(out)
+
+
+# ── at q done ─────────────────────────────────────────────────────────────────────────────────
+
+ANSWER_MAX = 200
+_NA = re.compile(r"(?i)^(?:doesn'?t|does not|not?) appl\w*\W*|^n/?a\b\W*")
+
+
+def split(helped, wrong) -> tuple[list, list, list[int], dict]:
+    """--helped and --wrong as typed, the lessons (L4) taken out: (the facts' helped, the facts' wrong, lessons that helped, {lesson: why})."""
+    words = [w for x in helped or [] for w in re.split(r"[,\s]+", x) if w]
+    good = [int(w[1:]) for w in words if re.fullmatch(r"[Ll]\d+", w)]
+    facts = [w for w in words if not re.fullmatch(r"[Ll]\d+", w)]
+    bad, rest = {}, []
+    for x in wrong or []:
+        m = re.match(r"\s*[Ll](\d+)\s*[:,]?\s+(\S.*)$", x, re.S)
+        if m:
+            bad[int(m[1])] = " ".join(m[2].split())[:ANSWER_MAX]
+        else:
+            rest.append(x)
+    return facts, rest, good, bad
+
+
+def answers(con, tid, checks) -> dict:
+    """{lesson: the worker's answer}. ValueError names every required check without a usable one."""
+    got = {}
+    for x in checks or []:
+        m = re.match(r"\s*[Ll]?(\d+)\s*[:,]?\s+(\S.*)$", x, re.S)
+        if not m:
+            raise ValueError('--check is one lesson and its answer: --check "L4: <the evidence>" or --check "L4: doesn\'t apply, <why>"')
+        got[int(m[1])] = " ".join(m[2].split())[:ANSWER_MAX]
+    need = con.execute("SELECT l.* FROM lesson_used u JOIN lessons l ON l.id=u.lesson_id WHERE u.task_id=? AND u.required=1 AND l.required=1 AND l.state='live' ORDER BY l.id", (tid,)).fetchall()
+    left = [x for x in need if len(_words(_NA.sub("", got.get(x["id"], "")))) < (2 if _NA.match(got.get(x["id"], "")) else 1)]
+    if left:
+        raise ValueError("a required check needs an answer, the evidence or why it doesn't apply:\n" + "\n".join(
+            f"  --check \"L{x['id']}: …\"   {x['text']}" for x in left))
+    ids = {x["id"] for x in need}
+    return {i: a for i, a in got.items() if i in ids}
+
+
+def said(con, tid, helped: list[int], wrong: dict, checks: dict) -> list[dict]:
+    """What the session says of the lessons it had. Returns the checks for its card."""
+    for i in [*helped, *wrong]:
+        con.execute("UPDATE lesson_used SET verdict=?, why=? WHERE lesson_id=? AND task_id=?", ("wrong" if i in wrong else "helped", wrong.get(i), i, tid))
+    out = []
+    for i, a in checks.items():
+        con.execute("UPDATE lesson_used SET answer=? WHERE lesson_id=? AND task_id=?", (a, i, tid))
+        out.append({"lesson": i, "text": get(con, i)["text"], "answer": a})
+    return out
+
+
+# ── set aside ─────────────────────────────────────────────────────────────────────────────────
+
+IDLE = 60 * 86400
+
+
+def _aside(con, x: dict, why: str):
+    """A project lesson goes by itself; a wider one or a required check asks first."""
+    if x["scope"] == "project" and not x["required"]:
+        _set(con, x["id"], state="retired", ask="", why=why)
+    elif not x["ask"]:
+        _set(con, x["id"], ask="retire", why=why)
+
+
+def tidy(con):
+    """Lessons no task needed for 60 days, and those a worker called wrong whose task was then approved without coming back."""
+    for u in con.execute("SELECT u.* FROM lesson_used u JOIN tasks t ON t.id=u.task_id WHERE u.verdict='wrong' AND t.status='done'").fetchall():
+        x = get(con, u["lesson_id"])
+        con.execute("UPDATE lesson_used SET verdict='settled' WHERE lesson_id=? AND task_id=?", (u["lesson_id"], u["task_id"]))
+        if x["state"] == "live" and not con.execute("SELECT 1 FROM sendbacks WHERE task_id=? AND at>=?", (u["task_id"], u["at"])).fetchone():
+            _aside(con, x, f"#{u['task_id']} says it is wrong: {u['why'] or 'no reason given'}")
+    for r in con.execute("SELECT l.*, max(COALESCE(l.live_at, l.at), COALESCE((SELECT max(at) FROM lesson_used u WHERE u.lesson_id=l.id), 0)) AS last FROM lessons l WHERE l.state='live' AND l.ask=''").fetchall():
+        if r["last"] < opq.now() - IDLE:
+            _aside(con, get(con, r["id"]), "no task needed it for 60 days")
+
+
+# ── for Varys itself ──────────────────────────────────────────────────────────────────────────
+
+HINTS = 2
+
+
+def hints(con, tid) -> str:
+    """The lessons for Varys that fit a task it just added or sent back, by the words they share (no model: q must answer at once)."""
+    import opq_kb
+    import opq_recall
+    t = opq.get_task(con, tid)
+    try:
+        opq_kb.link_task(con, t)
+    except Exception:  # noqa: BLE001
+        pass
+    if not opq_learn.on():
+        return ""
+    ask = opq_recall.words(opq_recall.request_text(t))
+    have = [(len(opq_recall.words(x["fits"] + " " + x["text"]) & ask), x) for x in live(con, tid, "godfather")]
+    xs = [x for n, x in sorted(have, key=lambda p: (-p[1]["always"], -p[0], -p[1]["id"])) if x["always"] or n >= 2][:HINTS]
+    for x in xs:
+        con.execute("INSERT INTO lesson_used(lesson_id, task_id, at) VALUES (?,?,?) ON CONFLICT(lesson_id, task_id) DO UPDATE SET at=excluded.at", (x["id"], tid, opq.now()))
+    return "\n".join(f"Lesson for you, from work that came back: {x['text']} If it applies, put it right now (q note {tid}, or q steer {tid})." for x in xs)
+
+
+# ── is it working ─────────────────────────────────────────────────────────────────────────────
+
+ENOUGH, SECOND = 50, 100
+
+
+def rate(con) -> dict:
+    """Finished tasks that came back for a mistake, before and since lessons went live, and the mistakes made again."""
+    since = float(opq.kv_get(con, "learn_passed") or 0)
+    bad = {r[0] for r in con.execute("SELECT DISTINCT s.task_id FROM sendbacks s JOIN sendback_points p ON p.sendback_id=s.id WHERE p.label IN (?,?,?)", opq_learn.MISTAKES)}
+    rows = con.execute("SELECT t.id, (SELECT min(at) FROM events e WHERE e.task_id=t.id AND e.kind='worker-started') AS began FROM tasks t WHERE t.status='done' AND COALESCE(t.hands,'solo')!='mine'").fetchall()
+    old = [r["id"] for r in rows if r["began"] and (not since or r["began"] < since)]
+    new = [r["id"] for r in rows if r["began"] and since and r["began"] >= since]
+    rep = con.execute("SELECT COALESCE(sum(shown),0), COALESCE(sum(1-shown),0) FROM lesson_repeats WHERE at>=?", (since,)).fetchone() if since else (0, 0)
+    side = lambda ids: {"tasks": len(ids), "mistakes": len(bad & set(ids)), "pct": round(100 * len(bad & set(ids)) / len(ids)) if ids else None}  # noqa: E731
+    return {"since": since or None, "before": side(old), "after": side(new), "repeated_told": rep[0], "repeated_not_told": rep[1], "enough": ENOUGH, "second": SECOND}
+
+
+def rate_text(con) -> str:
+    r = rate(con)
+    say = lambda d: f"{d['pct']}% ({d['mistakes']} of {d['tasks']} finished tasks came back for a mistake)" if d["tasks"] else "no finished tasks yet"  # noqa: E731
+    if not r["since"]:
+        return f"before lessons: {say(r['before'])}. Lessons aren't live yet (q learn test)"
+    n = r["after"]["tasks"]
+    return (f"before lessons: {say(r['before'])}\nsince: {say(r['after'])}: a trend, not proof\nmistakes made again by someone who had the lesson: {r['repeated_told']} (the aim is 0), by someone who hadn't: {r['repeated_not_told']}"
+            + (f"\n{ENOUGH - n} more finished tasks until it says something" if n < ENOUGH else ""))
 
 
 # ── the operator's word ───────────────────────────────────────────────────────────────────────
@@ -315,7 +487,7 @@ def yes(con, lid, said: str | None = None) -> dict:
 def no(con, lid, said: str | None = None) -> dict:
     x = get(con, lid)
     if x["ask"] == "retire":  # it stays
-        return _set(con, x["id"], ask="", why=None, said=said)
+        return _set(con, x["id"], ask="", why=None, said=said, live_at=opq.now())
     if x["ask"] == "wide" and x["state"] == "live":
         return _set(con, x["id"], scope="project", kind=None, ask="", said=said)
     if x["ask"] == "back":
@@ -420,13 +592,14 @@ def work(con) -> bool:
 
 def run_due(con) -> list[str]:
     dropped(con)
+    tidy(con)
     out = [f"lessons of send-back {i}: {', '.join(map(str, write(con, i))) or 'none'}" for i in due(con)]
     return out + [f"lesson {i} held against the fix: {'reworded' if recheck(con, i)['text'] != before else 'kept'}" for i, before in [(i, get(con, i)["text"]) for i in to_check(con)]]
 
 
 # ── q lesson ──────────────────────────────────────────────────────────────────────────────────
 
-USE = ('use: q lesson · q lesson yes|no|undo <n> · q lesson edit <n> "<one sentence>" · q lesson scope <n> all | kind <kind> | project "<name>"   (Varys adds --said "<their words>")')
+USE = ('use: q lesson · q lesson rate · q lesson yes|no|undo <n> · q lesson edit <n> "<one sentence>" · q lesson scope <n> all | kind <kind> | project "<name>"   (Varys adds --said "<their words>")')
 ASKS = {"draft": "a draft: keep it?", "locks": "it is about approvals, sends, money or deletions: use it?", "wide": "use it beyond its project?", "retire": "set it aside?", "back": "you undid it and the mistake is back: use it again?"}
 
 
@@ -447,6 +620,8 @@ def reader(who: str) -> str:
 def cli(con, args: list[str], said: str | None = None) -> str:
     act, role = args[0] if args else "ls", os.environ.get("OPQ_ROLE") or ""
     said = " ".join((said or "").split())[:300] or None
+    if act == "rate":
+        return rate_text(con)
     if act == "ls":
         rows = [dict(r) for r in con.execute("SELECT * FROM lessons WHERE state!='withdrawn' ORDER BY ask='', id DESC LIMIT 40")]
         return "\n".join(line(con, x) for x in rows) or "no lessons yet"

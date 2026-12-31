@@ -58,6 +58,8 @@ CREATE INDEX IF NOT EXISTS sendback_points_of ON sendback_points(sendback_id);
 
 def ensure(con):
     con.executescript(SCHEMA)
+    if "checked_at" not in {r["name"] for r in con.execute("PRAGMA table_info(sendbacks)")}:
+        con.execute("ALTER TABLE sendbacks ADD COLUMN checked_at REAL")  # the operator looked at its labels
 
 
 def on(cfg: dict | None = None) -> bool:
@@ -291,6 +293,54 @@ def add_point(con, sid, name: str, what: str, said: str | None = None) -> dict:
     return dict(con.execute("SELECT * FROM sendback_points WHERE id=?", (i,)).fetchone())
 
 
+# ── can the labels be trusted ─────────────────────────────────────────────────────────────────
+
+PASS, LEAST = 90, 30      # percent that must agree, over at least this many points
+
+
+def score(con) -> dict:
+    """The model's labels against the operator's, on the send-backs they checked: mistake or new request. A third (every third
+    send-back) is held out: the instructions are never tuned on it, and it has to pass by itself."""
+    out = {"all": [0, 0], "held": [0, 0], "wrong": [], "left": con.execute("SELECT count(*) FROM sendbacks WHERE checked_at IS NULL").fetchone()[0]}
+    for p in con.execute("SELECT p.*, s.task_id FROM sendback_points p JOIN sendbacks s ON s.id=p.sendback_id WHERE s.checked_at IS NOT NULL ORDER BY p.id"):
+        first = p["was"] if p["set_by"] == "operator" else p["label"]  # None: the operator added the point, the model missed it
+        ok = first is not None and (first in MISTAKES) == (p["label"] in MISTAKES)
+        for k in ["all"] + (["held"] if p["sendback_id"] % 3 == 0 else []):
+            out[k][0] += ok
+            out[k][1] += 1
+        if not ok:
+            out["wrong"].append({"point": p["id"], "task": p["task_id"], "model": first, "label": p["label"], "what": p["what"]})
+    pct = lambda k: round(100 * out[k][0] / out[k][1], 1) if out[k][1] else None  # noqa: E731
+    out["pct"], out["held_pct"] = pct("all"), pct("held")
+    out["passed"] = not out["left"] and out["all"][1] >= LEAST and (out["pct"] or 0) >= PASS and (out["held_pct"] or 0) >= PASS
+    return out
+
+
+def test(con) -> str:
+    """q learn test: the score, and lessons go live by themselves from the moment it passes."""
+    r = score(con)
+    lines = [f"mistake or new request: {r['pct']}% of {r['all'][1]} points agree with yours; held-out third: {r['held_pct']}% of {r['held'][1]} (both need {PASS}%)"]
+    lines += [f"  [{w['point']}] #{w['task']} the model said {w['model'] or 'nothing'}, you {w['label']}: {w['what']}" for w in r["wrong"]]
+    if r["left"]:
+        lines.append(f"{r['left']} send-back(s) still need your look (q learn ok <send-back>, or the People page)")
+    elif r["passed"] and not float(opq.kv_get(con, "learn_passed") or 0):
+        opq.kv_set(con, "learn_passed", opq.now())
+        opq.event(con, None, "lesson", f"the label test passed: {r['pct']}%, held out {r['held_pct']}%")
+    lines.append("passed: project lessons go live by themselves" if float(opq.kv_get(con, "learn_passed") or 0) else "not passed: every lesson waits for your yes")
+    return "\n".join(lines)
+
+
+def looked(con, sid) -> dict:
+    """The operator read this send-back's labels: what they didn't change is right."""
+    s = con.execute("SELECT * FROM sendbacks WHERE id=?", (int(sid),)).fetchone()
+    if not s:
+        raise ValueError(f"no send-back {sid} (q learn lists them)")
+    if s["state"] != "labelled":
+        raise ValueError(f"send-back {sid} has no labels yet: q learn point {sid} <label> \"<what it was>\"")
+    con.execute("UPDATE sendbacks SET checked_at=? WHERE id=?", (opq.now(), s["id"]))
+    return dict(s)
+
+
 # ── the tick ──────────────────────────────────────────────────────────────────────────────────
 
 def due(con) -> list[int]:
@@ -323,7 +373,7 @@ def tick(con, cfg: dict, start=None) -> list[str]:
 # ── q learn ───────────────────────────────────────────────────────────────────────────────────
 
 USE = ('use: q learn · q learn label <point> <missed|wrong|unclear|new request> [--said "<their words>"] · '
-       'q learn point <send-back> <label> "<what it was>" [--said "…"] · q learn past (once: the send-backs from before this)')
+       'q learn point <send-back> <label> "<what it was>" [--said "…"] · q learn ok <send-back>… (its labels are right) · q learn test · q learn past (once: the send-backs from before this)')
 
 
 def show(con, limit: int = 20) -> str:
@@ -347,6 +397,8 @@ def cli(con, args: list[str], said: str | None = None) -> str:
     if act == "past" and len(args) == 1:
         st = past(con)
         return f"{st['kept']} send-back(s) from before this kept, {st['cut']} of them cut short"
+    if act == "test" and len(args) == 1 and not role:
+        return test(con)
     if role and not said:
         raise ValueError('quote the operator: --said "<their words>"')
     if act == "label" and len(args) >= 3:
@@ -354,6 +406,8 @@ def cli(con, args: list[str], said: str | None = None) -> str:
     elif act == "point" and len(args) >= 4:
         two = args[2] == "new" and args[3] == "request"
         p = add_point(con, args[1], "new request" if two else args[2], " ".join(args[4 if two else 3:]), said)
+    elif act == "ok" and len(args) >= 2:
+        return "looked at: " + ", ".join(str(looked(con, i)["id"]) for i in args[1:])
     else:
         raise ValueError(USE)
     return f"[{p['id']}] {p['label']}: {p['what']}"

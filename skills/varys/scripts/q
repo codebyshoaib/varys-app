@@ -324,8 +324,22 @@ def cmd_add(a, con):
     if after and a.hands != "mine" and not go:  # (an approved one's starts() says so already)
         hint = f"waits until {' and '.join(f'#{i}' for i in after)} {'stops' if len(after) == 1 else 'have stopped'}; then " + hint
     print(f"#{cur.lastrowid} queued{where} ({opq.prio_label(prio)}) — {hint}")
+    lesson_hint(con, cur.lastrowid)
     if a.now:
         kick()
+
+
+def lesson_hint(con, tid):
+    """What Varys got wrong before on work like this (opq_lesson.hints). Only for Varys."""
+    if os.environ.get("OPQ_ROLE") != "godfather":
+        return
+    try:
+        import opq_lesson
+        said = opq_lesson.hints(con, tid)
+    except Exception:  # noqa: BLE001 — a hint never stops an add
+        return
+    if said:
+        print(said)
 
 
 def starts(con, tid) -> str:
@@ -2114,6 +2128,9 @@ def cmd_done(a, con):
         raise SystemExit(f"q done: {left}")
     import opq_used
     try:
+        import opq_lesson
+        checks = opq_lesson.answers(con, tid, a.check)
+        a.helped, a.wrong, l_helped, l_wrong = opq_lesson.split(a.helped, a.wrong)
         used = opq_used.parse(con, a.helped, a.wrong)
     except ValueError as e:
         raise SystemExit(f"q done: {e}")
@@ -2134,6 +2151,10 @@ def cmd_done(a, con):
         details = "\n".join([card["outcome"]] + [f"- {x}" for x in card.get("changed", [])]
                             + [f"Worth knowing: {x}" for x in card.get("note", [])] + [f"Next: {x}" for x in card.get("next", [])]
                             + ([f"Evidence: {' · '.join(e['label'] or e.get('url', '') for e in card['evidence'])}"] if card.get("evidence") else []))
+    checked = opq_lesson.said(con, tid, l_helped, l_wrong, checks)
+    if checked:
+        card["checks"] = checked
+        details += "\n\nRequired checks:\n" + "\n".join(f"- L{c['lesson']} {c['text']} → {c['answer']}" for c in checked)
     if a.live:
         opq.update(con, tid, live=a.live)
     opq.set_card(con, tid, "report", card)
@@ -2645,6 +2666,7 @@ def cmd_redo(a, con):
     opq_learn.record(con, t, text)
     resume(con, t["id"], f"Review of your work: {text}\n\nFix that, then finish with q done again.{opq_vet.sent_back(con, t['id'])}", "redo", text)
     print(f"#{t['id']} sent back; {starts(con, t['id'])}")
+    lesson_hint(con, t["id"])
 
 
 def refuse_done_role(cmd: str):
@@ -3501,7 +3523,7 @@ def main():
     s = sub.add_parser("done"); s.add_argument("id", nargs="?"); s.add_argument("--report"); s.add_argument("--report-file")
     s.add_argument("--live")  # #43; kept for one release (#134: --where)
     s.add_argument("--outcome"); s.add_argument("--details-file")  # #134: the report card
-    for k in ("where", "changed", "note", "next", "evidence", "helped", "wrong"):  # the last two: of the facts in the brief (opq_used)
+    for k in ("where", "changed", "note", "next", "evidence", "helped", "wrong", "check"):  # the last two: of the facts in the brief (opq_used)
         s.add_argument(f"--{k}", action="append")
     for name in ("park", "need"):
         s = sub.add_parser(name); s.add_argument("id", nargs="?"); s.add_argument("text", nargs="*")

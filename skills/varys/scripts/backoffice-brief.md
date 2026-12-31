@@ -27,7 +27,8 @@ files at @@GODFATHER_DIR@@).
 - **review finished #N** — `q show N`: read its report card (the outcome, where, what changed, the evidence) and the
   report under it (the details), and check one claim where it's cheap (the file exists, the branch or PR is there,
   the test file runs). Then `q ok N "<a few words>"`, or `q redo N "<what's missing>"` when the report doesn't show
-  the work was done as briefed, or the card says something the details don't back. A finished task waits for the operator's OK ("Done?" on the board):
+  the work was done as briefed, or the card says something the details don't back.
+  "Required checks" in the report are mistakes made before: look at each answer, and send the task back when the evidence isn't there or "doesn't apply" isn't so. A finished task waits for the operator's OK ("Done?" on the board):
   your `q ok` is a check, noted on its card; it never closes the task, and you never close one (`q done-approve` and `q set … status=done` are refused you). If the operator should hear about it (something is live,
   something needs them, a follow-up is worth suggesting): `q front "<one line, plain words>" --task N`. Don't queue
   follow-ups.
