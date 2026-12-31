@@ -692,7 +692,7 @@ def notebook_words(gf: Path, adopt: bool):
 
 def data_folder(a: dict, adopt: bool):
     gf = opq.GODFATHER_DIR
-    step(f"Varys's folder {tilde(gf)}: CLAUDE.md (the package's), NOTEBOOK.md and OPERATOR.md (yours: written "
+    step(f"Varys's folder {tilde(gf)}: CLAUDE.md and guide/ (the package's), NOTEBOOK.md and OPERATOR.md (yours: written "
          "once, never again), and its session settings (snapshot and \"for you\" hooks, status line)")
     persona_text = opq.TALK_LINES["block"]  # the manner and the language live in the generated block (#59)
     accts = parse_accounts(a["ACCOUNTS"])
@@ -716,6 +716,14 @@ def data_folder(a: dict, adopt: bool):
     opq.BACKOFFICE_DIR.mkdir(parents=True, exist_ok=True)  # #62: the back office's folder (the tick writes its brief)
     opq.STATE_DIR.mkdir(parents=True, exist_ok=True)
     (gf / "CLAUDE.md").write_text(render((HERE / "varys-CLAUDE.md").read_text(), values))
+    guide = gf / "guide"  # what CLAUDE.md points to and Varys reads when it needs it: the package's too
+    guide.mkdir(exist_ok=True)
+    fresh = {p.name: render(p.read_text(), values) for p in sorted((HERE / "varys-guide").glob("*.md"))}
+    for p in guide.glob("*.md"):
+        if p.name not in fresh:
+            p.unlink()
+    for name, text in fresh.items():
+        (guide / name).write_text(text)
     created = False
     for name, tpl in (("NOTEBOOK.md", "varys-NOTEBOOK.md"), ("OPERATOR.md", "varys-OPERATOR.md")):
         if not (gf / name).exists() and not adopt:

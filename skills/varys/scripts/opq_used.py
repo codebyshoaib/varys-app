@@ -25,7 +25,7 @@ WHY_MAX = 160
 SCHEMA = """CREATE TABLE IF NOT EXISTS kb_used (
   fact_id INTEGER NOT NULL, task_id INTEGER NOT NULL,  -- task 0: the operator brought it back
   at REAL NOT NULL, said_at REAL,  -- when a brief carried it; when its session spoke of what helped
-  verdict TEXT,                    -- helped | wrong | settled (it was called wrong, and the operator confirmed it)
+  verdict TEXT,                    -- helped | wrong | settled (called wrong, and the operator confirmed it) | checked (opq_vet.recheck_old: no use of it)
   why TEXT, PRIMARY KEY (fact_id, task_id))"""
 _SHOWN = re.compile(r"\(fact (\d+), ")
 
@@ -115,7 +115,7 @@ def idle(con, ts: float | None = None) -> list[dict]:
         return []
     rows = con.execute(
         "SELECT f.*, p.name AS page, count(u.fact_id) AS carried, sum(u.said_at IS NOT NULL) AS spoken, sum(u.verdict='helped') AS helped "
-        "FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id LEFT JOIN kb_used u ON u.fact_id=f.id "
+        "FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id LEFT JOIN kb_used u ON u.fact_id=f.id AND u.verdict IS NOT 'checked' "
         "WHERE f.forgotten=0 AND f.held IS NULL AND f.at<? AND p.archived=0 AND p.kind IN ('person','project') GROUP BY f.id ORDER BY f.at", (ts - MONTH,))
     return [f for f in map(dict, rows) if not opq_replace._theirs(f) and not f["helped"] and (not f["carried"] or (f["spoken"] or 0) >= SPOKEN)]
 

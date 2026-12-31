@@ -146,5 +146,26 @@ check("the same words from another task wait on that one", note("The garden shed
 kb.note(con, "Garden shed", "The garden shed is three metres wide", who="operator")
 check("from the operator: permanent", row(f7)["held"] is None)
 
+# facts from before all this, on a task that was sent back: one recheck
+import opq_used  # noqa: E402
+import opq_vet as vet  # noqa: E402
+old = task("Oil the garden gate")
+o1, o2, o3 = note("The garden gate is oiled with olive oil", old), note("The garden gate has two hinges", old), note("The garden gate stays shut at night", old)
+q("kb", "confirm", str(o3))
+con.execute("INSERT INTO events(task_id, at, kind, actor, text) VALUES (?,?,'redo','operator','not olive oil: use grease')", (old, opq.now() + 1))
+opq.update(con, old, status="done")
+o4 = note("The garden gate was greased", old)
+con.execute("UPDATE kb_facts SET at=? WHERE id=?", (opq.now() + 5, o4))
+check("only the session's own from before it came back", [f["id"] for f in vet.old_facts(con).get(old, [])] == [o1, o2], vet.old_facts(con))
+asked = []
+r = vet.recheck_old(con, run=lambda text: asked.append(text) or "no idea")
+check("no usable answer: nothing marked, asked again next time", r["failed"] >= 2 and not r["wrong"] and old in vet.old_facts(con), r)
+r = vet.recheck_old(con, run=lambda text: '{"wrong": [{"fact": %d, "why": "grease, not olive oil"}, {"fact": %d, "why": "x"}]}' % (o1, o4))
+check("it read the words it came back with", any("not olive oil: use grease" in t for t in asked))
+check("the wrong one is marked, only one it was asked about, and still there", [w[0] for w in r["wrong"]] == [o1] and row(o1)["forgotten"] == 0
+      and "grease, not olive oil" in str(opq_used.marks(con, [o1])), r)
+check("once is enough", old not in vet.old_facts(con) and vet.recheck_old(con, run=lambda t: 1 / 0)["facts"] == 0)
+check("not a session's to start", q("kb", "recheck-old", role="worker")[0] != 0)
+
 print(f"kb_vet: {'all passed' if not fails else str(fails) + ' failed'}")
 sys.exit(1 if fails else 0)

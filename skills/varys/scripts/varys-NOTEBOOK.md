@@ -9,7 +9,7 @@ Varys's durable memory, loaded at every start, resume and compaction. Keep it un
 - [ ] First run: walk the operator through what I am and get their yes to unattended work (CLAUDE.md, "First run").
 
 ## In flight
-(What I'm in the middle of with the operator, right now. Update the moment it changes.)
+(What I'm in the middle of with the operator, right now: 15 entries at most, a line or two each. Update the moment it changes; `q inflight close <n>` moves what is over to NOTEBOOK-ARCHIVE.md.)
 
 ## The operator
 - @@NAME@@. Refer to them as "the operator" (they/them) unless they ask otherwise. How I talk to them: OPERATOR.md.

@@ -999,7 +999,7 @@ def cmd_mon(a, con):
 
 KB_ACTS = ("show", "search", "people", "projects", "decisions", "add", "note", "now", "forget", "confirm", "unforget", "unlink",
            "merge", "import", "export", "tidy", "check-new", "keep", "fix", "drop",
-           "apart", "idle", "archive")
+           "apart", "idle", "archive", "recheck-old")
 
 
 def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
@@ -1051,6 +1051,8 @@ def cmd_kb(a, con):
     if (act in ("forget", "confirm", "unforget", "unlink", "merge", "apart", "archive") and role in kb.KEEPERS
             or act in ("forget", "confirm", "unforget", "unlink", "archive") and role == "backoffice"):  # #62's back office may merge (the tidy)
         raise SystemExit(f"q kb {act}: only the operator decides that (Varys, on their word); add what you know with q kb note")
+    if act == "recheck-old" and role not in ("", "godfather"):
+        raise SystemExit("q kb recheck-old: only the operator runs that (Varys, on their word)")
     if act == "check-new" and (role in ("worker", "planner", "publisher", "backoffice") or a.all and role == "schedule"):
         raise SystemExit("q kb check-new: the hourly schedule does that; only the operator goes through every fact (Varys, on their word)")
     try:
@@ -1199,6 +1201,14 @@ def cmd_kb(a, con):
                 raise SystemExit("q kb export <folder>")
             n = kb.export_dir(con, args[0])
             print(f"wrote {n} page(s) and index.md to {args[0]} (a copy: the queue stays the truth)")
+            return
+        if act == "recheck-old":  # once: sessions' facts written before their task was sent back (opq_vet)
+            import opq_vet
+            r = opq_vet.recheck_old(con)
+            for f, t, text, why in r["wrong"]:
+                print(f"  [{f}] #{t}: {opq._cut(text, 160)}\n      wrong: {why}")
+            print(f"looked at {r['facts']} fact(s): {len(r['wrong'])} wrong now, marked where they are shown"
+                  + (f"; {r['failed']} without a usable answer (run it again)" if r["failed"] else "") + ". Forget one: q kb forget <n>; still right: q kb confirm <n>")
             return
         if act == "check-new":
             import opq_replace
@@ -3418,6 +3428,7 @@ def main():
     s.add_argument("--alias", action="append"); s.add_argument("--about"); s.add_argument("--said"); s.add_argument("--source")
     s.add_argument("--task"); s.add_argument("--allow-contact", dest="allow_contact", action="store_true")
     s.add_argument("--all", action="store_true"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("inflight"); s.add_argument("args", nargs="*")  # NOTEBOOK.md's In flight, kept short (opq_inflight)
     s = sub.add_parser("retro"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # looks back at finished tasks (opq_retro)
     s = sub.add_parser("rules"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # the rules card in every brief
     s = sub.add_parser("doc"); s.add_argument("args", nargs="*")  # #91: the document library
@@ -3551,6 +3562,9 @@ def main():
         return
     if a.cmd == "gate":
         return cmd_gate(a)
+    if a.cmd == "inflight":
+        import opq_inflight
+        return opq_inflight.cli(a.args)
     if a.cmd == "retro":
         return cmd_retro(a, con)
     if a.cmd == "rules":

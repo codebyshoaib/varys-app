@@ -124,6 +124,8 @@ check("settings: its hand-written OPERATOR.md makes it 'own', technical: never a
       [ln for ln in added if ln.split("=", 1)[0] in ("PRESET", "REGISTER")], ["PRESET=own", "REGISTER=technical"])
 check("settings: TARGET_AWAY (set) kept as it was", "TARGET_AWAY=main=2,second=3" in conf_after and conf_after.count("TARGET_AWAY=") == 1, True)
 check("CLAUDE.md is the package's now", "First run" in (gf / "CLAUDE.md").read_text(), True)
+guides = {p.name: p.read_text() for p in (gf / "guide").glob("*.md")}
+check("… with the guides it points to, filled in", ("google.md" in guides, any("@@" in t for t in guides.values())), (True, False))
 check("q points into the package", "varys-app/app/current/" in os.readlink(HOME / ".local/share/varys-app/bin/q"), True)
 check("rc-new points into the package", "varys-app/app/current/" in os.readlink(HOME / ".local/share/varys-app/bin/rc-new"), True)
 for acct in (".claude", ".claude2"):

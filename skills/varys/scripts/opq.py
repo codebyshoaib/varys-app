@@ -6801,6 +6801,11 @@ SETTINGS = [
        note="New sessions only.", fields=[_fe("BACKOFFICE_EFFORT", "back office effort")]),
     _r("publisher_effort", "queue", "Publisher effort", "How hard the publisher thinks.", ["PUBLISHER_EFFORT"],
        note="New sessions only.", fields=[_fe("PUBLISHER_EFFORT", "publisher effort")]),
+    _r("retro", "queue", "Looking back", "After a finished task, a session may read how the work went and suggest one fix; you decide. Tasks "
+       "that were sent back or stopped go first, then one in N of the others. 0 a day: off.", ["RETRO_PER_DAY", "RETRO_SAMPLE", "RETRO_MODEL"],
+       fields=[_fn("RETRO_PER_DAY", 0, 20, 1, "a day", pre="at most", label="look backs a day"),
+               _fn("RETRO_SAMPLE", 0, 50, 1, "smooth ones", pre="one in", label="look backs: one in how many smooth tasks"),
+               _fm("RETRO_MODEL", "model", "look back model")]),
     _r("godfather_model", "queue", "Varys's model", "The model of Varys's own session.", ["GODFATHER_MODEL"],
        note="Takes effect the next time Varys starts.", fields=[_fm("GODFATHER_MODEL", label="Varys's model")]),
     _r("publisher", "queue", "Publisher", "The small session that publishes pages for the other accounts; it closes after an idle while.",

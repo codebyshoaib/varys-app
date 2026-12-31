@@ -14,6 +14,7 @@ and sends Varys ONE `[queue] heartbeat: N for you to act on: …` line (q-dispat
 operator's items. #337 adds a fifth, (e) covered needs: open steps of ANY kind (production and sends included, never
 money or credentials) whose card, brief, notes, plan or an OPERATOR.md scoped exception carries the operator's own words
 approving that step. They come as `covered: approve` lines at once, desk or away, on-hours or off, idle queue or not.
+A sixth, (g): its own notebook has too much In flight (opq_inflight).
 What Varys may do is its OPERATOR.md's to say, so the tick only points: it never approves,
 answers, releases or starts anything. Each item is named once, then again only after ACT_AGAIN_H hours if it still
 stands, so a rule that says "not this" isn't asked about every few minutes.
@@ -25,6 +26,7 @@ import re
 from pathlib import Path
 
 import opq
+import opq_inflight
 
 ACT_AGAIN_H = 3          # hours before an item still standing is named again
 ACT_AGAIN_COVERED_H = 0.5  # a covered step still open is named again after this: it is not left for hours
@@ -512,7 +514,7 @@ def signals(con, cfg, tick) -> list[dict]:
     out = []
     for f in (lambda: covered_needs(con), lambda: needs_for_godfather(con, cfg), lambda: parked_kept_stopping(con),
               lambda: sandbox_waiters(con, cfg, tick or {}), lambda: held_by_hours(con, tick or {}),
-              lambda: backoffice_monitors(con)):
+              lambda: backoffice_monitors(con), opq_inflight.signal):
         out += f()
     covered = {i["key"][2:] for i in out if i["kind"] == "e"}
     return [i for i in out if not (i["kind"] == "a" and i["key"][2:] in covered)]
@@ -546,6 +548,7 @@ def line(items, total: int) -> str:
                "(`q mon show N`, `q mon item <n> open`) and do what the monitor's own `about` says (a task: `q mon item <n> task`; a line "
                "for the operator only if the about says so or it needs their word: `q front`); then `q mon item <n> dismiss` or `q mon seen N` "
                "so it isn't named again." if any(i["kind"] == "f" for i in items) else "")
+            + (" Your NOTEBOOK.md: tidying it needs no rule, do it now." if any(i["kind"] == "g" for i in items) else "")
             + " This is for YOU, not the operator's list: check each other item against OPERATOR.md and do only what its rules allow "
               "(approve/decline the need, q answer a park once you've looked at the session, q now a task). "
               "Nothing allowed: say nothing and do nothing; it won't come again for a few hours.")
