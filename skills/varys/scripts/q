@@ -175,7 +175,8 @@ starts) run these. Stages: inbox → planning → plan_ready (waits for the oper
   q worktrees [ls] | plan [--with <folder>] | apply <list> [--skip <folder>] | log | restore <n>
                                  finished tasks' git worktrees (#52, opq_worktrees), no model: what would go, a numbered list for
                                  the operator to approve, carrying it out (their step), what went and how to bring it back.
-                                 WORKTREE_CLEAN on: an hour after a task is approved as done, and a daily check
+                                 WORKTREE_CLEAN on: within ten minutes of the merge, and a daily check (#102). A repo with no
+                                 remote: q done leaves a "Merge into main?" card (q approve N merges, q decline N keeps the branch)
   q say "text" [--source s]      a message for Varys (the Slack watcher uses it: --source slack is the operator,
                                  so it comes at the next pause; anything else with their next message)
   q say --task N "text"          (#64) the operator's words about task N (the dashboard's task box): on its timeline
@@ -2138,12 +2139,15 @@ def cmd_done(a, con):
     opq.set_card(con, tid, "report", card)
     if a.helped or a.wrong:
         opq_used.said(con, tid, *used)
+    import opq_merge  # #102: in a repo with no remote, commits main doesn't hold ask "Merge into main?"
+    asked = opq_merge.ask(con, t)
     open_needs = con.execute("SELECT * FROM needs WHERE task_id=? AND status='open'", (tid,)).fetchall()
     if open_needs:
         reason = "Waiting on the operator to approve:\n" + "\n".join(f"- {n['category']}: {n['action']}" for n in open_needs)
         opq.update(con, tid, status="parked", report=details, park_reason=reason, finished_at=opq.now(), reviewed=0)
         opq.event(con, tid, "parked", f"done except {len(open_needs)} operator-only step(s)")
-        print(f"#{tid} parked: the work is done except {len(open_needs)} step(s) the operator must approve. Stop here.")
+        print(f"#{tid} parked: the work is done except {len(open_needs)} step(s) the operator must approve"
+              + (", the merge of your branch among them (never merge it yourself)" if asked else "") + ". Stop here.")
     else:
         if opq.done_approval():  # #374: finished is not done until the operator says so
             opq.update(con, tid, status="done_check", report=details, finished_at=opq.now(), reviewed=0, resume_prompt=None,
@@ -2422,6 +2426,18 @@ def approve_edit(con, n, note):
     print(f"need {n['id']} approved: edit {num}, this one edit only; {starts(con, t['id'])}")
 
 
+def approve_merge(con, n, note):
+    """#102: "Merge into main?", yes: merged here and now with no session; only a merge that can't be made goes back to the worker."""
+    import opq_merge
+    said, prompt = opq_merge.approve(con, n, note)
+    tid = n["task_id"]
+    if prompt:
+        resume(con, tid, prompt, "approved", said)
+        return print(f"#{tid}: {said}; {starts(con, tid)}")
+    print(f"#{tid}: {said}")
+    kick()
+
+
 def go_on(con, t, prompt, note, kind):
     """A parked task goes on after an answer to one of its sheet edits; what else it waits for still waits, and it is told so."""
     left = con.execute("SELECT ask FROM needs WHERE task_id=? AND status='open' ORDER BY id", (t["id"],)).fetchall()
@@ -2443,6 +2459,8 @@ def approve_need(a, con):
     n, note = need_args(a, "approve")
     if n["category"] == "sheet-edit" and n["task_id"] is not None:
         return approve_edit(con, n, note)
+    if n["category"] == "merge" and opq.get_card(n).get("merge"):
+        return approve_merge(con, n, note)
     if n["task_id"] is not None:
         raise SystemExit(f"q approve: need {n['id']} belongs to #{n['task_id']}; approve it with q approve {n['task_id']} "
                          "(that resumes the task to do it)")
@@ -2490,6 +2508,10 @@ def decline_need(a, con):
                 "SELECT 1 FROM needs WHERE task_id=? AND status='open'", (t["id"],)).fetchone():
             go_on(con, t, f"The operator said no to edit {opq.get_card(n).get('sheet_edit')} of a Google Sheet. Don't write it, and don't ask for it again.\n", note, "declined")
             return print(f"need {n['id']} closed; {starts(con, t['id'])}")
+    if n["category"] == "merge" and opq.get_card(n).get("merge"):  # #102: Keep the branch
+        import opq_merge
+        opq_merge.settle(con, {"id": n["task_id"]})
+        return print(f"#{n['task_id']}: {opq_merge.declined(con, n)}")
     print(f"need {n['id']} closed" + (f" ({note})" if note else "") + (f"; #{n['task_id']} stays as it is" if n["task_id"] else ""))
 
 
@@ -2515,6 +2537,15 @@ def cmd_approve(a, con):
     if edits and len(edits) < len(needs):
         needs = [n for n in needs if n["category"] != "sheet-edit"]
         print("Not approved, each needs its own yes: " + ", ".join(f"edit {opq.get_card(n).get('sheet_edit')} (need {n['id']})" for n in edits))
+    merges = [n for n in needs if n["category"] == "merge" and opq.get_card(n).get("merge")]  # #102: nor to a merge among them
+    if len(merges) == len(needs) == 1:
+        return approve_merge(con, merges[0], note)
+    if merges and len(merges) == len(needs):
+        raise SystemExit(f"q approve: {len(merges)} merges wait on #{t['id']}; approve them one at a time: "
+                         + " · ".join(f"q approve --need {n['id']} ({opq.get_card(n)['merge'].get('branch')})" for n in merges))
+    if merges:
+        needs = [n for n in needs if n not in merges]
+        print("Not approved, each needs its own yes: " + ", ".join(f"{n['ask']} (need {n['id']})" for n in merges))
     sheet_yes(con, needs)
     for n in needs:
         con.execute("UPDATE needs SET status='approved', decided_at=? WHERE id=?", (opq.now(), n["id"]))

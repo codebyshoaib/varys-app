@@ -4599,7 +4599,7 @@ NEED_KINDS = ("question", "plan", "production", "data", "delete", "credential", 
 RISKS = ("none", "low", "contained", "wide")
 RISK_RANK = {"wide": 3, "contained": 2, "low": 1, "none": 0}
 CATEGORY_KIND = {"production": "production", "send": "send", "delete": "delete", "credentials": "credential",
-                 "credential": "credential", "money": "payment", "payment": "payment", "machine": "machine", "data": "data", "sheet-edit": "data"}
+                 "credential": "credential", "money": "payment", "payment": "payment", "machine": "machine", "data": "data", "sheet-edit": "data", "merge": "merge"}
 NEED_PRIMARY = {"question": "Answer…", "plan": "Approve", "send": "Send", "share": "Share", "to-do": "Done"}
 NEED_GROUP = {"question": 0, "send": 2, "share": 2, "to-do": 3}  # the rest (production, plans …) are 1
 ASK_WORDS = 10
@@ -4687,13 +4687,15 @@ def credential_cards(con, cfg: dict | None = None, usage_by_acct: dict | None = 
 
 
 def need_row(n) -> dict:
-    """One need as a row of its own: a loose one, or a task's sheet edit (#51)."""
+    """One need as a row of its own: a loose one, a task's sheet edit (#51), or a merge beside its other steps (#102)."""
+    c = get_card(n)
     return {"key": f"n{n['id']}", "task": None, "need": n["id"], "title": n["session"] or "a session", "status": "open",
             "prio": 2, "updated_at": n["created_at"], "kind": need_kind(n),
             "ask": n["ask"] or ask_line(n["action"]), "risk": n["risk"] if n["risk"] in RISK_RANK else None,
             "meta": [f"from {n['session'] or 'a session'}"], "primary": {"label": get_card(n).get("yes_label") or "Approve", "action": "need-approve"},
             "steps": 1, "touches": n["touches"], "yes_does": n["yes_does"], "undo": n["undo"],
-            "preview": [n["preview"]] if n["preview"] else [], "cards": [need_card(n)], "text": f"{n['category']}: {n['action']}"}
+            "preview": [n["preview"]] if n["preview"] else [], "cards": [need_card(n)],
+            "text": f"{n['action']}\n\n{mask(c.get('details') or '')}".strip() if c.get("merge") else f"{n['category']}: {n['action']}"}
 
 
 def needs_view(con) -> dict:
@@ -4728,16 +4730,21 @@ def needs_view(con) -> dict:
         ns = open_needs.get(t["id"], [])
         edits = [n for n in ns if n["category"] == "sheet-edit"]  # #51: each its own row and its own yes, never the task's Approve
         ns = [n for n in ns if n["category"] != "sheet-edit"]
-        rows += [{**need_row(n), "title": t["title"], "ws": base["ws"], "prio": base["prio"], "meta": [f"for #{t['id']}"]} for n in edits]
+        reason = (t["park_reason"] or "").strip()
+        if reason.startswith("Waiting on the operator to approve:"):
+            reason = ""
+        merges = [n for n in ns if n["category"] == "merge"]  # #102: the task's own row when it waits for nothing else
+        merge_why = {n["id"]: mask(f"{t['title']}. {n['action']}") for n in merges}
+        if len(ns) > 1 or reason:
+            edits, ns = edits + merges, [n for n in ns if n not in merges]
+        rows += [{**need_row(n), "title": t["title"], "ws": base["ws"], "prio": base["prio"], "meta": [f"for #{t['id']}"],
+                  **({"card": {"why": merge_why[n["id"]]}} if n["id"] in merge_why else {})} for n in edits]
         mine = [n for n in ns if not scratch_cleanup(n)]
         scratch = [n for n in ns if scratch_cleanup(n)]
         if scratch:
             cleanup += len(scratch)
             kept_items.append({"task": t["id"], "title": t["title"], "why": "scratch cleanup", "n": len(scratch),
                                "text": "\n".join(f"{n['category']}: {n['action']}" for n in scratch)})
-        reason = (t["park_reason"] or "").strip()
-        if reason.startswith("Waiting on the operator to approve:"):
-            reason = ""
         if edits and not ns and not reason:
             continue
         question = bool(reason) or not ns
@@ -4773,7 +4780,8 @@ def needs_view(con) -> dict:
                      "primary": {"label": (len(mine) == 1 and get_card(head).get("yes_label")) or NEED_PRIMARY.get(kind, "Approve"), "action": "approve"}, "steps": len(mine),
                      "touches": pick("touches"), "yes_does": pick("yes_does"), "undo": pick("undo"),
                      "preview": list(dict.fromkeys(n["preview"] for n in mine if n["preview"])),
-                     "cards": [need_card(n) for n in mine], "text": steps_text})
+                     "cards": [need_card(n) for n in mine], "text": steps_text,
+                     **({"card": {"why": merge_why[head["id"]]}} if head["id"] in merge_why else {})})
     rows += [need_row(n) for n in open_needs.get(None, [])]
     rows.sort(key=lambda r: (r["prio"], NEED_GROUP.get(r["kind"], 1), -RISK_RANK.get(r["risk"], -1), r["updated_at"] or 0))
     week = now() - 7 * 86400
@@ -4788,7 +4796,7 @@ def needs_view(con) -> dict:
     for g in list(groups.values())[:20]:
         kept_items.append({**g, "text": "\n".join(g["text"][:10])})
     low = [r["task"] if r["task"] else f"n{r['need']}" for r in rows
-           if r["kind"] not in ("question", "plan", "to-do") and r["risk"] in ("none", "low")]
+           if r["kind"] not in ("question", "plan", "to-do", "merge") and r["risk"] in ("none", "low")]
     try:
         creds = credential_cards(con)
     except Exception:  # noqa: BLE001 — a credential read never takes Needs you down
