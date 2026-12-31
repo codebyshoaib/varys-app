@@ -113,6 +113,7 @@ def main():
       "--note", "Logs can't split errors by region yet",
       "--next", "Retire the old feedback watcher", "--evidence", "unit 41/41", "--evidence", "!browser 28/29, same as main",
       "--evidence", "scrub clean", "--evidence", "page:home-mockups", "--evidence", "https://github.com/example/app/pull/4851",
+      "--checked", "today vs after, desk: both mockups open side by side", "--proof", str(page / "shot.png"),
       "--details-file", str(rep), task=6)
     # 7, 8 · before #134: written straight into the queue, as the old commands did
     con.execute("UPDATE tasks SET status='parked', park_reason=?, finished_at=strftime('%s','now') WHERE id=7", (LONG[:900],))
