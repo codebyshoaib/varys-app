@@ -99,8 +99,9 @@ SPEC = {
     "need": ({**{f"--{k}": "v" for k in ("ask", "evidence", "category", "kind", "risk", "touches", "yes", "preview", "undo",
                                          "after", "to", "draft", "can", "goes-in", "what", "cmd", "replaces")},
               "--details-file": "f"}, "id_text"),
-    "done": ({**{f"--{k}": "v" for k in ("report", "live", "outcome", "where", "changed", "note", "next", "evidence")},
-              "--report-file": "f", "--details-file": "f"}, "id"),
+    "done": ({**{f"--{k}": "v" for k in ("report", "live", "outcome", "where", "changed", "note", "next", "evidence",
+                                         "helped", "wrong", "checked", "no-look")},
+              "--report-file": "f", "--details-file": "f", "--proof": "f"}, "id"),
     "page": ({"--title": "v", "--name": "v"}, "file"),
     "artifact": ({"--title": "v", "--icon": "v"}, "file"),
     "kb": ({"--alias": "v", "--about": "v", "--said": "v", "--source": "v"}, "kb"),
@@ -413,7 +414,10 @@ def _assignment(con, x, name: str, ws: str | None) -> dict:
     resuming = bool(x["resume_prompt"] and x["session"])
     session = qd.launch_name(x)
     model = x["model"] or cfg["WORKER_MODEL"]
-    text = x["resume_prompt"] if resuming else qd.fill("worker-brief.md", x, con, None)
+    import opq_late
+    late, mark = opq_late.with_message(con, x, fresh=not resuming)  # notes and plan changes it hasn't read
+    text = (x["resume_prompt"] if resuming else qd.fill("worker-brief.md", x, con, None)) + late
+    opq_late.read(con, x["id"], mark)
     first = (x["run_started_at"] or x["started_at"]) if resuming else None
     opq.update(con, x["id"], status="running", session=session, session_account=None, started_at=opq.now(),
                attempts=x["attempts"] + 1, nudged_at=None, resume_prompt=None, carry_on=None, poked_at=None, hold=None,

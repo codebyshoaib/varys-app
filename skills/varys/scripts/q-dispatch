@@ -895,8 +895,15 @@ def launch(con, cfg, t, acct) -> bool:
             merged = opq_worktrees.merged_note(con, t) if resuming else ""
         except Exception as e:  # noqa: BLE001 — the worker can still make its own
             log(f"#{t['id']} worktrees: {type(e).__name__}: {e}")
-    cmd += (["--resume", name, "--prompt", prompt_arg(t, role, t["resume_prompt"] + merged)] if resuming
-            else ["--prompt", prompt_arg(t, role, brief)])
+    late, mark = "", None
+    if not planner:
+        try:  # notes and plan changes it hasn't read: q note alone reaches no worker
+            import opq_late
+            late, mark = opq_late.with_message(con, t, fresh=not resuming)
+        except Exception as e:  # noqa: BLE001 — a start is never held up by this; q done looks again
+            log(f"#{t['id']} late notes: {type(e).__name__}: {e}")
+    cmd += (["--resume", name, "--prompt", prompt_arg(t, role, t["resume_prompt"] + merged + late)] if resuming
+            else ["--prompt", prompt_arg(t, role, brief + late)])
     if planner and not DRY:
         (opq.DATA_DIR / "plans").mkdir(parents=True, exist_ok=True)
     r = rc(cmd, acct, env)
@@ -936,6 +943,8 @@ def launch(con, cfg, t, acct) -> bool:
                    poked_at=None, hold=None, now_flag=0, progress=None if not resuming else t["progress"],
                    run_started_at=first or opq.now(),
                    started_now=1 if (t["now_flag"] or (resuming and t["started_now"])) else 0)
+        if mark is not None:
+            opq_late.read(con, t["id"], mark)
         opq.kv_set(con, f"launchfails:{t['id']}", 0)
         opq.kv_set(con, f"nudges:{t['id']}", 0)   # #263: a resume starts with no nudges used up
         opq.kv_set(con, f"wait:{t['id']}", "")

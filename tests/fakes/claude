@@ -268,7 +268,10 @@ def session(argv: list[str]) -> int:
             else:
                 q("step", task, "Used the answer", "--why", prompt.strip().splitlines()[-1][:60] if prompt.strip() else "resumed")
                 q("kb", "now", "Demo project", "The stand-in worker finished the demo")  # #69 (a no-op without the page)
-                q("done", task, "--outcome", "The stand-in worker finished after the answer",
+                proof = Path.home() / f"proof-{task}.txt"  # its own look at the finished thing (opq_looked)
+                proof.write_text("the report, as opened\n")
+                q("done", task, "--checked", "The word from the answer: it is in the report", "--proof", str(proof),
+                  "--outcome", "The stand-in worker finished after the answer",
                   "--report", f"The stand-in worker finished after the answer: {prompt.strip()[:120]!r}.")
                 say("assistant", "Done.")
         elif role == "backoffice":

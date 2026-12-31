@@ -221,6 +221,8 @@ starts) run these. Stages: inbox → planning → plan_ready (waits for the oper
   q done [<id>] --outcome "<what is true now, 15 words>" [--where <stage>]… [--changed "<15>"]… (3)
          [--note "<worth knowing, 15>"]… (3) [--next "<a follow-up task, 10>"]… (3) [--evidence "<6 words, or a link>"]…
          (6) [--details-file f | --report "…" | --report-file f]   the report card (--live, older, still works)
+         a worker whose task has a page adds [--checked "<what was asked>: <what you saw>"]… (8) [--proof <file>]… (6),
+         or --no-look "<why>" (opq_looked)
 """
 from __future__ import annotations
 
@@ -296,6 +298,13 @@ def cmd_add(a, con):
         p = con.execute("SELECT status FROM tasks WHERE id=?", (i,)).fetchone()
         if not p or p["status"] in ("done_check", "done", "dropped"):
             raise SystemExit(f"q add: --after #{i}: " + ("there is no such task" if not p else f"it is already {p['status']}"))
+    goes = " ".join((getattr(a, "goes", None) or "").split())  # (a monitor's "Make a task" comes without it)
+    if goes:
+        text += f"\n\nWhere it goes: {goes}"
+    elif (a.go or a.ready) and os.environ.get("OPQ_ROLE") == "godfather" and a.hands != "mine":  # no planner will ask
+        raise SystemExit("q add --go: say where the operator will use the result: --goes \"<the place and account: Overleaf, a Google Sheet on "
+                         "the work account, a Varys Canvas board, a page on the task, the repo>\" (or --goes \"nothing to open\"). "
+                         "Don't know? Ask them first")
     fields = dict(stake=a.stake, hands=a.hands, size=a.size, due=a.due, model=a.model,
                   dir=os.path.abspath(a.dir) if a.dir else None, account=a.account, workspace=ws["id"],
                   node=node_or_exit(con, a.node, "q add") if getattr(a, "node", None) else None)
@@ -2134,6 +2143,17 @@ def cmd_done(a, con):
         used = opq_used.parse(con, a.helped, a.wrong)
     except ValueError as e:
         raise SystemExit(f"q done: {e}")
+    look = {}
+    if (os.environ.get("OPQ_ROLE") or "") == "worker":
+        import opq_late
+        late = opq_late.before_done(con, t)
+        if late:
+            raise SystemExit(f"q done: {late}")
+        import opq_looked
+        try:
+            look = opq_looked.parse(con, tid, a.checked, a.proof, a.no_look)
+        except ValueError as e:
+            raise SystemExit(f"q done: {e}")
     report = Path(a.report_file).read_text() if a.report_file else (a.report or "")
     details = "\n\n".join(x for x in (report.strip(), details_text("done", a.details_file)) if x)
     if a.live and a.live not in opq.LIVE_WHERE:  # where the work is live (#43); kept for one release (#134: --where)
@@ -2151,6 +2171,12 @@ def cmd_done(a, con):
         details = "\n".join([card["outcome"]] + [f"- {x}" for x in card.get("changed", [])]
                             + [f"Worth knowing: {x}" for x in card.get("note", [])] + [f"Next: {x}" for x in card.get("next", [])]
                             + ([f"Evidence: {' · '.join(e['label'] or e.get('url', '') for e in card['evidence'])}"] if card.get("evidence") else []))
+    if look:
+        try:
+            details += "\n\n" + opq_looked.keep(con, tid, look)
+        except ValueError as e:
+            raise SystemExit(f"q done: --proof: {e}")
+        card["details"] = True
     checked = opq_lesson.said(con, tid, l_helped, l_wrong, checks)
     if checked:
         card["checks"] = checked
@@ -2754,7 +2780,11 @@ def cmd_drop(a, con):
 def cmd_note(a, con):
     t = opq.get_task(con, a.id)
     opq.event(con, t["id"], "note", " ".join(a.text))
-    print(f"#{t['id']} noted")
+    import opq_late
+    reads = opq.actor() in opq_late.ORDERS_FROM and t["hands"] != "mine"
+    print(f"#{t['id']} noted" + ("" if not reads else {
+        "running": f"; its worker reads it when it next resumes, or before it can finish. To tell it now: q steer {t['id']} \"…\"",
+        "ready": "; its worker reads it when it starts", "parked": "; its worker reads it when it resumes"}.get(t["status"], "")))
 
 
 def cmd_log(a, con):
@@ -3430,7 +3460,7 @@ def main():
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("add")
     s.add_argument("text", nargs="+")
-    for k in ("stake", "hands", "size", "due", "dir", "model", "account", "source", "priority", "workspace", "node"):
+    for k in ("stake", "hands", "size", "due", "dir", "model", "account", "source", "priority", "workspace", "node", "goes"):
         s.add_argument(f"--{k}")
     s.add_argument("--ready", action="store_true", help=argparse.SUPPRESS)  # old name for --go
     s.add_argument("--go", action="store_true")
@@ -3523,8 +3553,9 @@ def main():
     s = sub.add_parser("done"); s.add_argument("id", nargs="?"); s.add_argument("--report"); s.add_argument("--report-file")
     s.add_argument("--live")  # #43; kept for one release (#134: --where)
     s.add_argument("--outcome"); s.add_argument("--details-file")  # #134: the report card
-    for k in ("where", "changed", "note", "next", "evidence", "helped", "wrong", "check"):  # the last two: of the facts in the brief (opq_used)
+    for k in ("where", "changed", "note", "next", "evidence", "helped", "wrong", "check", "checked", "proof"):  # helped, wrong: of the facts in the brief (opq_used); the last two: opq_looked
         s.add_argument(f"--{k}", action="append")
+    s.add_argument("--no-look")
     for name in ("park", "need"):
         s = sub.add_parser(name); s.add_argument("id", nargs="?"); s.add_argument("text", nargs="*")
         s.add_argument("--ask"); s.add_argument("--details-file"); s.add_argument("--evidence", action="append")
