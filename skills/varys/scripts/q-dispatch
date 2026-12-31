@@ -1611,6 +1611,12 @@ def main():
         tend_publisher(con, cfg, level)
     except Exception as e:  # noqa: BLE001  never stops a tick
         log(f"publisher: {type(e).__name__}: {e}")
+    try:  # a look back at a finished task: one at a time, a few a day, never on a machine that is short
+        import opq_retro
+        for line in opq_retro.tick(con, cfg) if not (paused or DRY or level != "ok") else []:
+            log(line)
+    except Exception as e:  # noqa: BLE001  never stops a tick
+        log(f"retro: {type(e).__name__}: {e}")
     poke_godfather(con, gf, state, cfg)
     try:
         tend_backoffice(con, cfg, level)

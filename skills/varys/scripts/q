@@ -1242,6 +1242,46 @@ def cmd_kb(a, con):
         raise SystemExit(f"q kb {act}: {'refused: ' if isinstance(e, kb.Refused) else ''}{e}")
 
 
+def cmd_retro(a, con):
+    """q retro: what looks back at finished tasks found · yes <task> --said "<their words>" · no <task>. (run <task>: the tick's.)"""
+    import subprocess
+
+    import opq_retro
+    act, role = a.args[0] if a.args else "ls", os.environ.get("OPQ_ROLE") or ""
+    if act != "ls" and role not in ("", "godfather"):
+        raise SystemExit("q retro: only the operator decides on a suggestion (Varys, on their word)")
+    try:
+        if act == "run" and len(a.args) == 2:
+            print(opq_retro.look(con, a.args[1]))
+        elif act in ("yes", "no") and len(a.args) == 2:
+            if act == "yes" and role and not (a.said or "").strip():
+                raise ValueError('quote the operator\'s yes: --said "<their words>"')
+            tid = int(a.args[1].lstrip("#"))
+            text = opq_retro.answer(con, tid, act == "yes", " ".join((a.said or "").split())[:300])
+            if act == "no":
+                print(f"#{tid}: closed, nothing changes")
+                return
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "add", "-", "--workspace", str(opq.task_workspace(con, opq.get_task(con, tid))["name"])],
+                               input=text, capture_output=True, text=True)
+            if r.returncode != 0:
+                con.execute("UPDATE retros SET state='found' WHERE task_id=?", (tid,))
+                raise ValueError((r.stderr or r.stdout).strip())
+            m = re.match(r"#(\d+)", r.stdout)
+            con.execute("UPDATE retros SET new_task=? WHERE task_id=?", (int(m[1]) if m else None, tid))
+            print(r.stdout.strip())
+        elif act == "ls":
+            rows = con.execute("SELECT * FROM retros WHERE state!='passed' ORDER BY at DESC LIMIT 20").fetchall()
+            for r in rows:
+                f = json.loads(r["finding"]) if r["state"] in ("found", "yes", "no") else {}
+                print(f"#{r['task_id']} · {r['kind']} · {r['state']}" + (f" → #{r['new_task']}" if r["new_task"] else "")
+                      + (f"\n    {f['moment']}\n    fix: {f['fix']}" if f else f" ({r['finding']})" if r["finding"] else ""))
+            print("" if rows else "no looks back yet")
+        else:
+            raise ValueError('use: q retro · q retro yes <task> --said "<their words>" · q retro no <task>')
+    except ValueError as e:
+        raise SystemExit(f"q retro: {e}")
+
+
 def _doc_line(d: dict) -> str:
     st = {"waiting": "fetching", "failed": "failed"}.get(d["status"]) or (d["saved_day"] or "?")
     about = " · ".join([x["name"] for x in d["about"]] + [f"#{t}" for t in d["tasks"]]) or "—"
@@ -3378,6 +3418,7 @@ def main():
     s.add_argument("--alias", action="append"); s.add_argument("--about"); s.add_argument("--said"); s.add_argument("--source")
     s.add_argument("--task"); s.add_argument("--allow-contact", dest="allow_contact", action="store_true")
     s.add_argument("--all", action="store_true"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("retro"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # looks back at finished tasks (opq_retro)
     s = sub.add_parser("rules"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # the rules card in every brief
     s = sub.add_parser("doc"); s.add_argument("args", nargs="*")  # #91: the document library
     s.add_argument("--about", action="append"); s.add_argument("--by"); s.add_argument("--task"); s.add_argument("--title")
@@ -3510,6 +3551,8 @@ def main():
         return
     if a.cmd == "gate":
         return cmd_gate(a)
+    if a.cmd == "retro":
+        return cmd_retro(a, con)
     if a.cmd == "rules":
         import opq_rules
         return opq_rules.cli(con, a.args, a.said)

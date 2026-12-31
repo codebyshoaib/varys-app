@@ -263,6 +263,11 @@ DEFAULTS = {
     "KB_PICK_MODEL": "haiku",
     # The model that says which older facts a new one makes out of date (opq_replace), hourly when there are new ones; off = never.
     "KB_REPLACE_MODEL": "sonnet",
+    # A look back at finished tasks (opq_retro): how many a day at most (0 = off), one in how many of the tasks that went
+    # smoothly (0 = none of them), and the model.
+    "RETRO_PER_DAY": "3",
+    "RETRO_SAMPLE": "5",
+    "RETRO_MODEL": "sonnet",
     "MONITOR_MAX_PER_TICK": "4",
     "HOME_FIRST": "phone",
 }
@@ -693,6 +698,8 @@ def db() -> sqlite3.Connection:
     opq_vet.ensure(con)
     import opq_used  # which facts the briefs carried, and what helped
     opq_used.ensure(con)
+    import opq_retro  # looks back at finished tasks
+    opq_retro.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
@@ -3139,6 +3146,11 @@ def front_pending(con) -> list:
                 con.execute("UPDATE messages SET delivered_at=?, via='not said: settled already' WHERE id=?", (now(), m["id"]))
                 continue
             m = {**dict(m), "text": text}
+        if m["kind"] == "retro":  # a fix from a look back: dropped once it is answered
+            import opq_retro
+            if not opq_retro.line(con, m["ref"]):
+                con.execute("UPDATE messages SET delivered_at=?, via='not said: answered already' WHERE id=?", (now(), m["id"]))
+                continue
         want = FRONT_STATE.get(m["kind"] or "")
         if want and m["task_id"] and m["task_status"] not in want:
             con.execute("UPDATE messages SET delivered_at=?, via=? WHERE id=?", (now(), f"not said: #{m['task_id']} moved on", m["id"]))
