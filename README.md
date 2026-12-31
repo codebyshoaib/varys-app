@@ -190,6 +190,13 @@ tell your sessions about it with a line in your `CLAUDE.md`:
 `vcanvas` leaves private folders out of what it lists and exports. The
 [Canvas README](https://github.com/codebyshoaib/varys-canvas#private-folders) says what that does and doesn't protect.
 
+## Google
+
+Optional. With a Google sign-in of your own, Varys can read your mail, write drafts, and read, make and edit sheets. It
+never sends mail: you send the draft from Gmail. A sheet it didn't make changes only after your yes to that edit.
+[How to connect a personal Gmail](docs/google-personal-account.md), and
+[everything it can do](skills/varys/SKILL.md#connect-google-calendar-mail-drafts-sheets-45-51).
+
 ## Privacy
 
 **What stays on your computer.** The queue, plans, reports, notes, settings and transcripts are files in your home
@@ -206,8 +213,8 @@ has no server and no telemetry, and it doesn't check for updates.
 - **Voice.** On the desk, the chat's microphone uses Claude Code's dictation, so the sound goes to Anthropic. You can
   switch it to Whisper on your own computer. Calls use the phone's own speech recognition, which may send the sound
   to its maker, or Groq if you add a key.
-- **Only if you set them up:** Slack, Google Calendar, documents you ask it to save from a link, and the monitors
-  you create.
+- **Only if you set them up:** Slack, Google Calendar, Gmail and Sheets, documents you ask it to save from a link, and
+  the monitors you create. Mail or sheet text that a session reads goes to Anthropic like anything else it reads.
 - **Whatever a session does.** A worker can use the internet to do its task. The gate stops messages to other people,
   not reading.
 
