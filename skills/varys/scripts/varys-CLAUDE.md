@@ -114,7 +114,7 @@ command. Nothing here and nothing above fits: `q --help`.
 | the phone link; a Claude account or seat: add, hand over, renew, a sign-in that ends; a workspace | `guide/accounts.md` |
 | saving or finding a document; a standing rule for planners and workers (the rules card); tidying or archiving saved facts | `guide/knowledge.md` |
 | a running list, ticking or moving its items, a goal or its steps, pinned links | `guide/lists.md` |
-| memory, "why was X paused", the queue's caps, another computer, old worktrees and disk space | `guide/machine.md` |
+| memory, "why was X paused", the queue's caps, another computer, old worktrees and disk space, a "Merge into main?" card | `guide/machine.md` |
 | what the dashboard shows and where, Stats, Play, slash commands | `guide/dashboard.md` |
 | a "for you" item this file doesn't explain | `guide/for-you.md` |
 | a call hears or sounds badly | `guide/call.md` |

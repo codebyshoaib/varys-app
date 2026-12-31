@@ -288,19 +288,29 @@ text) and go in as text, numbers or yes/no: `=…` stays text. Nothing deletes a
 
 ## Finished work folders (#52)
 
-Each task works in a git worktree of its own. `opq_worktrees.py` takes them away once the task is done, no model:
+Each task works in a git worktree of its own. `opq_worktrees.py` takes them away once their work is merged, no model:
 
-- **An hour after a task is approved as done** its worktree goes; a daily check gets the rest, `WORKTREE_DAYS` (3) after the task closed.
-- **Only when all of it holds:** Varys made it for the task (the gate's record), it is merged into the repo's main, no open task names it,
-  no program is in it, and nothing in it is uncommitted, untracked, locked or ignored-but-not-rebuildable (a `.env`, data). Never `--force`;
-  the branch stays. GitHub not answering counts as not merged.
+- **Within ten minutes of the merge** (#102), whoever made it and before or after the Done approval. Every ten minutes the folders of finished
+  tasks (Done?, done, dropped) are checked: local git first, then one `gh pr list` for each GitHub repo that still has one waiting; none
+  waiting, no call. A daily check goes over everything as the safety net.
+- **Merged** means its last commit is in main, or is the last commit of a PR merged into main, or is held by one (a later task's PR that
+  carried it, a PR updated on GitHub). GitHub not answering counts as not merged.
+- **Only when all of it holds:** Varys made it for the task (the gate's record), it is merged, its task's session is closed, no task still at
+  work names it, no program is in it, and nothing in it is uncommitted, untracked, locked or ignored-but-not-rebuildable (a `.env`, data; an
+  ignored folder with no files in it doesn't count). Never `--force`; the branch stays.
 - **Made again, so no reason to keep a merged folder:** tool caches (`.ruff_cache`, `.pytest_cache`, `.mypy_cache`, `__pycache__`), and a real
   `.venv`/`venv` with a requirements, pyproject or lock file beside it. Any file in one that isn't the tool's or a package's own (a `.env`, a
   key, data) keeps the folder, and the reason names it. A folder put back comes without its environment: `uv sync` or `pip install` again.
-- **Build files** (`target/`, `node_modules/`) of a finished task's folder go after the same number of idle days, merged or not.
+- **Build files** (`target/`, `node_modules/`) of a closed task's folder go after `WORKTREE_DAYS` (3) idle days, merged or not.
 - `q worktrees` lists every one with its verdict and reason; `plan` makes a numbered list with a page; `apply <list>` carries it out, each
-  check made again (the operator's step); `log` says what went; `restore <n>` puts a folder back at the same commit. A task that is sent
-  back gets its folders back by itself.
+  check made again (the operator's step); `log` says what went; `restore <n>` puts a folder back at the same commit, and it is then
+  left alone for three days. A task that is sent back gets its folders back by itself, and its worker is told which PR is merged.
+- **A repo with no remote** (#102, `opq_merge.py`): a task that finishes with commits main doesn't hold leaves a "Merge into main?" card (a need
+  of category `merge`: commits, files, conflicts, commits that come from another branch). Merge lands exactly that commit, with no session, and
+  the task goes to Done?. On a conflict, or changes in the way in the folder main is checked out in, main stays as it was and the worker goes
+  on. Keep the branch holds for that commit. `WORKTREE_LIST_ONLY` repos are never asked about.
+- **The gate** stops an unattended `git merge`, `update-ref`, `branch -f`, or fetch or pull of another branch into main (or the branch
+  `WORKTREE_MAIN` names), except in scratch repos.
 
 `WORKTREE_CLEAN` is `off`, `list` (the default: nothing is touched) or `on`. In the settings file, by repo, commas between:
 `WORKTREE_MAIN=~/app=develop` (work lands there, not on the default branch), `WORKTREE_LIST_ONLY=<word>` (a repo whose path or remote has
