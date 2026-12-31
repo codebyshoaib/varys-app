@@ -45,7 +45,7 @@ _LIVE_CACHE: dict = {}
 def live_path():
     """Where the hook writes (varys-live-hook has the same rule, standing alone): $XDG_RUNTIME_DIR/godfather/live.jsonl
     (memory, not disk), else the state folder's (a Mac)."""
-    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{(os.getuid() if hasattr(os, "getuid") else 0)}"
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{(os.getuid() if hasattr(os, 'getuid') else 0)}"
     base = run if os.path.isdir(run) and sys.platform != "darwin" else str(opq.STATE_DIR)
     return os.path.join(base, "godfather", "live.jsonl")
 

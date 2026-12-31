@@ -79,6 +79,8 @@ c = opq.workspace_check(str(PKG))
 check("check: the folder is fine", c["ok"] and c["git"] and c["git"]["branch"] == "main" and "example-org/pkg" in c["git"]["origin"], c)
 check("check: no CLAUDE.md is said, not refused", c["ok"] and c["claude_md"] is False, c)
 for bad, why in ((str(T / "nope"), "exist"), ("/", "/"), (str(HOME), "home"), (str(PROJ / "sub"), "inside"), ("/usr", "own")):
+    if bad == "/usr" and os.getuid() == 0:
+        continue  # root owns it
     if bad.endswith("sub"):
         (PROJ / "sub").mkdir(exist_ok=True)
     r = opq.workspace_check(bad)

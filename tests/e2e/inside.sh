@@ -7,7 +7,8 @@
 set -uo pipefail
 SRC="${SRC:-/src}"
 ANSWERS="${ANSWERS:-tests/e2e/answers.conf}"
-export PATH="$HOME/.local/bin:$PATH"
+BIN="$HOME/.local/share/varys-app/bin"   # what the sessions and services call; ~/.local/bin has only what a person types
+export PATH="$BIN:$HOME/.local/bin:$PATH"
 pass=0; fail=0
 T="$(mktemp -d)"
 # a session, whatever keeps it (tmux, or claude --bg with SESSIONS_BACKEND=bg): through the sessions module, never tmux by hand
@@ -68,17 +69,18 @@ echo "── setup --plan changes nothing"
 check "plan exits 0" test $rc = 0
 check "plan says it's a plan" grep -q "This was a plan" $T/plan.out
 check "…and wrote no settings" test ! -e "$HOME/.config/varys/config"
-check "…and linked no commands" test ! -e "$HOME/.local/bin/q"
+check "…and linked no commands" test ! -e "$BIN/q" -a ! -e "$HOME/.local/bin/vq"
 
 echo "── setup with an answers file"
 ./setup.sh --answers "$ANSWERS" > $T/setup.out 2>&1; rc=$?
-check "setup exits 0" test $rc = 0 || tail -30 $T/setup.out
-for c in q q-dispatch q-gate varys-ui godfather rc-new rc-close rc-ensure; do
-  check "command $c" test -x "$HOME/.local/bin/$c"
+check "setup exits 0" test $rc = 0
+[ $rc = 0 ] || { tail -30 $T/setup.out; echo "stopping: nothing after setup can work"; kill "$USAGE_PID" 2>/dev/null; exit 1; }
+for c in q q-dispatch q-gate varys-ui varys rc-new rc-close rc-ensure; do
+  check "command $c" test -x "$BIN/$c"
 done
 # The host's load counts inside a container too: relax the machine guard here (its own unit tests cover it).
 printf '\n# e2e: the machine guard off for the test\nLOAD_LAUNCH=1000\nMEM_LAUNCH_GB=0.2\nMEM_CRITICAL_GB=0.05\nPSI_LAUNCH=101\nPSI_CRITICAL=101\nDISK_MIN_GB=0.1\n' >> "$HOME/.config/varys/config"
-check "commands point through app/current" sh -c "readlink $HOME/.local/bin/q | grep -q 'varys-app/app/current/'"
+check "commands point through app/current" sh -c "readlink $BIN/q | grep -q 'varys-app/app/current/'"
 check "settings name the account and the project" sh -c "grep -q '^ACCOUNTS=main=~/.claude' $HOME/.config/varys/config && grep -q '^TRUST_DIRS=~/proj' $HOME/.config/varys/config"
 check "NOTEBOOK and OPERATOR written" test -s "$HOME/.local/share/varys/godfather/NOTEBOOK.md" -a -s "$HOME/.local/share/varys/godfather/OPERATOR.md"
 check "notebook names the operator" grep -q "Tester" "$HOME/.local/share/varys/godfather/NOTEBOOK.md"
@@ -97,9 +99,8 @@ for _ in $(seq 1 20); do curl -fs http://127.0.0.1:28765/api/state >/dev/null &&
 check "dashboard /api/state answers" sh -c "curl -fs http://127.0.0.1:28765/api/state | python3 -c 'import json,sys; d=json.load(sys.stdin); assert \"tasks\" in d'"
 check "the app manifest is served" sh -c "curl -fs http://127.0.0.1:28765/manifest.webmanifest | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"display\"] == \"standalone\" and any(i[\"sizes\"] == \"512x512\" for i in d[\"icons\"])'"
 check "the service worker is served" sh -c "curl -fs http://127.0.0.1:28765/sw.js | grep -q fetch"
-check "the dashboard opens on the scene, Auto (#136)" sh -c "curl -fs 'http://127.0.0.1:28765/?open=1' | grep -q 'name=\"gf-view\" content=\"auto\"'"
-check "the scene's two renderers are served" sh -c "curl -fs http://127.0.0.1:28765/scene3d.js | grep -q SCENE && curl -fs http://127.0.0.1:28765/scene2d.js | grep -q SCENE"
-check "/text is the text view, with its strip" sh -c "curl -fs http://127.0.0.1:28765/text | grep -q 'id=\"text-strip\"'"
+check "the page and its script are served" sh -c "curl -fs 'http://127.0.0.1:28765/?open=1' | grep -q '<title>Varys' && curl -fs http://127.0.0.1:28765/v/app.js | grep -q docket"
+check "an old address (/text) leads to the page" sh -c "curl -fsL http://127.0.0.1:28765/text | grep -q '<title>Varys'"
 check "Varys started in the background" sess alive varys
 check "q status works" q status
 check "the launcher entry (APP_ICON=on)" sh -c "grep -q 'varys open' $HOME/.local/share/applications/varys.desktop"
@@ -157,7 +158,7 @@ checked=0; for _ in $(seq 1 40); do tick; watched && { checked=1; break; }; slee
 [ "$checked" = 1 ] && ok "the due watch reached the back office, which checked it" || bad "the due watch reached the back office, which checked it"
 tick; sleep 2
 check "…Varys's transcript has no line of it" sh -c "! grep -qs 'slack watch' $GF_TX/*.jsonl"
-check "…nothing of it was typed into Varys" sh -c "! grep -q \"typed into godfather: .*slack watch\" $HOME/.fake-claude/log"
+check "…nothing of it was typed into Varys" sh -c "! grep -q \"typed into varys: .*slack watch\" $HOME/.fake-claude/log"
 check "…a check that found nothing reaches nobody" sh -c "! q front --list | grep -q 'Sam'"
 check "…and the back office's list is clear" sh -c "q office | grep -q 'nothing open'"
 office=$(curl -fsS http://127.0.0.1:28765/api/chat 2>&1 | python3 -c 'import json,sys; d=json.load(sys.stdin); print(" ".join(sorted({r["what"] for r in d.get("office", [])})))' 2>&1)
@@ -176,7 +177,7 @@ fi
 check "the dashboard stays up" curl -fs http://127.0.0.1:28765/api/health
 q-dispatch > $T/sd-tick.out 2>&1
 sleep 3
-check "a tick while shut down starts nothing" not_alive godfather
+check "a tick while shut down starts nothing" not_alive varys
 check "…and says why" grep -q "shut down" $T/sd-tick.out
 varys open > $T/open.out 2>&1
 check "varys open runs without a desktop" grep -q "no desktop here" $T/open.out
@@ -210,7 +211,7 @@ tick; check "a tick runs from the new version" sh -c "q-dispatch --dry-run >/dev
 echo "── uninstall keeps the data"
 "$HOME/.local/share/varys-app/app/current/setup.sh" --uninstall > $T/uninstall.out 2>&1; rc=$?
 check "uninstall exits 0" test $rc = 0
-check "commands gone" test ! -e "$HOME/.local/bin/q"
+check "commands gone" test ! -e "$BIN/q" -a ! -e "$HOME/.local/bin/vq"
 check "hook gone" sh -c "! grep -q q-gate $HOME/.claude/settings.json"
 check "units gone" test ! -e "$HOME/.config/systemd/user/varys.timer"
 check "the launcher entry gone" test ! -e "$HOME/.local/share/applications/varys.desktop"
@@ -218,7 +219,7 @@ check "its icons gone" test ! -e "$HOME/.local/share/icons/hicolor/256x256/apps/
 check "app copies gone" test ! -e "$HOME/.local/share/varys-app/app"
 check "queue kept" test -s "$HOME/.local/share/varys/queue.db"
 check "notebook kept" test -s "$HOME/.local/share/varys/godfather/NOTEBOOK.md"
-check "Varys closed" not_alive godfather
+check "Varys closed" not_alive varys
 
 kill "$USAGE_PID" ${UI_PID:-} 2>/dev/null
 echo "── $(. /etc/os-release; echo "$ID"): $pass passed, $fail failed"

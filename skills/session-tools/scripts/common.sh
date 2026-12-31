@@ -6,6 +6,9 @@ RS_CONFIG="${RS_CONFIG:-$HOME/.config/varys-sessions/config}"
 # shellcheck source=/dev/null
 [ -f "$RS_CONFIG" ] && . "$RS_CONFIG"
 
+# Containers, cron and some services start without USER.
+: "${USER:=$(id -un)}"
+
 # Defaults for anything the config doesn't set.
 : "${PROJECT_DIR:=$HOME}"
 : "${LAUNCHER_NAME:=$(hostname -s 2>/dev/null || echo this computer) launcher}"

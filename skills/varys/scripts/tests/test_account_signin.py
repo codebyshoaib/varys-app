@@ -38,6 +38,14 @@ def check(name, ok, got=None):
             print(f"FAIL {name}" + (f": got {got!r}" if got is not None else ""), flush=True)
 
 
+def running(pid):
+    """An ended process that nobody reaps (a container, the sandbox's namespace: no init) stays a zombie: not running."""
+    try:
+        return "(zombie)" not in Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return False
+
+
 class Case:
     """A home, a queue and a session backend of its own, so the cases can run side by side."""
 
@@ -87,9 +95,9 @@ class Case:
         self.check("… no throwaway folder", list(self.state.glob("gf-token-*")) == [], list(self.state.glob("gf-token-*")))
         pids = {ln.split()[0] for ln in self.log().splitlines()}
         end = time.time() + 5
-        while time.time() < end and any(os.path.exists(f"/proc/{p}") for p in pids):
+        while time.time() < end and any(running(p) for p in pids):
             time.sleep(0.1)
-        self.check("… no Claude still running", not any(os.path.exists(f"/proc/{p}") for p in pids), pids)
+        self.check("… no Claude still running", not any(running(p) for p in pids), [p for p in pids if running(p)])
 
     def end(self):
         if self.env["SESSIONS_BACKEND"] == "herdr":

@@ -224,11 +224,10 @@ Keys and tokens belong in files only you can read, not in the chat, notes or tas
 
 This is one person's daily tool, published as it is. Expect rough edges.
 
-- **Two browser tests of the voice call are not reliable:** `call_desk_ui.mjs` fails, and `call_live_ui.mjs` fails on some runs.
-- **The container tests fail.** Setup finishes in them, but the checks after it still look for command names and pages
-  from before the project was renamed, so CI is red.
-- It is developed and used on Linux. **macOS is not tested in this version**: its CI job stops before the first test, and
-  nobody has checked the desktop app on a real Mac by hand. Windows is experimental.
+- **Three browser tests of the voice call are not reliable:** `call_desk_ui.mjs` fails, and `call_live_ui.mjs` and
+  `call_mode_ui.mjs` fail on some runs. CI doesn't run the browser tests.
+- It is developed and used on Linux. **macOS is not proven in this version**: nobody has checked the desktop app on a real
+  Mac by hand, and the macOS CI job has yet to pass. Windows is experimental.
 - It relies on parts of Claude Code that aren't a published API, such as the usage figures. An update to Claude Code
   can break them.
 - Some internal names and folders still say `godfather`, from before the project was renamed.

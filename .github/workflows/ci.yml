@@ -9,6 +9,7 @@ on:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -23,15 +24,17 @@ jobs:
   python39:
     # the oldest Python setup.sh accepts, in a container (setup-python has no 3.9 for the newest runners)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     container: python:3.9-bookworm
     steps:
-      - run: apt-get update && apt-get install -y tmux git procps iproute2 curl
+      - run: apt-get update && apt-get install -y tmux git procps iproute2 curl nodejs
       - uses: actions/checkout@v4
       - name: unit tests on Python 3.9
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE" && tests/run-unit.sh
 
   e2e:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -48,11 +51,12 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: brew install tmux
       - name: the platform layer on a real Mac
-        run: python3 tests/unit/test_platform.py
+        run: tests/run-unit.sh test_platform
       - name: unit tests
         run: tests/run-unit.sh
       - name: setup writes launchd agents that plutil accepts
@@ -70,7 +74,7 @@ jobs:
             plutil -lint ~/Applications/Varys.app/Contents/Info.plist
             test -x ~/Applications/Varys.app/Contents/MacOS/Varys
             test -s ~/Applications/Varys.app/Contents/Resources/Varys.icns
-            grep -q "godfather\" open" ~/Applications/Varys.app/Contents/MacOS/Varys
+            grep -q "varys\" open" ~/Applications/Varys.app/Contents/MacOS/Varys
             "$GW/setup.sh" --uninstall
             test ! -e ~/Applications/Varys.app && test ! -e ~/Library/LaunchAgents/local.varys.open.plist'
       - name: the lock screen's screen saver (#63) builds, signs, loads and asks the dashboard

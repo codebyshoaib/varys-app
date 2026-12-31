@@ -96,7 +96,7 @@ def _newest(path: Path) -> float:
 
 
 def scratch_root() -> Path:
-    return Path(os.environ.get("OPQ_SCRATCH_ROOT") or f"/tmp/claude-{(os.getuid() if hasattr(os, "getuid") else 0)}")
+    return Path(os.environ.get("OPQ_SCRATCH_ROOT") or f"/tmp/claude-{(os.getuid() if hasattr(os, 'getuid') else 0)}")
 
 
 def prune_scratch(keep_hours: float, root: Path | None = None, now: float | None = None, dry: bool = False) -> tuple[int, int]:

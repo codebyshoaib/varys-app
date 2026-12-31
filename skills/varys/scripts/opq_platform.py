@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -419,6 +420,8 @@ def awake_active(state_dir: Path) -> bool:
         except (OSError, ValueError):
             return False
     if LINUX:
+        if not shutil.which("systemctl"):
+            return False
         return subprocess.run(["systemctl", "--user", "is-active", "--quiet", AWAKE_UNIT],
                               capture_output=True).returncode == 0
     try:
@@ -439,6 +442,8 @@ def awake_start(state_dir: Path, why: str = "queue work in flight"):
         (state_dir / "awake.pid").write_text(str(p.pid))
         return
     if LINUX:
+        if not shutil.which("systemd-run"):  # no systemd: nothing here can hold a lock
+            return
         subprocess.run(["systemd-run", "--user", f"--unit={AWAKE_UNIT}", "--collect", "--quiet",
                         "systemd-inhibit", "--what=sleep:idle", "--who=Varys",
                         f"--why={why}", "--mode=block", "sleep", "infinity"], timeout=20, capture_output=True)
@@ -460,6 +465,8 @@ def awake_stop(state_dir: Path):
         (state_dir / "awake.pid").unlink(missing_ok=True)
         return
     if LINUX:
+        if not shutil.which("systemctl"):
+            return
         subprocess.run(["systemctl", "--user", "stop", AWAKE_UNIT], timeout=20, capture_output=True)
         return
     try:

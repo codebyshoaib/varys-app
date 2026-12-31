@@ -76,7 +76,7 @@ GREETERS = ["/usr/libexec/kscreenlocker_greet", "/usr/lib/kscreenlocker_greet", 
 
 def frame_path() -> Path:
     """$XDG_RUNTIME_DIR/godfather/lock.svg: a tmpfs only this user can read, emptied at every boot."""
-    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{(os.getuid() if hasattr(os, "getuid") else 0)}"
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{(os.getuid() if hasattr(os, 'getuid') else 0)}"
     return Path(run if os.path.isdir(run) else str(opq.STATE_DIR)) / "godfather" / "lock.svg"
 
 

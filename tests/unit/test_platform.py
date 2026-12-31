@@ -179,6 +179,9 @@ if not real_darwin:
     check("linux: a swap file is disk", probe("linux", f"print(json.dumps(p.swap_kind({str(sw)!r})))"), "disk")
     sw.write_text("Filename\tType\tSize\tUsed\tPriority\n")
     check("linux: no swap", probe("linux", f"print(json.dumps(p.swap_kind({str(sw)!r})))"), "")
+    got = probe("linux", f"import os; os.environ['PATH']='/nonexistent'; from pathlib import Path; st=Path({str(sw.parent)!r})\n"
+                "p.awake_start(st); on=p.awake_active(st); p.awake_stop(st); print(json.dumps(on))")
+    check("linux: without systemd, keep-awake does nothing and breaks nothing", got, False)
 
 print(f"{fails} failure(s)" if fails else "platform ok")
 sys.exit(1 if fails else 0)
