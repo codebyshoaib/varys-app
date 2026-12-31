@@ -884,7 +884,7 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
         return say("keep", block if is_merged else f"{block}; #{unsettled['id']} waits for your OK", wait=True)
     closed = max([closed_at(look.con, t) for t in ts] + [back])
     if now - closed < closed_for:
-        return say("keep", block, wait=now - closed < CLOSE_GRACE)
+        return say("keep", block, wait=True)
     if v["builds"] and not half:
         idle = now - last_touched(path, gitdir, v["builds"])
         if idle >= idle_for:

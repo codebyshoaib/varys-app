@@ -222,7 +222,7 @@ check("a task with no folder: not asked", st(N[0]), "done_check")
 orph, t = work(app, "orphan", ()); g(orph, "checkout", "-q", "--orphan", "apart"); commit(orph, "alone.txt"); done(t)
 check("no history in common with main: not asked", (len(merges(t)), st(t)), (0, "done_check"))
 
-# commits that come from another branch, and what isn't committed (the shape of ~/projects/cv)
+# commits that come from another branch, and what isn't committed
 g(app, "branch", "phase1", "main"); ph = Path(f"{app}-phase1"); g(app, "worktree", "add", "-q", str(ph), "phase1")
 commit(ph, "p1.txt"); commit(ph, "p2.txt")
 p, t = work(app, "on-phase1", base="phase1"); (p / "loose.txt").write_text("x"); done(t)
