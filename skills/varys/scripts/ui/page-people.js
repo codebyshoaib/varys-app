@@ -1,5 +1,5 @@
-// page-people.js: the people page of the new interface (#/people). Varys's knowledge base as four tabs: people,
-// projects, decisions and docs (GET /api/kb), one page of the knowledge base (#/people/page/<slug>, GET /api/kb/page),
+// page-people.js: the people page of the new interface (#/people). Varys's knowledge base as five tabs: people,
+// projects, decisions, docs (GET /api/kb) and lessons (GET and POST /api/lessons), one page of the knowledge base (#/people/page/<slug>, GET /api/kb/page),
 // one saved doc (#/people/docs/<slug>, GET /api/docs/<slug>) and one search over all of it (/api/kb/search and
 // /api/docs/search). It writes only what the API lets it: Confirm, Forget and Undo on a fact (POST /api/kb/fact) and
 // Fetch again on a doc (POST /api/docs/<n>/refresh). Anything else goes through Varys in the chat.
@@ -19,7 +19,7 @@
     pusers: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
   });
 
-  const TABS = [["people", "People", "person"], ["projects", "Projects", "project"], ["decisions", "Decisions", "decision"], ["docs", "Docs", "doc"]];
+  const TABS = [["people", "People", "person"], ["projects", "Projects", "project"], ["decisions", "Decisions", "decision"], ["docs", "Docs", "doc"], ["lessons", "Lessons", "lesson"]];
   const KIND_TAB = { person: "people", project: "projects", decision: "decisions" };
   const OPEN = ["inbox", "planning", "plan_ready", "ready", "running", "parked", "done_check"];
   // a task that waits on the operator: the only thing on this page that gets the signal
@@ -118,7 +118,7 @@
       value: find, autocomplete: "off" });
     box.addEventListener("input", () => onFind(box.value));
     box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.value) { box.value = ""; onFind(""); } });
-    const count = (kind, key) => find ? (key === "docs" ? (data.docs || []).filter(matchDoc).length : (data[key] || []).filter(matches).length) : (c[kind] || 0);
+    const count = (kind, key) => find ? (key === "lessons" ? c.lesson || 0 : key === "docs" ? (data.docs || []).filter(matchDoc).length : (data[key] || []).filter(matches).length) : (c[kind] || 0);
     main.replaceChildren(
       h("div.pagehead", h("h1", "People"), h("span.date", data && data.updated_at ? `Updated ${ago(data.updated_at)}` : "")),
       h("div.people-top",
@@ -261,6 +261,76 @@
         : empty(find ? "No doc matches." : all.length ? "None of that kind."
           : "No docs yet. Paste a link or a file in the chat and say \"save this\": Varys files it, and the back office fetches what needs your Drive or Slack."));
   }
+
+  // ---- lessons: what came back, what it was, and what later tasks are told (GET and POST /api/lessons) ----
+  let after = 0;
+  async function lessonsBody(body) {
+    const g = gen;
+    if (!body.querySelector(".lessons")) body.replaceChildren(h("p.loading", "Reading the lessons…"));
+    let v;
+    try { v = await api("/api/lessons" + (after ? `?after=${after}` : "")); }
+    catch (e) { if (g === gen) body.replaceChildren(h("p.err", { role: "alert" }, `Couldn't read the lessons: ${e.message}`)); return; }
+    if (g !== gen) return;
+    const again = () => { loadedAt = 0; if (g === gen) return lessonsBody(body); };
+    // one tap: the buttons rest while it runs, an error stays beside them
+    const send = async (box, msg, then) => {
+      const err = box.querySelector(".err");
+      box.querySelectorAll("button, textarea").forEach(b => (b.disabled = true)); if (err) err.textContent = "";
+      try { const r = await api("/api/lessons", msg); toast(r.out || "Done."); if (then) then(); await again(); }
+      catch (e) { box.querySelectorAll("button, textarea").forEach(b => (b.disabled = false)); if (err) err.textContent = e.message; }
+    };
+    const words = { draft: ["Keep", "Drop"], locks: ["Use it", "No"], wide: ["Use it", "Only its project"], retire: ["Set aside", "Keep it"], back: ["Use it again", "Leave it"] };
+    const lessonRow = (x) => {
+      const row = h("div.people-fact.lesson", { "data-lesson": String(x.id) });
+      const act = (action, label, cls) => h("button.btn" + (cls || ""), { type: "button", onclick: () => send(row, { action, id: x.id }) }, label);
+      const text = h("span.ft", { dir: "auto" }, x.text);
+      const edit = h("button.btn.text", { type: "button", onclick: () => {
+        const ta = h("textarea.lesson-edit", { rows: 2, maxlength: 200, "aria-label": "The lesson" }); ta.value = x.text;
+        text.replaceWith(h("div.lesson-form", ta, h("div.actions", h("button.btn", { type: "button", onclick: () => send(row, { action: "edit", id: x.id, text: ta.value }) }, "Save"),
+          h("button.btn.text", { type: "button", onclick: again }, "Cancel"))));
+        edit.remove(); ta.focus();
+      } }, "Edit");
+      const [y, n] = words[x.ask] || [];
+      row.append(h("div.tx", text,
+        h("span.fm", `${cap(x.state)}, for ${x.where}, told to ${x.for}`, x.task ? [", from ", h("a", { href: `#/task/${x.task}` }, `#${x.task}`)] : null,
+          x.used ? `, in ${x.used} ${plural(x.used, "brief", "briefs")}` : "", x.again ? `, made again ${x.again} ${plural(x.again, "time", "times")}` : ""),
+        x.why ? h("span.fm.people-mark", cap(x.why)) : null, x.ask && x.ask !== "draft" ? h("span.fm.people-mark", cap(x.question)) : null),
+        h("div.actions", x.ask ? [act("yes", y), act("no", n, ".text")] : x.live ? act("undo", "Undo", ".text") : null, x.ask || x.live ? edit : null), h("p.err", { role: "alert" }));
+      return row;
+    };
+    const pointRow = (p) => {
+      const row = h("div.lesson-point", { "data-point": String(p.id) });
+      row.append(h("p.lesson-what", { dir: "auto" }, p.what),
+        h("div.people-chips", { role: "group", "aria-label": "What it was" }, v.labels.map(l => h("button.people-chip", { type: "button", "aria-pressed": String(p.label === l),
+          onclick: () => { if (p.label !== l) send(row, { action: "label", id: p.id, text: l }); } }, cap(l)))),
+        p.lesson ? h("div.people-facts", lessonRow(p.lesson)) : p.writing ? h("p.people-note", "Its lesson is written in the background.") : null, h("p.err", { role: "alert" }));
+      return row;
+    };
+    const sentBack = (s) => [h("p.lesson-head", h("a", { href: `#/task/${s.task}` }, `#${s.task} ${s.title}`), h("span.people-note", ` ${dayWord(s.at)}, sent back by ${s.who === "operator" ? "you" : s.who === "godfather" ? "Varys, for you" : "the back office"}`)),
+      h("blockquote.people-said.lesson-said", { dir: "auto" }, s.text), s.points.length ? s.points.map(pointRow) : h("p.people-note", "Varys couldn't label this one. Tell Varys in the chat what it was.")];
+    const out = [];
+    if (!v.on) out.push(h("p.people-note", "Learning from mistakes is off (Settings, Queue)."));
+    if (v.look.left) {
+      const s = v.look.next, box = h("section.sec.people-sec.lesson-look");
+      box.append(h("div.sechead", h("h2", "Was this a mistake?"), h("span.n", `${v.look.total - v.look.left} of ${v.look.total} looked at`)));
+      if (s) box.append(...sentBack(s).flat(), h("div.actions", s.points.length ? h("button.btn.primary", { type: "button", onclick: () => send(box, { action: "looked", id: s.id }, () => { after = s.id; }) }, "The labels are right") : null,
+        v.look.left > 1 ? h("button.btn.text", { type: "button", onclick: () => { after = s.id; again(); } }, "Later") : null), h("p.err", { role: "alert" }));
+      else box.append(h("p.people-note", "The rest are being labelled."));
+      out.push(box);
+    } else if (!v.passed && v.look.total) out.push(h("p.people-note", v.score.points < v.score.least ? `Lessons wait for your yes until ${v.score.least} points are labelled (${v.score.points} so far).`
+      : `The labels agreed with yours on ${v.score.pct}% (${v.score.held_pct}% on the third held out). ${v.score.need}% is needed before lessons go live by themselves, so each one waits for your yes.`));
+    const drafts = v.look.next ? new Set(v.look.next.points.map(p => p.lesson && p.lesson.id)) : new Set();
+    const list = (title, xs, note) => xs.length ? sec(title, xs.length, [note ? h("p.people-note", note) : null, h("div.people-facts", xs.map(lessonRow))]) : null;
+    out.push(list("Waiting for your yes", v.waiting.filter(x => !drafts.has(x.id) && matchLesson(x))), list("In use", v.live.filter(matchLesson), "Advice in the briefs of the tasks each one fits. Never an approval of anything."));
+    if (!v.waiting.length && !v.live.length && !v.look.total) out.push(empty("Nothing yet. When you send finished work back because something was wrong, the lesson shows here."));
+    const r = v.rate, say = (d) => d.tasks ? `${d.mistakes} of ${d.tasks} finished tasks (${d.pct}%)` : "no finished tasks yet";
+    if (r.before.tasks) out.push(sec("Is it working?", null, h("dl.people-dl", h("dt", "Came back for a mistake, before"), h("dd", say(r.before)), r.since ? [h("dt", "Since lessons went live"),
+      h("dd", say(r.after) + (r.after.tasks < r.enough ? `. It says something from ${r.enough} on` : ". A trend, not proof")), h("dt", "Made again by someone who had the lesson"), h("dd", `${r.repeated_told}. The aim is 0`)] : null)));
+    const fold = (title, n, kids) => n ? h("details.lesson-fold", h("summary", `${title} (${n})`), kids) : null;
+    out.push(fold("Set aside or undone", v.aside.length, h("div.people-facts", v.aside.map(lessonRow))), fold("Sent back before", v.back.length, v.back.map(s => h("div.lesson-look", sentBack(s)))));
+    body.replaceChildren(h("div.lessons", out.filter(Boolean)));
+  }
+  const matchLesson = (x) => !find || find.toLowerCase().split(/\s+/).filter(Boolean).every(w => `${x.text} ${x.fits} ${x.where}`.toLowerCase().includes(w));
 
   // ---- one page of the knowledge base ----
   function factRow(f, again) {
@@ -421,7 +491,7 @@
     frame(main, tab, body);
     const fill = () => main.querySelectorAll(".people-tab").forEach((t) => {
       const [key, , kind] = TABS.find(x => x[0] === t.dataset.key);
-      t.querySelector(".n").textContent = String(!find ? (data.counts || {})[kind] || 0
+      t.querySelector(".n").textContent = String(!find || key === "lessons" ? (data.counts || {})[kind] || 0
         : key === "docs" ? (data.docs || []).filter(matchDoc).length : (data[key] || []).filter(matches).length);
     });
     redraw = () => {
@@ -480,6 +550,7 @@
       else detail.append(empty(find ? "" : "Pick someone to see what Varys knows about them."));
     } else if (tab === "projects") body.replaceChildren(projectsBody());
     else if (tab === "decisions") body.replaceChildren(decisionsBody());
+    else if (tab === "lessons") lessonsBody(body);
     else body.replaceChildren(docsBody());
   }
 

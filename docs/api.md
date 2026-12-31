@@ -938,7 +938,7 @@ None of these are in `/api/state` (except the lists badge). All are read-only GE
 The People page's lists.
 
 ```json
-{"counts": {"person": 0, "project": 0, "decision": 0, "doc": 0}, "people": [], "projects": [], "decisions": [], "updated_at": null, "docs": []}
+{"counts": {"person": 0, "project": 0, "decision": 0, "doc": 0, "lesson": 0}, "people": [], "projects": [], "decisions": [], "updated_at": null, "docs": []}
 ```
 
 List items: `{slug, kind, name, summary, aliases, …}`. Errors: `500`.
@@ -960,6 +960,16 @@ decision page adds `said, quote, text, by, recorded, day`. *(From the code; the 
 
 Request: `{"action": "forget" | "confirm" | "unforget", "id": 12}`.
 `200 {"ok": true, "out": "Confirmed", "fact": {"id": 12, "forgotten": 0, "confirmed": 1}}`; `400`; `404 {error}`.
+
+#### `GET /api/lessons`
+
+The People page's Lessons tab: `{on, passed, look: {left, total, next}, score, waiting: [...], live: [...], aside: [...], back: [...], rate, labels}`.
+`next` is the first send-back the operator hasn't looked at (`?after=<id>`: past that one), with its points and their lessons. `500 {error}`.
+
+#### `POST /api/lessons`
+
+`{"action": "yes" | "no" | "undo" | "edit" | "label" | "looked" | "test", "id": 4, "text": "…"}`: `text` for `edit` (the lesson) and `label` (the
+label; `id` is then the point, for `looked` the send-back). `200 {"ok": true, "out": "In use"}`; `400 {error}`.
 
 #### `GET /api/docs/<n|slug>`
 

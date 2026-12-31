@@ -990,6 +990,8 @@ def lists(con) -> dict:
     except Exception:  # noqa: BLE001 — the People page opens without its Docs
         out["docs"] = []
     out["counts"]["doc"] = len(out["docs"])
+    import opq_lesson  # the Lessons tab's number; the lessons themselves are /api/lessons
+    out["counts"]["lesson"] = opq_lesson.count(con)
     return out
 
 

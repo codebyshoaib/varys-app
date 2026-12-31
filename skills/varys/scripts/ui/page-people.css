@@ -195,3 +195,23 @@
   .people-ph .actions { width: 100%; justify-content: flex-start; }
   .people-chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 -14px; padding: 0 14px; scrollbar-width: none; }
 }
+
+/* lessons: what came back, one at a time, and what later tasks are told */
+.lessons { display: flex; flex-direction: column; gap: 26px; min-width: 0; max-width: 820px; }
+.lesson-look { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lesson-head { margin: 0; font: var(--type-item); overflow-wrap: anywhere; }
+.lesson-head a { color: var(--ink); }
+.lesson-said { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
+.lesson-point { display: flex; flex-direction: column; gap: 6px; padding: 8px 0 4px; border-top: 1px solid var(--hair); }
+.lesson-what { margin: 0; font: var(--type-body); overflow-wrap: anywhere; }
+.lesson-look .err:empty, .lesson-point .err:empty { display: none; }
+.lesson-form { display: flex; flex-direction: column; gap: 6px; }
+.lesson-edit { width: 100%; box-sizing: border-box; resize: vertical; font: var(--type-body); color: var(--ink); background: none; border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-sm); padding: 6px 8px; }
+.lesson-fold { font: var(--type-ui); }
+.lesson-fold > summary { cursor: pointer; color: var(--ink-muted); padding: 4px 0 8px; }
+.lesson-fold .lesson-look { padding-bottom: 22px; }
+@media (max-width: 700px) {
+  .people-fact.lesson { grid-template-columns: minmax(0, 1fr); }
+  .lessons .people-chips { flex-wrap: wrap; }
+}

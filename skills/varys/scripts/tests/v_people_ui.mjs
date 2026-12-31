@@ -96,7 +96,7 @@ try {
   const rows = await p.$$eval('.people-row .nm', els => els.map(e => e.textContent));
   check('People lists everyone', ['Ayesha Khan', 'Bilal Ahmed', 'Sana Malik'].every(n => rows.includes(n)), rows);
   check('the People nav item is current', (await p.textContent('.navitem[aria-current="page"]')).includes('People'));
-  check('the tabs count from /api/kb', (await p.$$eval('.people-tab .n', els => els.map(e => e.textContent))).join(',') === `3,3,${kb.counts.decision},3`,
+  check('the tabs count from /api/kb', (await p.$$eval('.people-tab .n', els => els.map(e => e.textContent))).join(',') === `3,3,${kb.counts.decision},3,0`,
     await p.$$eval('.people-tab .n', els => els.map(e => e.textContent)));
   await p.waitForSelector('.people-first .people-ph h2');
   check('the first person shows beside the list', (await p.textContent('.people-first .people-ph h2')) === rows[0], await p.textContent('.people-first .people-ph h2'));

@@ -597,6 +597,106 @@ def run_due(con) -> list[str]:
     return out + [f"lesson {i} held against the fix: {'reworded' if recheck(con, i)['text'] != before else 'kept'}" for i, before in [(i, get(con, i)["text"]) for i in to_check(con)]]
 
 
+# ── the People page, and one message a day ────────────────────────────────────────────────────
+
+def _sent(con, s) -> dict:
+    """One send-back for the page: the words, its points, and the lesson each led to."""
+    t = opq.get_task(con, s["task_id"])
+    pts = []
+    for p in con.execute("SELECT * FROM sendback_points WHERE sendback_id=? ORDER BY id", (s["id"],)):
+        x = con.execute("SELECT * FROM lessons WHERE state!='withdrawn' AND (point_id=? OR id IN (SELECT lesson_id FROM lesson_repeats WHERE point_id=?)) ORDER BY id DESC LIMIT 1", (p["id"], p["id"])).fetchone()
+        pts.append({"id": p["id"], "label": p["label"], "what": opq.mask(p["what"]), "quote": opq.mask(p["quote"] or ""), "yours": p["set_by"] == "operator",
+                    "lesson": card(con, dict(x)) if x else None, "writing": bool(not x and not p["written"] and p["label"] in opq_learn.MISTAKES)})
+    return {"id": s["id"], "task": t["id"], "title": opq.mask(t["title"]), "at": s["at"], "who": s["who"], "text": opq.mask(s["text"][:3000]), "state": s["state"],
+            "looked": bool(s["checked_at"]), "points": pts}
+
+
+def card(con, x: dict) -> dict:
+    state = "required check" if x["state"] == "live" and x["required"] else {"live": "advice", "retired": "set aside"}.get(x["state"], x["state"])
+    return {"id": x["id"], "text": opq.mask(x["text"]), "fits": opq.mask(x["fits"]), "state": state, "live": x["state"] == "live", "where": where(con, x), "for": reader(x["audience"]),
+            "task": x["task_id"], "ask": x["ask"], "question": ASKS.get(x["ask"], ""), "why": x["why"], "at": x["at"],
+            "used": con.execute("SELECT count(*) FROM lesson_used WHERE lesson_id=?", (x["id"],)).fetchone()[0],
+            "again": con.execute("SELECT count(*) FROM lesson_repeats WHERE lesson_id=?", (x["id"],)).fetchone()[0]}
+
+
+def count(con) -> int:
+    return con.execute("SELECT count(*) FROM lessons WHERE state='live' OR ask!=''").fetchone()[0]
+
+
+def view(con, after: int = 0) -> dict:
+    """The Lessons tab. after: skip to the first unread send-back past this one."""
+    sc = opq_learn.score(con)
+    left = con.execute("SELECT * FROM sendbacks WHERE checked_at IS NULL AND state!='waiting' ORDER BY id<=?, id LIMIT 1", (after,)).fetchone()
+    rows = [dict(r) for r in con.execute("SELECT * FROM lessons WHERE state!='withdrawn' ORDER BY required DESC, id DESC")]
+    return {"on": opq_learn.on(), "passed": passed(con), "look": {"left": sc["left"], "total": con.execute("SELECT count(*) FROM sendbacks").fetchone()[0], "next": _sent(con, left) if left else None},
+            "score": {**{k: sc[k] for k in ("pct", "held_pct", "passed")}, "points": sc["all"][1], "need": opq_learn.PASS, "least": opq_learn.LEAST},
+            "waiting": [card(con, x) for x in rows if x["ask"]], "live": [card(con, x) for x in rows if x["state"] == "live" and not x["ask"]],
+            "aside": [card(con, x) for x in rows if x["state"] in ("retired", "undone", "refused") and not x["ask"]],
+            "back": [_sent(con, s) for s in con.execute("SELECT * FROM sendbacks WHERE checked_at IS NOT NULL ORDER BY id DESC LIMIT 15")], "rate": rate(con), "labels": list(opq_learn.LABELS)}
+
+
+def act(con, body: dict) -> str:
+    """The operator's tap on the page. Returns what to say."""
+    a, i, text = body.get("action"), str(body.get("id") or ""), str(body.get("text") or "").strip()
+    if a == "test":
+        return opq_learn.test(con).splitlines()[-1].capitalize()
+    if not i.isdigit():
+        raise ValueError("which one? its number")
+    if a in ("yes", "no", "undo"):
+        x = {"yes": yes, "no": no, "undo": undo}[a](con, i)
+        out = {"live": "In use", "retired": "Set aside", "undone": "Out of every brief"}.get(x["state"], "Done")
+    elif a == "edit":
+        x, out = edit(con, i, text), "Reworded"
+    elif a == "label":
+        p = opq_learn.relabel(con, i, text)
+        return f"Labelled {p['label']}"
+    elif a == "looked":
+        opq_learn.looked(con, i)
+        if not opq_learn.score(con)["left"] and not passed(con):
+            return opq_learn.test(con).splitlines()[-1].capitalize()
+        return "Kept"
+    else:
+        raise ValueError("yes, no, undo, edit, label, looked or test")
+    opq.event(con, x["task_id"], "lesson", f"{a} lesson {x['id']}", "operator")
+    return out
+
+
+DAY = 20 * 3600
+
+
+def news(con, since: float) -> str:
+    """What the daily line says, or nothing. since: when the last one went."""
+    left = con.execute("SELECT count(*) FROM sendbacks WHERE checked_at IS NULL AND state!='waiting'").fetchone()[0]
+    ask = [dict(r) for r in con.execute("SELECT * FROM lessons WHERE ask!='' ORDER BY id")]
+    out = []
+    if not passed(con) and left:
+        out.append(f"{left} send-back(s) want one look from the operator before lessons can go live: the People page, Lessons (a few minutes)")
+        ask = [x for x in ask if x["ask"] != "draft"]
+    if ask:
+        out.append(f"{len(ask)} lesson(s) wait for their yes:\n" + "\n".join(f"  L{x['id']} ({where(con, x)}): {x['text']} — {ASKS[x['ask']]}{' ' + x['why'] if x['why'] else ''}" for x in ask[:5])
+                   + (f"\n  and {len(ask) - 5} more on the People page" if len(ask) > 5 else ""))
+    did = lambda title, rows: out.append(f"{title}: " + "; ".join(f"L{r['id']} {r['text']}" for r in rows[:5])) if rows else None  # noqa: E731
+    did("In use by themselves since the last time", con.execute("SELECT * FROM lessons WHERE state='live' AND ask='' AND said IS NULL AND edited=0 AND wide=0 AND live_at>? AND required=0", (since,)).fetchall())
+    did("Now a check the worker must answer (made again)", con.execute("SELECT DISTINCT l.* FROM lessons l JOIN lesson_repeats q ON q.lesson_id=l.id WHERE l.state='live' AND l.required=1 AND q.shown=1 AND q.at>?", (since,)).fetchall())
+    did("Set aside", con.execute("SELECT * FROM lessons WHERE state='retired' AND changed_at>?", (since,)).fetchall())
+    return "\n".join(out)
+
+
+def daily(con) -> bool:
+    """Once a day at most, on Varys's "for you" list; never a phone notification. An unsaid one is replaced."""
+    last = float(opq.kv_get(con, "lesson_told") or 0)
+    if opq.now() - last < DAY:
+        return False
+    text = news(con, last or opq.now() - DAY)
+    if not text:
+        return False
+    con.execute("UPDATE messages SET delivered_at=?, via='replaced by a newer one' WHERE kind='lessons' AND delivered_at IS NULL", (opq.now(),))
+    opq.front_add(con, "Lessons from work that came back. Tell them in a line or two, plainly, with your next reply; nothing here is urgent.\n" + text
+                  + "\nTheir answer: q lesson yes|no|undo <n> --said \"<their exact words>\". Their yes is to the lesson only, never to a step.", source="learn", kind="lessons")
+    opq.kv_set(con, "lesson_told", opq.now())
+    return True
+
+
 # ── q lesson ──────────────────────────────────────────────────────────────────────────────────
 
 USE = ('use: q lesson · q lesson rate · q lesson yes|no|undo <n> · q lesson edit <n> "<one sentence>" · q lesson scope <n> all | kind <kind> | project "<name>"   (Varys adds --said "<their words>")')

@@ -32,6 +32,8 @@ and on the phone.
                                   keyboard or mouse), one drawing per 30 s however many screens ask; else 204
   /api/kb · /api/kb/page/<slug> · /api/kb/search?q=   the knowledge base (#69): the People page's lists, a page, a search;
                                   POST /api/kb/fact {action: forget|confirm|unforget, id}. Never in /api/state (nor the lock screen)
+  /api/lessons[?after=<n>]        the People page's Lessons tab (opq_lesson): send-backs to look at, the lessons by state, the rate;
+                                  POST {action: yes|no|undo|edit|label|looked|test, id, text}. Never in /api/state
   /api/docs/<n|slug> · /api/docs/search?q=   the document library (#91): a doc with its text, a full-text search; POST
                                   /api/docs/<n>/refresh fetches it again (the back office for a private link). The People
                                   page's Docs tab; /api/kb carries the list (never the text). Not in /api/state
@@ -1648,6 +1650,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, opq_monitor.detail(con, int(route.rsplit("/", 1)[1])))
             except ValueError as e:
                 return self._json(404, {"error": str(e)})
+        if route == "/api/lessons":  # the People page's Lessons tab (opq_lesson): what came back and what later tasks are told
+            import opq_lesson
+            try:
+                n = (parse_qs(query).get("after") or ["0"])[0]
+                return self._json(200, opq_lesson.view(opq.db(), int(n) if n.isdigit() else 0))
+            except Exception as e:  # a bad read never takes the page down
+                return self._json(500, {"error": f"{type(e).__name__}: {e}"})
         if route == "/api/kb" or route.startswith("/api/kb/"):  # the knowledge base (#69): lists, a page, a search; read-only
             import opq_kb
             try:
@@ -2153,6 +2162,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._pins(body_json(self))
         if self.path == "/api/lists/item":  # #276: the Lists page and the phone: the same changes q list makes, as the operator's
             return self._lists_item(body_json(self))
+        if self.path == "/api/lessons":  # the Lessons tab: {action: yes|no|undo|edit|label|looked|test, id, text}, always the operator's
+            import opq_lesson
+            try:
+                return self._json(200, {"ok": True, "out": opq_lesson.act(opq.db(), body_json(self))})
+            except ValueError as e:
+                return self._json(400, {"error": str(e)})
         if self.path == "/api/kb/fact":  # the People page (#69): {action: forget|confirm|unforget, id}; nothing else is written here
             body = body_json(self)
             import opq_kb

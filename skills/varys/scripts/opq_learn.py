@@ -358,6 +358,8 @@ def run_due(con) -> list[str]:
 def tick(con, cfg: dict, start=None) -> list[str]:
     """Label what waits, in the background (q learn run), one run at a time."""
     import opq_lesson
+    if on(cfg):
+        opq_lesson.daily(con)
     if not on(cfg) or not (due(con) or opq_lesson.work(con)) or opq.now() - float(opq.kv_get(con, "learn_running") or 0) < STUCK:
         return []
     opq.kv_set(con, "learn_running", opq.now())

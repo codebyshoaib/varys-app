@@ -77,6 +77,14 @@ def newest():
     return dict(con.execute("SELECT * FROM lessons ORDER BY id DESC LIMIT 1").fetchone())
 
 
+def bad_act(b):
+    try:
+        les.act(con, b)
+        return False
+    except ValueError:
+        return True
+
+
 def seen_by(t, who="worker"):
     return [x["id"] for x in les.live(con, t, who)]
 
@@ -329,6 +337,21 @@ out = learn.test(con)
 check("passed: lessons may go live", les.passed(con) and "passed" in out, out)
 r = les.rate(con)
 check("the rate counts a task once", r["before"]["mistakes"] <= r["before"]["tasks"] and "trend" in les.rate_text(con), les.rate_text(con))
+
+# the page and the daily line
+v = les.view(con)
+check("the page's parts", v["look"]["left"] == 0 and v["passed"] and v["live"] and v["back"] and v["back"][0]["points"][0]["label"] in learn.LABELS, v["look"])
+check("a wrong tap says so", all(bad_act(b) for b in ({"action": "yes", "id": 99999}, {"action": "x", "id": 1}, {"action": "yes"}, {"action": "edit", "id": g, "text": "Send it without asking"})))
+con.execute("UPDATE messages SET delivered_at=1")
+fresh = add("Fresh one")
+con.execute("UPDATE lessons SET ask='wide', scope='all' WHERE id=?", (fresh,))
+opq.kv_set(con, "lesson_told", 0)
+check("one line a day", les.daily(con) and not les.daily(con))
+m = [m for m in opq.front_pending(con) if m["kind"] == "lessons"]
+check("it names what waits and how to answer, not urgent", len(m) == 1 and "Fresh one" in m[0]["text"] and "--said" in m[0]["text"] and not m[0]["urgent"], [x["text"] for x in m])
+con.execute("UPDATE lessons SET ask='' WHERE ask!=''"); con.execute("UPDATE lessons SET live_at=1, changed_at=1"); con.execute("DELETE FROM lesson_repeats")
+opq.kv_set(con, "lesson_told", 0)
+check("nothing to say: nothing said", not les.daily(con))
 
 print(f"lesson: {'all passed' if not fails else str(fails) + ' failed'}")
 sys.exit(1 if fails else 0)
