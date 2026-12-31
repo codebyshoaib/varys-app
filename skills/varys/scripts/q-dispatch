@@ -747,6 +747,9 @@ def fill(tpl_name: str, t, con=None, acct: str | None = None) -> str:
         import opq_kb
         import opq_recall  # which facts fit this task, chosen by a small model; None: the newest on the pages it names
         kb = opq_kb.brief_block(con or opq.db(), t, None if DRY else opq_recall.pick(con or opq.db(), t, acct))
+        if kb and not DRY:
+            import opq_used
+            opq_used.carried(con or opq.db(), t["id"], kb)
     except Exception as e:  # noqa: BLE001 — a brief is never held up by the KB
         log(f"#{t['id']}: kb block: {type(e).__name__}: {e}")
         kb = ""

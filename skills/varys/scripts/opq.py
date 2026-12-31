@@ -689,6 +689,10 @@ def db() -> sqlite3.Connection:
     con.executescript(KB)
     import opq_replace  # which facts a newer one made out of date
     opq_replace.ensure(con)
+    import opq_vet  # which facts wait for the operator to approve their task
+    opq_vet.ensure(con)
+    import opq_used  # which facts the briefs carried, and what helped
+    opq_used.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)

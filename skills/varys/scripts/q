@@ -998,7 +998,8 @@ def cmd_mon(a, con):
 
 
 KB_ACTS = ("show", "search", "people", "projects", "decisions", "add", "note", "now", "forget", "confirm", "unforget", "unlink",
-           "merge", "import", "export", "tidy", "check-new")
+           "merge", "import", "export", "tidy", "check-new", "keep", "fix", "drop",
+           "apart", "idle", "archive")
 
 
 def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
@@ -1011,7 +1012,7 @@ def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
     facts = v["facts"] if not all_ else [kb.fact_view(f) for f in kb.with_marks(con, kb._facts(con, v["id"], True))]
     for f in facts:
         tags = [f["by"], f["source"]["label"]] + (["not confirmed"] if f["unconfirmed"] else []) + (["stale?"] if f["stale"] else []) \
-            + (["confirmed"] if f["confirmed"] else []) + (["REPLACED" if f["replaced"] else "FORGOTTEN"] if f["forgotten"] else [])
+            + (["confirmed"] if f["confirmed"] else []) + (["REPLACED" if f["replaced"] else "ARCHIVED" if f["archived"] else "FORGOTTEN"] if f["forgotten"] else [])
         out.append(f"  [{f['id']}] {f['day']:7} {f['text']}  — {' · '.join(t for t in tags if t)}")
         if f["said"]:
             out.append(f"  {'':12} the operator: \"{f['said']}\"")
@@ -1047,8 +1048,8 @@ def cmd_kb(a, con):
     args = list(a.args)
     act = args.pop(0) if args and args[0] in KB_ACTS else ("show" if args else "")
     role = os.environ.get("OPQ_ROLE") or ""
-    if (act in ("forget", "confirm", "unforget", "unlink", "merge") and role in kb.KEEPERS
-            or act in ("forget", "confirm", "unforget", "unlink") and role == "backoffice"):  # #62's back office may merge (the tidy)
+    if (act in ("forget", "confirm", "unforget", "unlink", "merge", "apart", "archive") and role in kb.KEEPERS
+            or act in ("forget", "confirm", "unforget", "unlink", "archive") and role == "backoffice"):  # #62's back office may merge (the tidy)
         raise SystemExit(f"q kb {act}: only the operator decides that (Varys, on their word); add what you know with q kb note")
     if act == "check-new" and (role in ("worker", "planner", "publisher", "backoffice") or a.all and role == "schedule"):
         raise SystemExit("q kb check-new: the hourly schedule does that; only the operator goes through every fact (Varys, on their word)")
@@ -1147,6 +1148,32 @@ def cmd_kb(a, con):
                 f = kb.set_fact(con, fid, act)
                 print(f"{act}{'ten' if act == 'forget' else 'ed'}: [{f['id']}] on {f['page_name']}: {opq._cut(f['text'], 90)}")
             return
+        if act in ("keep", "fix", "drop"):  # a session's own facts, after its work was sent back (opq_vet)
+            import opq_vet
+            if not args or act == "fix" and len(args) < 2:
+                raise SystemExit(f"q kb {act}: {opq_vet.HOW}")
+            for fid in args[:1] if act == "fix" else args:
+                f = opq_vet.settle(con, fid, act, os.environ.get("OPQ_TASK") if role in opq_vet.HELD_ROLES else None, " ".join(args[1:]))
+                print({"keep": "kept", "fix": "fixed, now", "drop": "dropped"}[act] + f" [{f['id']}]: {opq._cut(f['text'], 90)}")
+            return
+        if act == "apart":
+            if len(args) != 2:
+                raise SystemExit('q kb apart "<page>" "<page>"  (names alike, two different things)')
+            print("{} and {} are two things: the weekly look won't name them again".format(*kb.set_apart(con, *args)))
+            return
+        if act in ("idle", "archive"):
+            import opq_used
+            if act == "archive" and not args:
+                raise SystemExit("q kb archive <n>… | idle  (q kb idle lists what no work has used; q kb unforget <n> brings one back)")
+            if act == "archive":
+                fs = opq_used.archive(con, [f["id"] for f in opq_used.idle(con)] if args == ["idle"] else args)
+                print(f"archived {len(fs)} fact(s); q kb unforget <n> brings one back")
+                return
+            fs = opq_used.idle(con)
+            for f in fs:
+                print(f"  [{f['id']}] {f['page']}: {opq._cut(f['text'], 110)} ({kb.day(f['at'])}, carried {f['carried']}×)")
+            print(f"{len(fs)} fact(s) no work has used (q kb archive idle hides them all, and keeps them)")
+            return
         if act == "unlink":
             if len(args) < 2:
                 raise SystemExit("q kb unlink <page> <task>")
@@ -1203,11 +1230,13 @@ def cmd_kb(a, con):
             if parts:  # the weekly check: merge what is clearly one page; the operator hears the rest only if it matters
                 text = "the knowledge base's weekly look: " + " · ".join(parts)
                 if hasattr(opq, "back_add"):  # #62's back office does it out of the operator's chat
-                    opq.back_add(con, text + ". Merge what is clearly one page (q kb merge); q front the rest in one line only "
-                                 "if it matters to the operator", "kb-tidy", ref="kb", source="kb tidy")
+                    opq.back_add(con, text + ". Merge what is clearly one page (q kb merge); two different things: q kb apart \"<one>\" "
+                                 "\"<other>\", so they don't come back; not sure: q front one line asking the operator. q front the rest only if it matters to them", "kb-tidy", ref="kb", source="kb tidy")
                 else:
                     con.execute("INSERT INTO messages(at, source, text) VALUES (?,?,?)", (opq.now(), "kb tidy", text))
-            print(" · ".join(parts) if parts else "the knowledge base is tidy")
+            import opq_used
+            line = opq_used.weekly(con)
+            print(" · ".join(parts + ([line] if line else [])) or "the knowledge base is tidy")
             return
     except ValueError as e:  # Refused too
         raise SystemExit(f"q kb {act}: {'refused: ' if isinstance(e, kb.Refused) else ''}{e}")
@@ -2028,6 +2057,15 @@ def cmd_done(a, con):
     t = opq.get_task(con, tid)
     if t["status"] == "planning":
         raise SystemExit("q done: you're the planner — finish with q plan --file <plan> --what \"…\" --why \"…\"")
+    import opq_vet
+    left = opq_vet.not_settled(con, tid)
+    if left:
+        raise SystemExit(f"q done: {left}")
+    import opq_used
+    try:
+        used = opq_used.parse(con, a.helped, a.wrong)
+    except ValueError as e:
+        raise SystemExit(f"q done: {e}")
     report = Path(a.report_file).read_text() if a.report_file else (a.report or "")
     details = "\n\n".join(x for x in (report.strip(), details_text("done", a.details_file)) if x)
     if a.live and a.live not in opq.LIVE_WHERE:  # where the work is live (#43); kept for one release (#134: --where)
@@ -2048,6 +2086,8 @@ def cmd_done(a, con):
     if a.live:
         opq.update(con, tid, live=a.live)
     opq.set_card(con, tid, "report", card)
+    if a.helped or a.wrong:
+        opq_used.said(con, tid, *used)
     open_needs = con.execute("SELECT * FROM needs WHERE task_id=? AND status='open'", (tid,)).fetchall()
     if open_needs:
         reason = "Waiting on the operator to approve:\n" + "\n".join(f"- {n['category']}: {n['action']}" for n in open_needs)
@@ -2508,9 +2548,10 @@ def cmd_seen(a, con):
 
 
 def cmd_redo(a, con):
+    import opq_vet
     t = opq.get_task(con, a.id)
     text = " ".join(a.text)
-    resume(con, t["id"], f"Review of your work: {text}\n\nFix that, then finish with q done again.", "redo", text)
+    resume(con, t["id"], f"Review of your work: {text}\n\nFix that, then finish with q done again.{opq_vet.sent_back(con, t['id'])}", "redo", text)
     print(f"#{t['id']} sent back; {starts(con, t['id'])}")
 
 
@@ -2571,6 +2612,7 @@ def cmd_done_approve(a, con):
 
 def cmd_send_back(a, con):
     """#374: from Done?, with words: the worker runs again (a redo)."""
+    import opq_vet
     refuse_done_role("send-back")
     t = opq.get_task(con, a.id)
     if t["status"] != "done_check":
@@ -2579,7 +2621,7 @@ def cmd_send_back(a, con):
     text = " ".join(a.text).strip()
     if not text:
         raise SystemExit('q send-back: say what is missing: q send-back N "ship it to production"')
-    resume(con, t["id"], f"The operator sent this back from Done?: {text}\n\nDo that, then finish with q done again.", "redo", text)
+    resume(con, t["id"], f"The operator sent this back from Done?: {text}\n\nDo that, then finish with q done again.{opq_vet.sent_back(con, t['id'])}", "redo", text)
     opq.event(con, t["id"], "sent-back", text, "operator")
     print(f"#{t['id']} sent back; {starts(con, t['id'])}")
 
@@ -3361,7 +3403,7 @@ def main():
     s = sub.add_parser("done"); s.add_argument("id", nargs="?"); s.add_argument("--report"); s.add_argument("--report-file")
     s.add_argument("--live")  # #43; kept for one release (#134: --where)
     s.add_argument("--outcome"); s.add_argument("--details-file")  # #134: the report card
-    for k in ("where", "changed", "note", "next", "evidence"):
+    for k in ("where", "changed", "note", "next", "evidence", "helped", "wrong"):  # the last two: of the facts in the brief (opq_used)
         s.add_argument(f"--{k}", action="append")
     for name in ("park", "need"):
         s = sub.add_parser(name); s.add_argument("id", nargs="?"); s.add_argument("text", nargs="*")

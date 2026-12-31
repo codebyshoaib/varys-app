@@ -53,7 +53,7 @@ def ensure(con):
 
 def _live(con) -> list[dict]:
     return [dict(r) for r in con.execute(
-        "SELECT f.*, p.name AS page, p.aliases AS aliases FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id WHERE f.forgotten=0 AND p.archived=0 "
+        "SELECT f.*, p.name AS page, p.aliases AS aliases FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id WHERE f.forgotten=0 AND f.held IS NULL AND p.archived=0 "
         "AND p.kind IN ('person','project') ORDER BY f.id")]
 
 
@@ -226,6 +226,8 @@ def deleted(con, fid: int):
     """A fact's row is going (its memory file changed): SQLite may give its number to the next one, so no pair keeps it."""
     _back(con, fid)
     con.execute("DELETE FROM kb_replaced WHERE old_id=? OR new_id=?", (fid, fid))
+    import opq_used
+    opq_used.deleted(con, fid)
 
 
 def marks(con, ids) -> dict:

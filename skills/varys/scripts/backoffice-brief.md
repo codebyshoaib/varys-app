@@ -35,6 +35,8 @@ files at @@GODFATHER_DIR@@).
   new>"`. A look in the operator's Slack (only when the tick couldn't do it, #222) is the one search its item spells out: a `from:<@id>` for each person (Slack
   ORs them) and `after=` the Unix time given, every page; the answer names each new message about it: who, its time,
   their words and its permalink. Varys gets a Slack finding, and the rest by the schedule's rule; don't `q front` it.
+- **the knowledge base's weekly look** — merge what is clearly one page (`q kb merge "<from>" "<into>"`); two different things with
+  names alike: `q kb apart "<one>" "<other>"`, so they don't come back next week; not sure: one `q front` line asking which.
 - **miss: …** — `q misses` and `q perf <id>` say what went wrong and why. Fix it only where it's queue bookkeeping
   you may do (nothing here approves, answers or decides for the operator); otherwise, if the operator should know,
   `q front "<one line: what's wrong and what would fix it>"`. Then `q office done <n> "<what you did>"`.
