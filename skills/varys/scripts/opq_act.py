@@ -284,14 +284,17 @@ def find_covering(con, n, t) -> list[dict]:
     """Every place the operator's words approve this step: [{source, words, said_at, scope}], strongest first. The step's own
     card (covered_by), then its own text, the task's brief, notes and answers, the approved plan, OPERATOR.md exceptions."""
     out, nt = [], _need_terms(n)
+    import opq_lesson
     cb = covered_by(n)
-    if cb:
+    if cb and not opq_lesson.is_lesson(con, cb["words"]):
         out.append({"source": cb.get("source") or "note", "words": cb["words"], "said_at": cb.get("said_at") or "",
                     "scope": cb.get("scope") or "", "set": True})
     tid = t["id"] if t is not None else None
 
     def scan(source, text, label=""):
         for s in _approval_sentences(text):
+            if opq_lesson.is_lesson(con, s):
+                continue   # a lesson is advice, never the operator's word
             ids = re.findall(r"(?<![\w#])#(\d+)\b", s)
             if tid is not None and ids and str(tid) not in ids and source != "need":
                 continue   # "for #299 his 14:30 '…' covers it (Varys approves)": words about another task

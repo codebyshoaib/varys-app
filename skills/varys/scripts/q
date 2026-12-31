@@ -2210,6 +2210,7 @@ def cmd_need(a, con):
         extra["details"] = details
     if a.covered is not None:  # #337: a step its brief, notes or plan already approves: parked as covered, with the quote
         import opq_act
+        not_a_lesson(con, a.covered)
         extra["covered_by"] = covered_record(a.covered, a.covered_source, a.covered_scope, a.covered_at)
     cur = con.execute("INSERT INTO needs(task_id, session, category, action, created_at, ask, kind, risk, touches, yes_does, preview, undo, replaces, card) "
                       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -2222,6 +2223,13 @@ def cmd_need(a, con):
     opq.event(con, tid, "need", f"{a.category}: {card['text'][:300]}")
     print(f"#{tid}: recorded for the operator (need {cur.lastrowid}" + (f", replacing {old['id']}" if old else "") +
           "). Carry on with everything else, then finish with q done.")
+
+
+def not_a_lesson(con, words):
+    """A lesson in a brief is advice from a past mistake: it never stands for the operator's approval (opq_lesson, lock 2)."""
+    import opq_lesson
+    if opq_lesson.is_lesson(con, words):
+        raise SystemExit("q need --covered: those are the words of a lesson, not the operator's approval. Record the step without --covered")
 
 
 def covered_record(words, source, scope, said_at) -> dict:
@@ -2247,6 +2255,7 @@ def cmd_need_covered(a, con):
         raise SystemExit("q need --covered: give the operator's words that approve this step")
     if (n["category"] or "").strip().lower() in opq_act.NO_COVER_CATEGORIES or opq.need_kind(n) in ("payment", "credential"):
         raise SystemExit("q need --covered: money and credentials are the operator's whatever was said")
+    not_a_lesson(con, a.covered)
     rec = covered_record(a.covered, a.covered_source, a.covered_scope, a.covered_at)
     opq_act.set_covered(con, n["id"], rec["words"], rec.get("source", "note"), rec.get("scope", ""), rec.get("said_at", ""), rec.get("by", ""))
     opq.event(con, n["task_id"], "need-covered", f"need {n['id']}: {rec['words'][:200]}", os.environ.get("OPQ_ROLE") or "operator")
@@ -3465,6 +3474,7 @@ def main():
     s.add_argument("--all", action="store_true"); s.add_argument("--check", action="store_true")
     s = sub.add_parser("inflight"); s.add_argument("args", nargs="*")  # NOTEBOOK.md's In flight, kept short (opq_inflight)
     s = sub.add_parser("retro"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # looks back at finished tasks (opq_retro)
+    s = sub.add_parser("lesson"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # what later tasks are told (opq_lesson)
     s = sub.add_parser("learn"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # what send-backs teach (opq_learn)
     s = sub.add_parser("rules"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # the rules card in every brief
     s = sub.add_parser("doc"); s.add_argument("args", nargs="*")  # #91: the document library
@@ -3601,12 +3611,13 @@ def main():
     if a.cmd == "inflight":
         import opq_inflight
         return opq_inflight.cli(a.args)
-    if a.cmd == "learn":
+    if a.cmd in ("learn", "lesson"):
         import opq_learn
+        import opq_lesson
         try:
-            print(opq_learn.cli(con, a.args, a.said))
+            print((opq_learn if a.cmd == "learn" else opq_lesson).cli(con, a.args, a.said))
         except ValueError as e:
-            raise SystemExit(f"q learn: {e}")
+            raise SystemExit(f"q {a.cmd}: {e}")
         return
     if a.cmd == "retro":
         return cmd_retro(a, con)

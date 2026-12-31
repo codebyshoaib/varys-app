@@ -271,7 +271,10 @@ def relabel(con, pid, name: str, said: str | None = None) -> dict:
         raise ValueError(f"no point {pid} (q learn lists them)")
     con.execute("UPDATE sendback_points SET label=?, set_by='operator', was=?, said=?, at=? WHERE id=?",
                 (_want(name), p["was"] or (p["label"] if p["set_by"] == "model" else None), said, opq.now(), p["id"]))
-    return dict(con.execute("SELECT * FROM sendback_points WHERE id=?", (p["id"],)).fetchone())
+    new = dict(con.execute("SELECT * FROM sendback_points WHERE id=?", (p["id"],)).fetchone())
+    import opq_lesson
+    opq_lesson.label_changed(con, new)
+    return new
 
 
 def add_point(con, sid, name: str, what: str, said: str | None = None) -> dict:
@@ -295,15 +298,17 @@ def due(con) -> list[int]:
 
 
 def run_due(con) -> list[str]:
+    import opq_lesson
     try:
-        return [f"send-back {i}: {label(con, i)}" for i in due(con)]
+        return [f"send-back {i}: {label(con, i)}" for i in due(con)] + opq_lesson.run_due(con)
     finally:
         opq.kv_set(con, "learn_running", 0)
 
 
 def tick(con, cfg: dict, start=None) -> list[str]:
     """Label what waits, in the background (q learn run), one run at a time."""
-    if not on(cfg) or not due(con) or opq.now() - float(opq.kv_get(con, "learn_running") or 0) < STUCK:
+    import opq_lesson
+    if not on(cfg) or not (due(con) or opq_lesson.work(con)) or opq.now() - float(opq.kv_get(con, "learn_running") or 0) < STUCK:
         return []
     opq.kv_set(con, "learn_running", opq.now())
     if start:

@@ -705,6 +705,8 @@ def db() -> sqlite3.Connection:
     opq_retro.ensure(con)
     import opq_learn  # what a send-back says went wrong
     opq_learn.ensure(con)
+    import opq_lesson  # and what later tasks learn from it
+    opq_lesson.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
