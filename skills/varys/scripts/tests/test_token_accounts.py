@@ -144,6 +144,7 @@ r = q("accounts")
 out = r.stdout
 row = next((x for x in out.splitlines() if x.startswith("fourth")), "")
 check("q accounts: kind, owner, end, spare and reset", "1-year token" in row and "Spare seat" in row and "73 of 85" in row, out)
+check("… an end date next year isn't cut short", "365 days)" in row, row)
 check("… main is a sign-in with its real end date", any(x.startswith("main") and "sign-in" in x and "12 days" in x for x in out.splitlines()), out)
 rows = json.loads(q("accounts", "--json").stdout)
 check("q accounts --json", {x["name"]: x["kind"] for x in rows} == {"main": "login", "second": "login", "fourth": "token"}, rows)

@@ -1403,7 +1403,7 @@ def cmd_accounts(a, con):
     if a.json:
         print(json.dumps(rows, indent=1, default=str))
         return
-    print(f"{'account':10} {'kind':13} {'owner':20} {'mode':12} {'ends':22} {'week spare':14} resets")
+    print(f"{'account':10} {'kind':13} {'owner':20} {'mode':12} {'ends':31} {'week spare':14} resets")
     for r in rows:
         c, u = r["credential"], r["usage"]
         ends = ("DEAD" + (" (refused)" if c.get("refused") else "") if c["dead"] else
@@ -1414,7 +1414,7 @@ def cmd_accounts(a, con):
                  "token refused" if u.get("auth") == "token-refused" else "unknown")
         reset = opq.when_text(opq.iso_to_ts(u.get("seven_day_resets"))) if u.get("ok") and u.get("seven_day_resets") else "-"
         mode = opq.MODE_WORDS[r["mode"]] + (f" ({r['keeps']}%)" if r.get("keeps") else "")
-        print(f"{r['name']:10} {r['word']:13} {(r['owner'] or '-')[:20]:20} {mode:12} {ends[:22]:22} {spare:14} {reset}")
+        print(f"{r['name']:10} {r['word']:13} {(r['owner'] or '-')[:20]:20} {mode:12} {ends:31} {spare:14} {reset}")
 
 
 def cmd_account(a, con):
@@ -3427,7 +3427,12 @@ def main():
         a = argparse.Namespace(cmd="slack", rest=sys.argv[2:])
         backoffice_guard(a)
         return cmd_slack(a, None)
-    a = p.parse_args()
+    a, extra = p.parse_known_args()
+    # argparse gives a "*" positional its words once: text after an option comes back as unrecognized
+    if a.cmd in ("park", "need") and a.id and not any(x.startswith("-") for x in extra):
+        a.text, extra = [*a.text, *extra], []
+    if extra:
+        p.error("unrecognized arguments: " + " ".join(extra))
     if a.help or not a.cmd:
         print(__doc__.strip())
         return

@@ -88,7 +88,9 @@ check("an ask over 10 words is refused", r.returncode != 0 and "10" in (r.stderr
 r = q("need", str(tid), "--category", "production", "--risk", "huge", "push it", env=worker(tid), ok=False)
 check("an unknown risk word is refused", r.returncode != 0 and "risk" in (r.stderr + r.stdout).lower(), r.stderr)
 r = q("need", str(tid), "--category", "production", "--preview", "javascript:alert(1)", "push it", env=worker(tid), ok=False)
-check("a preview must be a web address", r.returncode != 0, r.stdout)
+check("a preview must be a web address", r.returncode != 0 and "preview" in (r.stderr + r.stdout).lower() and "unrecognized" not in r.stderr, r.stderr)
+r = q("need", str(tid), "--category", "production", "--no-such-option", "push it", env=worker(tid), ok=False)
+check("an unknown option is still refused", r.returncode != 0 and "unrecognized arguments" in r.stderr, r.stderr)
 q("need", str(tid), "STEP 3: merge the books sync into staging; 412 rows; commands: git merge …", "--category", "production",
   "--ask", "Books sync: staging, then main", "--risk", "contained", "--touches", "the books table on staging",
   "--yes", "merges to staging now; main after the check", "--preview", "https://claude.ai/artifact/AbCdEf123",
@@ -202,7 +204,7 @@ check("… one tap away, with their task", any(k.get("task") == clean for k in v
 check("a Slack wait is waiting on others", [w["task"] for w in v["waiting"]] == [wait] and wait not in per_task, v["waiting"])
 check("low-risk rows can be approved together", set(v["low_risk"]) == {share, send}, v["low_risk"])
 out = q("needs").stdout
-check("q needs names a loose need as need N [session]", "[godfather]" in out, out[:800])
+check("q needs names a loose need as need N [session]", "[varys]" in out, out[:800])
 check("q needs prints one line per decision", out.count(f"#{lead} ") == 1 and "Kept from you" in out and "Waiting on others" in out, out[:600])
 
 # a to-do the operator did isn't handed back to the worker to do
