@@ -82,6 +82,9 @@ def score(folder: Path, model: str | None = None, cases_file: str = "cases.json"
         sys.path.insert(0, str(ROOT / "skills/varys/scripts"))
         import opq_kb
         import opq_recall
+        import opq_replace
+        import opq_used
+        import opq_vet
 
         def ask(text):
             r = subprocess.run(["claude", "-p", "--model", model, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
@@ -99,6 +102,8 @@ def score(folder: Path, model: str | None = None, cases_file: str = "cases.json"
             if bad or not c["needs"]:
                 raise SystemExit(f"case #{c['task']}: " + (f"facts {bad} didn't exist yet (or are forgotten)" if bad else "needs no fact"))
             rewind(con, c["task"])
+            for m in (opq_replace, opq_vet, opq_used):  # what the code needs since the copy was frozen
+                m.ensure(con)
             t = con.execute("SELECT * FROM tasks WHERE id=?", (c["task"],)).fetchone()
             start = time.time()
             picked = opq_recall.pick(con, t, run=ask) if model else None
