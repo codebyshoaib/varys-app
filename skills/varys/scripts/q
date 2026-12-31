@@ -2629,9 +2629,11 @@ def cmd_seen(a, con):
 
 
 def cmd_redo(a, con):
+    import opq_learn
     import opq_vet
     t = opq.get_task(con, a.id)
     text = " ".join(a.text)
+    opq_learn.record(con, t, text)
     resume(con, t["id"], f"Review of your work: {text}\n\nFix that, then finish with q done again.{opq_vet.sent_back(con, t['id'])}", "redo", text)
     print(f"#{t['id']} sent back; {starts(con, t['id'])}")
 
@@ -2702,6 +2704,8 @@ def cmd_send_back(a, con):
     text = " ".join(a.text).strip()
     if not text:
         raise SystemExit('q send-back: say what is missing: q send-back N "ship it to production"')
+    import opq_learn
+    opq_learn.record(con, t, text, "operator")
     resume(con, t["id"], f"The operator sent this back from Done?: {text}\n\nDo that, then finish with q done again.{opq_vet.sent_back(con, t['id'])}", "redo", text)
     opq.event(con, t["id"], "sent-back", text, "operator")
     print(f"#{t['id']} sent back; {starts(con, t['id'])}")
@@ -3461,6 +3465,7 @@ def main():
     s.add_argument("--all", action="store_true"); s.add_argument("--check", action="store_true")
     s = sub.add_parser("inflight"); s.add_argument("args", nargs="*")  # NOTEBOOK.md's In flight, kept short (opq_inflight)
     s = sub.add_parser("retro"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # looks back at finished tasks (opq_retro)
+    s = sub.add_parser("learn"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # what send-backs teach (opq_learn)
     s = sub.add_parser("rules"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # the rules card in every brief
     s = sub.add_parser("doc"); s.add_argument("args", nargs="*")  # #91: the document library
     s.add_argument("--about", action="append"); s.add_argument("--by"); s.add_argument("--task"); s.add_argument("--title")
@@ -3596,6 +3601,13 @@ def main():
     if a.cmd == "inflight":
         import opq_inflight
         return opq_inflight.cli(a.args)
+    if a.cmd == "learn":
+        import opq_learn
+        try:
+            print(opq_learn.cli(con, a.args, a.said))
+        except ValueError as e:
+            raise SystemExit(f"q learn: {e}")
+        return
     if a.cmd == "retro":
         return cmd_retro(a, con)
     if a.cmd == "rules":

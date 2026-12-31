@@ -1619,6 +1619,12 @@ def main():
             log(line)
     except Exception as e:  # noqa: BLE001  never stops a tick
         log(f"retro: {type(e).__name__}: {e}")
+    try:  # what came back is labelled in the background: a mistake, or a new request
+        import opq_learn
+        for line in opq_learn.tick(con, cfg) if not (paused or DRY or level != "ok") else []:
+            log(line)
+    except Exception as e:  # noqa: BLE001  never stops a tick
+        log(f"learn: {type(e).__name__}: {e}")
     poke_godfather(con, gf, state, cfg)
     try:
         tend_backoffice(con, cfg, level)

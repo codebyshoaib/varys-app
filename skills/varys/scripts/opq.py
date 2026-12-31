@@ -268,6 +268,9 @@ DEFAULTS = {
     "RETRO_PER_DAY": "3",
     "RETRO_SAMPLE": "5",
     "RETRO_MODEL": "sonnet",
+    # Learning from mistakes (opq_learn): on = every send-back is kept and labelled by this model; off = none of it.
+    "LEARN": "on",
+    "LEARN_MODEL": "haiku",
     "MONITOR_MAX_PER_TICK": "4",
     "HOME_FIRST": "phone",
 }
@@ -700,6 +703,8 @@ def db() -> sqlite3.Connection:
     opq_used.ensure(con)
     import opq_retro  # looks back at finished tasks
     opq_retro.ensure(con)
+    import opq_learn  # what a send-back says went wrong
+    opq_learn.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
@@ -6814,6 +6819,9 @@ SETTINGS = [
        fields=[_fn("RETRO_PER_DAY", 0, 20, 1, "a day", pre="at most", label="look backs a day"),
                _fn("RETRO_SAMPLE", 0, 50, 1, "smooth ones", pre="one in", label="look backs: one in how many smooth tasks"),
                _fm("RETRO_MODEL", "model", "look back model")]),
+    _r("learn", "queue", "Learning from mistakes", "When finished work is sent back, a small model says whether it was a mistake or a new request. "
+       "Your own label always wins: q learn.", ["LEARN", "LEARN_MODEL"], short="On: send-backs are labelled, so mistakes can teach later tasks.",
+       fields=[{**_ft("LEARN", label="learning from mistakes"), "now": True}, _fm("LEARN_MODEL", "model", "learning model")]),
     _r("godfather_model", "queue", "Varys's model", "The model of Varys's own session.", ["GODFATHER_MODEL"],
        note="Takes effect the next time Varys starts.", fields=[_fm("GODFATHER_MODEL", label="Varys's model")]),
     _r("publisher", "queue", "Publisher", "The small session that publishes pages for the other accounts; it closes after an idle while.",
