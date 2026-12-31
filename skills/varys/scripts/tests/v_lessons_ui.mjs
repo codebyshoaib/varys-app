@@ -59,6 +59,7 @@ try {
   await p.waitForSelector('.lesson-look');
   check('the tab counts what waits', (await p.textContent('.people-tab[data-key="lessons"] .n')) === '2');
   check('one send-back at a time, with how far you are', /0 of 2 looked at/.test(await p.textContent('.lesson-look')) && (await p.$$('.lesson-look > .lesson-head')).length === 1);
+  check('nothing empty is written out', !/null|undefined|\[object/.test(await p.textContent('.lessons')), await p.textContent('.lessons'));
   check('its words stay text', /<b>why<\/b>/.test(await p.textContent('.lesson-said')) && !(await p.$('.lesson-said b')));
   check('the label it has is pressed', (await p.$$eval('.lesson-look .people-chip[aria-pressed="true"]', e => e.map(x => x.textContent))).join() === 'Wrong,New request');
   if (SHOTS) await p.screenshot({ path: join(SHOTS, 'lessons-look-dark.png'), fullPage: true });

@@ -300,10 +300,10 @@
     };
     const pointRow = (p) => {
       const row = h("div.lesson-point", { "data-point": String(p.id) });
-      row.append(h("p.lesson-what", { dir: "auto" }, p.what),
+      row.append(...[h("p.lesson-what", { dir: "auto" }, p.what),
         h("div.people-chips", { role: "group", "aria-label": "What it was" }, v.labels.map(l => h("button.people-chip", { type: "button", "aria-pressed": String(p.label === l),
           onclick: () => { if (p.label !== l) send(row, { action: "label", id: p.id, text: l }); } }, cap(l)))),
-        p.lesson ? h("div.people-facts", lessonRow(p.lesson)) : p.writing ? h("p.people-note", "Its lesson is written in the background.") : null, h("p.err", { role: "alert" }));
+        p.lesson ? h("div.people-facts", lessonRow(p.lesson)) : p.writing ? h("p.people-note", "Its lesson is written in the background.") : null, h("p.err", { role: "alert" })].filter(Boolean));
       return row;
     };
     const sentBack = (s) => [h("p.lesson-head", h("a", { href: `#/task/${s.task}` }, `#${s.task} ${s.title}`), h("span.people-note", ` ${dayWord(s.at)}, sent back by ${s.who === "operator" ? "you" : s.who === "godfather" ? "Varys, for you" : "the back office"}`)),
