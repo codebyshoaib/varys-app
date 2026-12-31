@@ -3,4 +3,7 @@ FROM registry.fedoraproject.org/fedora:41
 RUN dnf install -y --setopt=install_weak_deps=False systemd dbus-broker python3 tmux git procps-ng iproute \
       util-linux which findutils diffutils curl && dnf clean all
 RUN useradd -m -s /bin/bash tester && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/tester
+# Fedora's /etc/shadow has no read bit even for root. Ubuntu's AppArmor profile for unix_chkpwd reaches into containers
+# and denies the override, so on an Ubuntu host PAM refuses the user's systemd manager. Root-readable is enough.
+RUN chmod 0400 /etc/shadow
 CMD ["/usr/sbin/init"]

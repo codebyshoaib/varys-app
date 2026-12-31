@@ -37,6 +37,7 @@ for d in "${distros[@]}"; do
   done
   [ "$up" = 1 ] && echo "   the user's systemd manager is up" | tee -a "$log" ||
     echo "   ! the user's systemd manager never came up: setup will find no services (the service checks will fail)" | tee -a "$log"
+  [ "$up" = 1 ] || "$ENGINE" exec "$name" sh -c "systemctl status --no-pager user@$uid.service; journalctl -b --no-pager -n 40 -u user@$uid.service -u systemd-logind" 2>&1 | tee -a "$log"
   echo "== $d: running the test as tester (uid $uid)"
   "$ENGINE" exec --user tester -w /home/tester -e HOME=/home/tester -e USER=tester -e LOGNAME=tester \
     -e XDG_RUNTIME_DIR="/run/user/$uid" -e DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
