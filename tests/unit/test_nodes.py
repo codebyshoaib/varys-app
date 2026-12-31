@@ -237,6 +237,7 @@ try:
     # #374: a finish waits for the operator's OK ("Done?"); the operator's approval on the hub closes it
     check("…and it finishes: Done? on the hub, with its report", wait(lambda: task(tid)["status"] == "done_check", 90)
           and "finished after the answer" in (task(tid)["report"] or ""), dict(task(tid)))
+    check("…with the worker's own look, its proof sent along", "Checked in the finished version" in (task(tid)["report"] or ""), task(tid)["report"])
     r = hub_q("done-approve", str(tid))
     check("…the operator's approval on the hub closes it", r.returncode == 0 and task(tid)["status"] == "done", r.stdout + r.stderr)
     node_q("node", "tick")

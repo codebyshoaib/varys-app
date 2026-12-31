@@ -17,7 +17,10 @@ WHAT TO DO
    - **Why** — the motivation: who asked, what it unblocks, what happens if we don't.
    - **Where it stands now** — what exists already, what's broken or missing, with evidence (file:line, bead ids, numbers, links). No guessing: if you couldn't confirm something, say what is missing.
    - **Approach** — the steps the worker will take, in order, and where its output goes.
-   - **Done means** — the checkable end state.
+   - **Where it goes** — where the operator will open and use the result, account included (Overleaf, a Google Sheet, a Varys
+     Canvas board, a page on the task, the repo), and what says so: the request, a standing rule, a saved fact. Nothing says
+     so, and the wrong place would mean doing it over: make it a `--needs` question. Never settle it by a guess.
+   - **Done means** — the checkable end state, one line for each thing they asked for, so the worker can check each one.
    - **Size** — S (<30 min), M (one session, 1–3 h) or L (long), and why.
    - **Needs the operator** — every step only they can approve (production pushes, merges and deploys; prod-database writes; anything sent to people; payments; credentials), and where the worker will stop for them. Say "nothing" if nothing.
    - **Risks and open questions** — with your recommendation for each.
