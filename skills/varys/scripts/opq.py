@@ -263,6 +263,11 @@ DEFAULTS = {
     "KB_PICK_MODEL": "haiku",
     # The model that says which older facts a new one makes out of date (opq_replace), hourly when there are new ones; off = never.
     "KB_REPLACE_MODEL": "sonnet",
+    # A look back at finished tasks (opq_retro): how many a day at most (0 = off), one in how many of the tasks that went
+    # smoothly (0 = none of them), and the model.
+    "RETRO_PER_DAY": "3",
+    "RETRO_SAMPLE": "5",
+    "RETRO_MODEL": "sonnet",
     "MONITOR_MAX_PER_TICK": "4",
     "HOME_FIRST": "phone",
 }
@@ -689,6 +694,12 @@ def db() -> sqlite3.Connection:
     con.executescript(KB)
     import opq_replace  # which facts a newer one made out of date
     opq_replace.ensure(con)
+    import opq_vet  # which facts wait for the operator to approve their task
+    opq_vet.ensure(con)
+    import opq_used  # which facts the briefs carried, and what helped
+    opq_used.ensure(con)
+    import opq_retro  # looks back at finished tasks
+    opq_retro.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
@@ -705,7 +716,7 @@ def db() -> sqlite3.Connection:
     import opq_pins  # #390: pinned links (q pin) and the opens that rank the frequent ones
     con.executescript(opq_pins.SCHEMA)
     import opq_worktrees  # #52: what the worktree clean-up removed, and how to bring it back
-    con.executescript(opq_worktrees.SCHEMA)
+    opq_worktrees.ensure(con)
     if not con.execute("SELECT 1 FROM workspaces LIMIT 1").fetchone():
         _first_workspace(con)
     return con
@@ -3135,6 +3146,11 @@ def front_pending(con) -> list:
                 con.execute("UPDATE messages SET delivered_at=?, via='not said: settled already' WHERE id=?", (now(), m["id"]))
                 continue
             m = {**dict(m), "text": text}
+        if m["kind"] == "retro":  # a fix from a look back: dropped once it is answered
+            import opq_retro
+            if not opq_retro.line(con, m["ref"]):
+                con.execute("UPDATE messages SET delivered_at=?, via='not said: answered already' WHERE id=?", (now(), m["id"]))
+                continue
         want = FRONT_STATE.get(m["kind"] or "")
         if want and m["task_id"] and m["task_status"] not in want:
             con.execute("UPDATE messages SET delivered_at=?, via=? WHERE id=?", (now(), f"not said: #{m['task_id']} moved on", m["id"]))
@@ -4583,7 +4599,7 @@ NEED_KINDS = ("question", "plan", "production", "data", "delete", "credential", 
 RISKS = ("none", "low", "contained", "wide")
 RISK_RANK = {"wide": 3, "contained": 2, "low": 1, "none": 0}
 CATEGORY_KIND = {"production": "production", "send": "send", "delete": "delete", "credentials": "credential",
-                 "credential": "credential", "money": "payment", "payment": "payment", "machine": "machine", "data": "data", "sheet-edit": "data"}
+                 "credential": "credential", "money": "payment", "payment": "payment", "machine": "machine", "data": "data", "sheet-edit": "data", "merge": "merge"}
 NEED_PRIMARY = {"question": "Answer…", "plan": "Approve", "send": "Send", "share": "Share", "to-do": "Done"}
 NEED_GROUP = {"question": 0, "send": 2, "share": 2, "to-do": 3}  # the rest (production, plans …) are 1
 ASK_WORDS = 10
@@ -4671,13 +4687,15 @@ def credential_cards(con, cfg: dict | None = None, usage_by_acct: dict | None = 
 
 
 def need_row(n) -> dict:
-    """One need as a row of its own: a loose one, or a task's sheet edit (#51)."""
+    """One need as a row of its own: a loose one, a task's sheet edit (#51), or a merge beside its other steps (#102)."""
+    c = get_card(n)
     return {"key": f"n{n['id']}", "task": None, "need": n["id"], "title": n["session"] or "a session", "status": "open",
             "prio": 2, "updated_at": n["created_at"], "kind": need_kind(n),
             "ask": n["ask"] or ask_line(n["action"]), "risk": n["risk"] if n["risk"] in RISK_RANK else None,
             "meta": [f"from {n['session'] or 'a session'}"], "primary": {"label": get_card(n).get("yes_label") or "Approve", "action": "need-approve"},
             "steps": 1, "touches": n["touches"], "yes_does": n["yes_does"], "undo": n["undo"],
-            "preview": [n["preview"]] if n["preview"] else [], "cards": [need_card(n)], "text": f"{n['category']}: {n['action']}"}
+            "preview": [n["preview"]] if n["preview"] else [], "cards": [need_card(n)],
+            "text": f"{n['action']}\n\n{mask(c.get('details') or '')}".strip() if c.get("merge") else f"{n['category']}: {n['action']}"}
 
 
 def needs_view(con) -> dict:
@@ -4712,16 +4730,21 @@ def needs_view(con) -> dict:
         ns = open_needs.get(t["id"], [])
         edits = [n for n in ns if n["category"] == "sheet-edit"]  # #51: each its own row and its own yes, never the task's Approve
         ns = [n for n in ns if n["category"] != "sheet-edit"]
-        rows += [{**need_row(n), "title": t["title"], "ws": base["ws"], "prio": base["prio"], "meta": [f"for #{t['id']}"]} for n in edits]
+        reason = (t["park_reason"] or "").strip()
+        if reason.startswith("Waiting on the operator to approve:"):
+            reason = ""
+        merges = [n for n in ns if n["category"] == "merge"]  # #102: the task's own row when it waits for nothing else
+        merge_why = {n["id"]: mask(f"{t['title']}. {n['action']}") for n in merges}
+        if len(ns) > 1 or reason:
+            edits, ns = edits + merges, [n for n in ns if n not in merges]
+        rows += [{**need_row(n), "title": t["title"], "ws": base["ws"], "prio": base["prio"], "meta": [f"for #{t['id']}"],
+                  **({"card": {"why": merge_why[n["id"]]}} if n["id"] in merge_why else {})} for n in edits]
         mine = [n for n in ns if not scratch_cleanup(n)]
         scratch = [n for n in ns if scratch_cleanup(n)]
         if scratch:
             cleanup += len(scratch)
             kept_items.append({"task": t["id"], "title": t["title"], "why": "scratch cleanup", "n": len(scratch),
                                "text": "\n".join(f"{n['category']}: {n['action']}" for n in scratch)})
-        reason = (t["park_reason"] or "").strip()
-        if reason.startswith("Waiting on the operator to approve:"):
-            reason = ""
         if edits and not ns and not reason:
             continue
         question = bool(reason) or not ns
@@ -4757,7 +4780,8 @@ def needs_view(con) -> dict:
                      "primary": {"label": (len(mine) == 1 and get_card(head).get("yes_label")) or NEED_PRIMARY.get(kind, "Approve"), "action": "approve"}, "steps": len(mine),
                      "touches": pick("touches"), "yes_does": pick("yes_does"), "undo": pick("undo"),
                      "preview": list(dict.fromkeys(n["preview"] for n in mine if n["preview"])),
-                     "cards": [need_card(n) for n in mine], "text": steps_text})
+                     "cards": [need_card(n) for n in mine], "text": steps_text,
+                     **({"card": {"why": merge_why[head["id"]]}} if head["id"] in merge_why else {})})
     rows += [need_row(n) for n in open_needs.get(None, [])]
     rows.sort(key=lambda r: (r["prio"], NEED_GROUP.get(r["kind"], 1), -RISK_RANK.get(r["risk"], -1), r["updated_at"] or 0))
     week = now() - 7 * 86400
@@ -4772,7 +4796,7 @@ def needs_view(con) -> dict:
     for g in list(groups.values())[:20]:
         kept_items.append({**g, "text": "\n".join(g["text"][:10])})
     low = [r["task"] if r["task"] else f"n{r['need']}" for r in rows
-           if r["kind"] not in ("question", "plan", "to-do") and r["risk"] in ("none", "low")]
+           if r["kind"] not in ("question", "plan", "to-do", "merge") and r["risk"] in ("none", "low")]
     try:
         creds = credential_cards(con)
     except Exception:  # noqa: BLE001 — a credential read never takes Needs you down
@@ -6548,8 +6572,8 @@ OTHER_KEYS = {"THEME": "paper", "THEME_OWN": "", "THEME_FOLLOW_DEVICE": "on", "G
               # #346: the operator's Google Calendar (opq_cal): a hold first, then a SEND card; reminders as events; the working day
               "CAL_BOOKING": "hold", "CAL_REMINDERS": "on", "CAL_DAY_START": "09:00", "CAL_DAY_END": "18:00", "CAL_TZ": "",
               "MAIL_ALERTS": "",  # #45: the senders whose new mail is a line on the for-you list (opq_mail): NAME=domain, commas between
-              # #52: finished tasks' git worktrees (opq_worktrees): off | list (nothing is touched) | on; days after a task closed; and
-              # by repo, commas between: the branch work lands on, repos never touched (a word), folders that are made again
+              # #52: finished tasks' git worktrees (opq_worktrees): off | list (nothing is touched) | on; days before a closed task's
+              # build files go; and by repo, commas between: the branch work lands on, repos never touched (a word), folders that are made again
               "WORKTREE_CLEAN": "list", "WORKTREE_DAYS": "3", "WORKTREE_MAIN": "", "WORKTREE_LIST_ONLY": "", "WORKTREE_JUNK": ""}
 MODEL_CHOICES = [["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -6785,6 +6809,11 @@ SETTINGS = [
        note="New sessions only.", fields=[_fe("BACKOFFICE_EFFORT", "back office effort")]),
     _r("publisher_effort", "queue", "Publisher effort", "How hard the publisher thinks.", ["PUBLISHER_EFFORT"],
        note="New sessions only.", fields=[_fe("PUBLISHER_EFFORT", "publisher effort")]),
+    _r("retro", "queue", "Looking back", "After a finished task, a session may read how the work went and suggest one fix; you decide. Tasks "
+       "that were sent back or stopped go first, then one in N of the others. 0 a day: off.", ["RETRO_PER_DAY", "RETRO_SAMPLE", "RETRO_MODEL"],
+       fields=[_fn("RETRO_PER_DAY", 0, 20, 1, "a day", pre="at most", label="look backs a day"),
+               _fn("RETRO_SAMPLE", 0, 50, 1, "smooth ones", pre="one in", label="look backs: one in how many smooth tasks"),
+               _fm("RETRO_MODEL", "model", "look back model")]),
     _r("godfather_model", "queue", "Varys's model", "The model of Varys's own session.", ["GODFATHER_MODEL"],
        note="Takes effect the next time Varys starts.", fields=[_fm("GODFATHER_MODEL", label="Varys's model")]),
     _r("publisher", "queue", "Publisher", "The small session that publishes pages for the other accounts; it closes after an idle while.",
@@ -6801,11 +6830,11 @@ SETTINGS = [
        "Off: tasks close themselves when finished, as before.", ["DONE_APPROVAL"], short="On: nothing is done until you say so.",
        fields=[{**_ft("DONE_APPROVAL", label="done needs your OK"), "now": True}]),
     # #52: finished tasks' git worktrees
-    _r("worktrees", "queue", "Work folder clean-up", "Removes a finished task's git worktree an hour after you approve it, if it is merged "
-       "and nothing would be lost; a daily check gets the rest. Branches stay. See: q worktrees.",
-       ["WORKTREE_CLEAN", "WORKTREE_DAYS"], short="An hour after your OK, if merged. Branches stay.",
+    _r("worktrees", "queue", "Work folder clean-up", "Removes a finished task's git worktree within ten minutes of its merge, whoever merged it, if "
+       "nothing would be lost; a daily check gets the rest. Branches stay. See: q worktrees.",
+       ["WORKTREE_CLEAN", "WORKTREE_DAYS"], short="As soon as its work is merged. Branches stay.",
        fields=[_fc("WORKTREE_CLEAN", [["off", "Off"], ["list", "List only"], ["on", "On"]], label="work folder clean-up"),
-               _fn("WORKTREE_DAYS", 1, 60, 1, "days", pre="daily check removes after", label="work folder clean-up: days")]),
+               _fn("WORKTREE_DAYS", 1, 60, 1, "days", pre="build files go after", label="work folder clean-up: days")]),
     _r("idle", "queue", "Idle worker", "A worker silent this long is nudged; if it then does nothing, it is parked for a look.",
        ["IDLE_NUDGE_MIN", "IDLE_GIVEUP_MIN", "BG_IDLE_MAX_MIN"], fields=[_fn("IDLE_NUDGE_MIN", 5, 240, 1, "min", pre="nudge after", label="nudge after"),
                                                       _fn("IDLE_GIVEUP_MIN", 5, 240, 1, "min later", " min", "park", "park after"),

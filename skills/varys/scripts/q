@@ -175,7 +175,8 @@ starts) run these. Stages: inbox → planning → plan_ready (waits for the oper
   q worktrees [ls] | plan [--with <folder>] | apply <list> [--skip <folder>] | log | restore <n>
                                  finished tasks' git worktrees (#52, opq_worktrees), no model: what would go, a numbered list for
                                  the operator to approve, carrying it out (their step), what went and how to bring it back.
-                                 WORKTREE_CLEAN on: an hour after a task is approved as done, and a daily check
+                                 WORKTREE_CLEAN on: within ten minutes of the merge, and a daily check (#102). A repo with no
+                                 remote: q done leaves a "Merge into main?" card (q approve N merges, q decline N keeps the branch)
   q say "text" [--source s]      a message for Varys (the Slack watcher uses it: --source slack is the operator,
                                  so it comes at the next pause; anything else with their next message)
   q say --task N "text"          (#64) the operator's words about task N (the dashboard's task box): on its timeline
@@ -998,7 +999,8 @@ def cmd_mon(a, con):
 
 
 KB_ACTS = ("show", "search", "people", "projects", "decisions", "add", "note", "now", "forget", "confirm", "unforget", "unlink",
-           "merge", "import", "export", "tidy", "check-new")
+           "merge", "import", "export", "tidy", "check-new", "keep", "fix", "drop",
+           "apart", "idle", "archive", "recheck-old")
 
 
 def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
@@ -1011,7 +1013,7 @@ def _kb_page_text(con, kb, v: dict, all_: bool = False) -> str:
     facts = v["facts"] if not all_ else [kb.fact_view(f) for f in kb.with_marks(con, kb._facts(con, v["id"], True))]
     for f in facts:
         tags = [f["by"], f["source"]["label"]] + (["not confirmed"] if f["unconfirmed"] else []) + (["stale?"] if f["stale"] else []) \
-            + (["confirmed"] if f["confirmed"] else []) + (["REPLACED" if f["replaced"] else "FORGOTTEN"] if f["forgotten"] else [])
+            + (["confirmed"] if f["confirmed"] else []) + (["REPLACED" if f["replaced"] else "ARCHIVED" if f["archived"] else "FORGOTTEN"] if f["forgotten"] else [])
         out.append(f"  [{f['id']}] {f['day']:7} {f['text']}  — {' · '.join(t for t in tags if t)}")
         if f["said"]:
             out.append(f"  {'':12} the operator: \"{f['said']}\"")
@@ -1047,9 +1049,11 @@ def cmd_kb(a, con):
     args = list(a.args)
     act = args.pop(0) if args and args[0] in KB_ACTS else ("show" if args else "")
     role = os.environ.get("OPQ_ROLE") or ""
-    if (act in ("forget", "confirm", "unforget", "unlink", "merge") and role in kb.KEEPERS
-            or act in ("forget", "confirm", "unforget", "unlink") and role == "backoffice"):  # #62's back office may merge (the tidy)
+    if (act in ("forget", "confirm", "unforget", "unlink", "merge", "apart", "archive") and role in kb.KEEPERS
+            or act in ("forget", "confirm", "unforget", "unlink", "archive") and role == "backoffice"):  # #62's back office may merge (the tidy)
         raise SystemExit(f"q kb {act}: only the operator decides that (Varys, on their word); add what you know with q kb note")
+    if act == "recheck-old" and role not in ("", "godfather"):
+        raise SystemExit("q kb recheck-old: only the operator runs that (Varys, on their word)")
     if act == "check-new" and (role in ("worker", "planner", "publisher", "backoffice") or a.all and role == "schedule"):
         raise SystemExit("q kb check-new: the hourly schedule does that; only the operator goes through every fact (Varys, on their word)")
     try:
@@ -1147,6 +1151,32 @@ def cmd_kb(a, con):
                 f = kb.set_fact(con, fid, act)
                 print(f"{act}{'ten' if act == 'forget' else 'ed'}: [{f['id']}] on {f['page_name']}: {opq._cut(f['text'], 90)}")
             return
+        if act in ("keep", "fix", "drop"):  # a session's own facts, after its work was sent back (opq_vet)
+            import opq_vet
+            if not args or act == "fix" and len(args) < 2:
+                raise SystemExit(f"q kb {act}: {opq_vet.HOW}")
+            for fid in args[:1] if act == "fix" else args:
+                f = opq_vet.settle(con, fid, act, os.environ.get("OPQ_TASK") if role in opq_vet.HELD_ROLES else None, " ".join(args[1:]))
+                print({"keep": "kept", "fix": "fixed, now", "drop": "dropped"}[act] + f" [{f['id']}]: {opq._cut(f['text'], 90)}")
+            return
+        if act == "apart":
+            if len(args) != 2:
+                raise SystemExit('q kb apart "<page>" "<page>"  (names alike, two different things)')
+            print("{} and {} are two things: the weekly look won't name them again".format(*kb.set_apart(con, *args)))
+            return
+        if act in ("idle", "archive"):
+            import opq_used
+            if act == "archive" and not args:
+                raise SystemExit("q kb archive <n>… | idle  (q kb idle lists what no work has used; q kb unforget <n> brings one back)")
+            if act == "archive":
+                fs = opq_used.archive(con, [f["id"] for f in opq_used.idle(con)] if args == ["idle"] else args)
+                print(f"archived {len(fs)} fact(s); q kb unforget <n> brings one back")
+                return
+            fs = opq_used.idle(con)
+            for f in fs:
+                print(f"  [{f['id']}] {f['page']}: {opq._cut(f['text'], 110)} ({kb.day(f['at'])}, carried {f['carried']}×)")
+            print(f"{len(fs)} fact(s) no work has used (q kb archive idle hides them all, and keeps them)")
+            return
         if act == "unlink":
             if len(args) < 2:
                 raise SystemExit("q kb unlink <page> <task>")
@@ -1172,6 +1202,14 @@ def cmd_kb(a, con):
                 raise SystemExit("q kb export <folder>")
             n = kb.export_dir(con, args[0])
             print(f"wrote {n} page(s) and index.md to {args[0]} (a copy: the queue stays the truth)")
+            return
+        if act == "recheck-old":  # once: sessions' facts written before their task was sent back (opq_vet)
+            import opq_vet
+            r = opq_vet.recheck_old(con)
+            for f, t, text, why in r["wrong"]:
+                print(f"  [{f}] #{t}: {opq._cut(text, 160)}\n      wrong: {why}")
+            print(f"looked at {r['facts']} fact(s): {len(r['wrong'])} wrong now, marked where they are shown"
+                  + (f"; {r['failed']} without a usable answer (run it again)" if r["failed"] else "") + ". Forget one: q kb forget <n>; still right: q kb confirm <n>")
             return
         if act == "check-new":
             import opq_replace
@@ -1203,14 +1241,56 @@ def cmd_kb(a, con):
             if parts:  # the weekly check: merge what is clearly one page; the operator hears the rest only if it matters
                 text = "the knowledge base's weekly look: " + " · ".join(parts)
                 if hasattr(opq, "back_add"):  # #62's back office does it out of the operator's chat
-                    opq.back_add(con, text + ". Merge what is clearly one page (q kb merge); q front the rest in one line only "
-                                 "if it matters to the operator", "kb-tidy", ref="kb", source="kb tidy")
+                    opq.back_add(con, text + ". Merge what is clearly one page (q kb merge); two different things: q kb apart \"<one>\" "
+                                 "\"<other>\", so they don't come back; not sure: q front one line asking the operator. q front the rest only if it matters to them", "kb-tidy", ref="kb", source="kb tidy")
                 else:
                     con.execute("INSERT INTO messages(at, source, text) VALUES (?,?,?)", (opq.now(), "kb tidy", text))
-            print(" · ".join(parts) if parts else "the knowledge base is tidy")
+            import opq_used
+            line = opq_used.weekly(con)
+            print(" · ".join(parts + ([line] if line else [])) or "the knowledge base is tidy")
             return
     except ValueError as e:  # Refused too
         raise SystemExit(f"q kb {act}: {'refused: ' if isinstance(e, kb.Refused) else ''}{e}")
+
+
+def cmd_retro(a, con):
+    """q retro: what looks back at finished tasks found · yes <task> --said "<their words>" · no <task>. (run <task>: the tick's.)"""
+    import subprocess
+
+    import opq_retro
+    act, role = a.args[0] if a.args else "ls", os.environ.get("OPQ_ROLE") or ""
+    if act != "ls" and role not in ("", "godfather"):
+        raise SystemExit("q retro: only the operator decides on a suggestion (Varys, on their word)")
+    try:
+        if act == "run" and len(a.args) == 2:
+            print(opq_retro.look(con, a.args[1]))
+        elif act in ("yes", "no") and len(a.args) == 2:
+            if act == "yes" and role and not (a.said or "").strip():
+                raise ValueError('quote the operator\'s yes: --said "<their words>"')
+            tid = int(a.args[1].lstrip("#"))
+            text = opq_retro.answer(con, tid, act == "yes", " ".join((a.said or "").split())[:300])
+            if act == "no":
+                print(f"#{tid}: closed, nothing changes")
+                return
+            r = subprocess.run([sys.executable, os.path.abspath(__file__), "add", "-", "--workspace", str(opq.task_workspace(con, opq.get_task(con, tid))["name"])],
+                               input=text, capture_output=True, text=True)
+            if r.returncode != 0:
+                con.execute("UPDATE retros SET state='found' WHERE task_id=?", (tid,))
+                raise ValueError((r.stderr or r.stdout).strip())
+            m = re.match(r"#(\d+)", r.stdout)
+            con.execute("UPDATE retros SET new_task=? WHERE task_id=?", (int(m[1]) if m else None, tid))
+            print(r.stdout.strip())
+        elif act == "ls":
+            rows = con.execute("SELECT * FROM retros WHERE state!='passed' ORDER BY at DESC LIMIT 20").fetchall()
+            for r in rows:
+                f = json.loads(r["finding"]) if r["state"] in ("found", "yes", "no") else {}
+                print(f"#{r['task_id']} · {r['kind']} · {r['state']}" + (f" → #{r['new_task']}" if r["new_task"] else "")
+                      + (f"\n    {f['moment']}\n    fix: {f['fix']}" if f else f" ({r['finding']})" if r["finding"] else ""))
+            print("" if rows else "no looks back yet")
+        else:
+            raise ValueError('use: q retro · q retro yes <task> --said "<their words>" · q retro no <task>')
+    except ValueError as e:
+        raise SystemExit(f"q retro: {e}")
 
 
 def _doc_line(d: dict) -> str:
@@ -2028,6 +2108,15 @@ def cmd_done(a, con):
     t = opq.get_task(con, tid)
     if t["status"] == "planning":
         raise SystemExit("q done: you're the planner — finish with q plan --file <plan> --what \"…\" --why \"…\"")
+    import opq_vet
+    left = opq_vet.not_settled(con, tid)
+    if left:
+        raise SystemExit(f"q done: {left}")
+    import opq_used
+    try:
+        used = opq_used.parse(con, a.helped, a.wrong)
+    except ValueError as e:
+        raise SystemExit(f"q done: {e}")
     report = Path(a.report_file).read_text() if a.report_file else (a.report or "")
     details = "\n\n".join(x for x in (report.strip(), details_text("done", a.details_file)) if x)
     if a.live and a.live not in opq.LIVE_WHERE:  # where the work is live (#43); kept for one release (#134: --where)
@@ -2048,12 +2137,17 @@ def cmd_done(a, con):
     if a.live:
         opq.update(con, tid, live=a.live)
     opq.set_card(con, tid, "report", card)
+    if a.helped or a.wrong:
+        opq_used.said(con, tid, *used)
+    import opq_merge  # #102: in a repo with no remote, commits main doesn't hold ask "Merge into main?"
+    asked = opq_merge.ask(con, t)
     open_needs = con.execute("SELECT * FROM needs WHERE task_id=? AND status='open'", (tid,)).fetchall()
     if open_needs:
         reason = "Waiting on the operator to approve:\n" + "\n".join(f"- {n['category']}: {n['action']}" for n in open_needs)
         opq.update(con, tid, status="parked", report=details, park_reason=reason, finished_at=opq.now(), reviewed=0)
         opq.event(con, tid, "parked", f"done except {len(open_needs)} operator-only step(s)")
-        print(f"#{tid} parked: the work is done except {len(open_needs)} step(s) the operator must approve. Stop here.")
+        print(f"#{tid} parked: the work is done except {len(open_needs)} step(s) the operator must approve"
+              + (", the merge of your branch among them (never merge it yourself)" if asked else "") + ". Stop here.")
     else:
         if opq.done_approval():  # #374: finished is not done until the operator says so
             opq.update(con, tid, status="done_check", report=details, finished_at=opq.now(), reviewed=0, resume_prompt=None,
@@ -2332,6 +2426,18 @@ def approve_edit(con, n, note):
     print(f"need {n['id']} approved: edit {num}, this one edit only; {starts(con, t['id'])}")
 
 
+def approve_merge(con, n, note):
+    """#102: "Merge into main?", yes: merged here and now with no session; only a merge that can't be made goes back to the worker."""
+    import opq_merge
+    said, prompt = opq_merge.approve(con, n, note)
+    tid = n["task_id"]
+    if prompt:
+        resume(con, tid, prompt, "approved", said)
+        return print(f"#{tid}: {said}; {starts(con, tid)}")
+    print(f"#{tid}: {said}")
+    kick()
+
+
 def go_on(con, t, prompt, note, kind):
     """A parked task goes on after an answer to one of its sheet edits; what else it waits for still waits, and it is told so."""
     left = con.execute("SELECT ask FROM needs WHERE task_id=? AND status='open' ORDER BY id", (t["id"],)).fetchall()
@@ -2353,6 +2459,8 @@ def approve_need(a, con):
     n, note = need_args(a, "approve")
     if n["category"] == "sheet-edit" and n["task_id"] is not None:
         return approve_edit(con, n, note)
+    if n["category"] == "merge" and opq.get_card(n).get("merge"):
+        return approve_merge(con, n, note)
     if n["task_id"] is not None:
         raise SystemExit(f"q approve: need {n['id']} belongs to #{n['task_id']}; approve it with q approve {n['task_id']} "
                          "(that resumes the task to do it)")
@@ -2400,6 +2508,10 @@ def decline_need(a, con):
                 "SELECT 1 FROM needs WHERE task_id=? AND status='open'", (t["id"],)).fetchone():
             go_on(con, t, f"The operator said no to edit {opq.get_card(n).get('sheet_edit')} of a Google Sheet. Don't write it, and don't ask for it again.\n", note, "declined")
             return print(f"need {n['id']} closed; {starts(con, t['id'])}")
+    if n["category"] == "merge" and opq.get_card(n).get("merge"):  # #102: Keep the branch
+        import opq_merge
+        opq_merge.settle(con, {"id": n["task_id"]})
+        return print(f"#{n['task_id']}: {opq_merge.declined(con, n)}")
     print(f"need {n['id']} closed" + (f" ({note})" if note else "") + (f"; #{n['task_id']} stays as it is" if n["task_id"] else ""))
 
 
@@ -2425,6 +2537,15 @@ def cmd_approve(a, con):
     if edits and len(edits) < len(needs):
         needs = [n for n in needs if n["category"] != "sheet-edit"]
         print("Not approved, each needs its own yes: " + ", ".join(f"edit {opq.get_card(n).get('sheet_edit')} (need {n['id']})" for n in edits))
+    merges = [n for n in needs if n["category"] == "merge" and opq.get_card(n).get("merge")]  # #102: nor to a merge among them
+    if len(merges) == len(needs) == 1:
+        return approve_merge(con, merges[0], note)
+    if merges and len(merges) == len(needs):
+        raise SystemExit(f"q approve: {len(merges)} merges wait on #{t['id']}; approve them one at a time: "
+                         + " · ".join(f"q approve --need {n['id']} ({opq.get_card(n)['merge'].get('branch')})" for n in merges))
+    if merges:
+        needs = [n for n in needs if n not in merges]
+        print("Not approved, each needs its own yes: " + ", ".join(f"{n['ask']} (need {n['id']})" for n in merges))
     sheet_yes(con, needs)
     for n in needs:
         con.execute("UPDATE needs SET status='approved', decided_at=? WHERE id=?", (opq.now(), n["id"]))
@@ -2508,9 +2629,10 @@ def cmd_seen(a, con):
 
 
 def cmd_redo(a, con):
+    import opq_vet
     t = opq.get_task(con, a.id)
     text = " ".join(a.text)
-    resume(con, t["id"], f"Review of your work: {text}\n\nFix that, then finish with q done again.", "redo", text)
+    resume(con, t["id"], f"Review of your work: {text}\n\nFix that, then finish with q done again.{opq_vet.sent_back(con, t['id'])}", "redo", text)
     print(f"#{t['id']} sent back; {starts(con, t['id'])}")
 
 
@@ -2571,6 +2693,7 @@ def cmd_done_approve(a, con):
 
 def cmd_send_back(a, con):
     """#374: from Done?, with words: the worker runs again (a redo)."""
+    import opq_vet
     refuse_done_role("send-back")
     t = opq.get_task(con, a.id)
     if t["status"] != "done_check":
@@ -2579,7 +2702,7 @@ def cmd_send_back(a, con):
     text = " ".join(a.text).strip()
     if not text:
         raise SystemExit('q send-back: say what is missing: q send-back N "ship it to production"')
-    resume(con, t["id"], f"The operator sent this back from Done?: {text}\n\nDo that, then finish with q done again.", "redo", text)
+    resume(con, t["id"], f"The operator sent this back from Done?: {text}\n\nDo that, then finish with q done again.{opq_vet.sent_back(con, t['id'])}", "redo", text)
     opq.event(con, t["id"], "sent-back", text, "operator")
     print(f"#{t['id']} sent back; {starts(con, t['id'])}")
 
@@ -3336,6 +3459,8 @@ def main():
     s.add_argument("--alias", action="append"); s.add_argument("--about"); s.add_argument("--said"); s.add_argument("--source")
     s.add_argument("--task"); s.add_argument("--allow-contact", dest="allow_contact", action="store_true")
     s.add_argument("--all", action="store_true"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("inflight"); s.add_argument("args", nargs="*")  # NOTEBOOK.md's In flight, kept short (opq_inflight)
+    s = sub.add_parser("retro"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # looks back at finished tasks (opq_retro)
     s = sub.add_parser("rules"); s.add_argument("args", nargs="*"); s.add_argument("--said")  # the rules card in every brief
     s = sub.add_parser("doc"); s.add_argument("args", nargs="*")  # #91: the document library
     s.add_argument("--about", action="append"); s.add_argument("--by"); s.add_argument("--task"); s.add_argument("--title")
@@ -3361,7 +3486,7 @@ def main():
     s = sub.add_parser("done"); s.add_argument("id", nargs="?"); s.add_argument("--report"); s.add_argument("--report-file")
     s.add_argument("--live")  # #43; kept for one release (#134: --where)
     s.add_argument("--outcome"); s.add_argument("--details-file")  # #134: the report card
-    for k in ("where", "changed", "note", "next", "evidence"):
+    for k in ("where", "changed", "note", "next", "evidence", "helped", "wrong"):  # the last two: of the facts in the brief (opq_used)
         s.add_argument(f"--{k}", action="append")
     for name in ("park", "need"):
         s = sub.add_parser(name); s.add_argument("id", nargs="?"); s.add_argument("text", nargs="*")
@@ -3468,6 +3593,11 @@ def main():
         return
     if a.cmd == "gate":
         return cmd_gate(a)
+    if a.cmd == "inflight":
+        import opq_inflight
+        return opq_inflight.cli(a.args)
+    if a.cmd == "retro":
+        return cmd_retro(a, con)
     if a.cmd == "rules":
         import opq_rules
         return opq_rules.cli(con, a.args, a.said)

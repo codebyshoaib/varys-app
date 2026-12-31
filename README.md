@@ -36,6 +36,7 @@ Workers run without asking permission for each command, so a hook checks each to
 hands them to you as a step to approve:
 
 - production pushes, merges and deploys, and writes to production databases
+- merging into your main branch, on this computer too
 - anything that reaches other people: email, Slack, invites
 - payments
 - credentials
@@ -47,6 +48,13 @@ You see the exact command, the risk and how to undo it. If the gate itself crash
 **The gate is a set of rules, not a sandbox.** It reads commands and recognises risky ones. It can miss one it doesn't
 know. The sessions run as you, with your files and your logins. Read
 [`gate_rules.py`](skills/varys/scripts/gate_rules.py) before you trust it with anything you can't get back.
+
+### When work is merged
+
+Each task works in a folder of its own (a git worktree). Varys notices the merge within ten minutes, whoever made it, and removes
+the folder if nothing in it would be lost; the branch stays, and `q worktrees restore` brings the folder back. In a repo with no
+remote there is no pull request, so a finishing task asks you "Merge into main?". New installs only list the folders: turn the
+clean-up on under Settings, Work folder clean-up.
 
 ### The dashboard
 

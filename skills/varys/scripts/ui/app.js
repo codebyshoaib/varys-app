@@ -63,7 +63,7 @@
 
   // what each kind of decision is called on its tag
   const KIND = { plan: "Plan to approve", production: "Goes live", delete: "Deletes something", send: "Sends to people",
-    question: "Question", done: "Done?", data: "Writes data", credential: "Uses a credential", money: "Spends money",
+    question: "Question", done: "Done?", data: "Writes data", credential: "Uses a credential", money: "Spends money", merge: "Merge",
     prompt: "Waits for your answer" };  // #43: a session on a prompt of Claude Code's
   const RISK = { wide: "Reaches many people", contained: "Contained", low: "Low risk" };
   const SETTLED = { approve: "Approved", "need-approve": "Approved", "done-approve": "Marked done", revise: "Sent back",
@@ -220,21 +220,24 @@
   // a sheet edit's cells, now and after (#51), read from its private file when the card is drawn; an edit never changes, so once
   const edits = new Map();
   const editOf = (r) => { const c = (r && r.cards || []).filter(x => x.sheet_edit); return c.length === 1 && r.cards.length === 1 ? c[0].sheet_edit : null; };
-  // its own two answers, wherever it shows: a yes here is to this edit, never to the task's other steps
-  function editAnswers(need, label) {
+  // its own two answers, wherever it shows: a yes here is to this edit (or this merge, #102), never to the task's other steps
+  function editAnswers(need, label, no) {
     const err = h("p.err", { role: "alert" }), btns = [];
     const press = (text, action, cls) => {
       const b = h("button.btn" + cls, { type: "button" }, text);
       b.addEventListener("click", async () => {
         btns.forEach(x => (x.disabled = true)); err.textContent = "";
-        try { await api("/api/act", { action, id: String(need), text: "" }); toast(action === "need-approve" ? "Approved." : "Nothing changes."); refresh(); }
+        try { const j = await api("/api/act", { action, id: String(need), text: "" }); toast(no ? saidOf(j) : action === "need-approve" ? "Approved." : "Nothing changes."); refresh(); }
         catch (e) { btns.forEach(x => (x.disabled = false)); err.textContent = e.message; }
       });
       btns.push(b);
       return b;
     };
-    return h("div.sheet-edit-a", h("div.actions", press(label, "need-approve", ".primary"), press("No", "need-close", "")), err);
+    return h("div.sheet-edit-a", h("div.actions", press(label, "need-approve", ".primary"), press(no || "No", "need-close", "")), err);
   }
+  // what a merge's answer did, in q's own words: it may not have merged (#102)
+  const KEEP_BRANCH = "Keep the branch";
+  const saidOf = (j) => { const s = String((j && j.out) || "Done").split("\n")[0].split("; ")[0]; return s.replace(/([^.])$/, "$1."); };
   function sheetEdit(n) {
     const box = h("div.sheet-edit", { "data-edit": String(n) }, h("p.sheet-edit-t", "Reading the change…"));
     const draw = (v, all) => {
@@ -280,10 +283,10 @@
       row.querySelectorAll("button").forEach(b => (b.disabled = true));
       const a = isNeed ? (action === "approve" ? "need-approve" : action === "decline" ? "need-close" : action) : action;
       try {
-        await api("/api/act", { action: a, id: String(id), text: text || "" });
+        const j = await api("/api/act", { action: a, id: String(id), text: text || "" });
         row.style.maxHeight = row.scrollHeight + "px";
         requestAnimationFrame(() => row.classList.add("settling"));
-        toast(`${SETTLED[a] || "Done"}${isNeed ? "" : ` #${tid}`}.`);
+        toast(r.kind === "merge" ? saidOf(j) : `${SETTLED[a] || "Done"}${isNeed ? "" : ` #${tid}`}.`);
         setTimeout(() => { busy.delete(key); refresh(); }, 220);
       } catch (e) {
         busy.delete(key);
@@ -339,6 +342,7 @@
     // data-swipe: what a swipe on the phone presses (right: the main action, left: Send back or Skip)
     if (r.status === "plan_ready") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("revise") }, "Send back"));
     else if (r.status === "done_check") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => askWords("send-back") }, "Send back"));
+    else if (r.kind === "merge") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => act("decline") }, KEEP_BRANCH));
     else if (pa === "approve") btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => act("decline") }, "Skip this step"));
     else if (edit) btns.push(h("button.btn", { type: "button", "data-swipe": "back", onclick: () => act("decline") }, "No"));
     const dbtn = h("button.btn.text", { type: "button", "aria-expanded": isNeed ? "false" : null, onclick: () => (isNeed ? details(dbtn) : openTask(tid)) },
@@ -837,7 +841,7 @@
 
   // ---- what page-*.js files use ----
   window.V = { h, icon, ICONS, api, b64u, unb64u, ago, clock, cap, num, plural, toast, refresh, soon, on, off, KIND, RISK, SETTLED, ASKS,
-    sheetEdit, editOf, editAnswers, state: () => S, route: () => route, deadAccount, waitingOn, promptOf,
+    sheetEdit, editOf, editAnswers, saidOf, KEEP_BRANCH, state: () => S, route: () => route, deadAccount, waitingOn, promptOf,
     page(key, def) { pages[key] = def; if (route.page === key && document.readyState !== "loading") go(); } };
 
   window.addEventListener("hashchange", go);

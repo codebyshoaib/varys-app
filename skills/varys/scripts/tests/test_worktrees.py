@@ -3,7 +3,7 @@
 
 What may go (merged, squash-merged with and without GitHub), what never may (untracked, .env, not merged, reverted, an open
 task, a program in it, a detached commit, a repo that is off limits, a folder Varys didn't make), build files, the list the
-operator approves, Python environments and tool caches (#76), the hour after a task closes, the daily check, putting back, the records of folders gone, the gate.
+operator approves, Python environments and tool caches (#76), the daily check, putting back, the records of folders gone, the gate.
 Run: tests/sandbox.sh python3 tests/test_worktrees.py"""
 import os as _o, pwd as _pw, sys as _s  # #430 home guard: tests write fake logins under HOME, so never a real one
 _h, _sb = _o.path.realpath(_o.environ.get("HOME") or "/nonexistent"), _o.path.realpath(_o.environ.get("SANDBOX") or "/nonexistent")
@@ -172,9 +172,11 @@ check("a merged PR at another commit: kept", verdict(p5), "keep")
 check("a merged PR into another branch: kept", verdict(p5), "keep")
 (T / "gh.json").write_text(json.dumps([{"number": 7, "headRefOid": head, "baseRefName": "main"}]))
 check("a PR squash-merged at this commit: remove", (verdict(p5), see(p5)["why"]), ("remove", "PR #7 is merged"))
-check("… asked of the right repo", "--repo someone/hub --state merged --head pr" in (T / "gh.log").read_text())
+check("… asked of the right repo", "--repo someone/hub --state merged" in (T / "gh.log").read_text())
 g(hub, "merge", "-q", "--squash", "pr"); g(hub, "commit", "-qm", "local only")
 (T / "gh.json").write_text("[]")
+check("a PR found merged is remembered, not asked about again", verdict(p5), "remove")
+con.execute("DELETE FROM kv WHERE k LIKE 'wt_pr:%'")
 check("with a remote, a local squash doesn't count", verdict(p5), "keep")
 
 # ── what would be lost ───────────────────────────────────────────────────────────────────────
@@ -242,14 +244,16 @@ tool = app / ".claude" / "worktrees" / "agent-1"
 g(app, "worktree", "add", "-q", "-b", "agent-1", str(tool))
 made(task(), tool, branches=["agent-1"])
 check("under .claude/worktrees: listed only", (verdict(tool), see(tool)["why"]), ("list", "a tool made it"))
-for st in ("running", "planning", "plan_ready", "parked", "ready", "done_check", "inbox"):
+for st in ("running", "planning", "plan_ready", "parked", "ready", "inbox"):
     con.execute("UPDATE tasks SET status=? WHERE id=?", (st, t))
     check(f"its task is {st}, with no process in it: kept for now", (verdict(p), see(p)["wait"]), ("keep", True))
+con.execute("UPDATE tasks SET status='done_check' WHERE id=?", (t,))
+check("merged and at Done?: remove, the OK isn't waited for (#102)", verdict(p), "remove")
 con.execute("UPDATE tasks SET status='done', updated_at=? WHERE id=?", (opq.now() - 7200, t))
 check("closed again two hours ago: remove", verdict(p), "remove")
 con.execute("UPDATE tasks SET status='ready', updated_at=? WHERE id=?", (opq.now() - 7000, t))
 con.execute("UPDATE tasks SET status='done', updated_at=? WHERE id=?", (opq.now() - 60, t))
-check("approved a minute ago: the last approval counts", (verdict(p), see(p)["wait"]), ("keep", True))
+check("approved a minute ago and merged: remove, no hour's wait (#102)", verdict(p), "remove")
 con.execute("DELETE FROM transitions WHERE task_id=? AND at>?", (t, opq.now() - 7100))
 other = task("ready", title="more work", body=f"look at {p.name} again")
 check("an open task that names the folder keeps it", (verdict(p), see(p)["why"]), ("keep", f"#{other} is open and names it"))
@@ -302,6 +306,13 @@ for k in ("OPQ_UNATTENDED", "OPQ_TASK"):
 # ── build files ──────────────────────────────────────────────────────────────────────────────
 b, tb = work(app, "build", None)
 (b / "target" / "debug").mkdir(parents=True); (b / "target" / "debug" / "big").write_bytes(b"1" * 300_000)
+con.execute("UPDATE tasks SET status='done_check' WHERE id=?", (tb,))
+check("not merged and at Done?: its build files stay too", (verdict(b), see(b)["wait"]), ("keep", True))
+con.execute("UPDATE tasks SET status='ready', updated_at=? WHERE id=?", (opq.now() - 7000, tb))
+con.execute("UPDATE tasks SET status='done', updated_at=? WHERE id=?", (opq.now() - 60, tb))
+check("approved a minute ago: they stay a while (the last approval counts)", (verdict(b), see(b)["wait"]), ("keep", True))
+con.execute("DELETE FROM transitions WHERE task_id=? AND at>?", (tb, opq.now() - 7100))
+con.execute("UPDATE tasks SET updated_at=? WHERE id=?", (opq.now() - 7200, tb))
 shared = T / "shared_modules"; shared.mkdir(); (shared / "keep.js").write_text("1")
 (b / "node_modules").symlink_to(shared)
 v = see(b)
@@ -548,8 +559,8 @@ code, out = run("restore", str(row["id"]))
 check("restore: back on its branch at the same commit", (code, g(p, "rev-parse", "HEAD"), g(p, "symbolic-ref", "--short", "HEAD")), (0, head_p, "plain"))
 check("… twice is refused", wt.restore(con, row["id"])[0], False)
 check("… and it isn't taken again at once", (verdict(p), see(p)["wait"]), ("keep", True))
-con.execute("UPDATE worktree_log SET restored_at=? WHERE id=?", (opq.now() - 7200, row["id"]))
-check("… an hour later it may be", verdict(p), "remove")
+con.execute("UPDATE worktree_log SET restored_at=? WHERE id=?", (opq.now() - 4 * wt.DAY, row["id"]))
+check("… after three days it may be", verdict(p), "remove")
 wt.carry_out(con, see(p), "test")
 g(app, "branch", "-f", "plain", "main")
 row = con.execute("SELECT * FROM worktree_log WHERE path=? ORDER BY id DESC", (str(p),)).fetchone()
@@ -565,18 +576,14 @@ subprocess.run(["rm", "-rf", str(w1), str(stranger)])
 check("a stranger's gone record in the repo: none are dropped", len(wt.drop_records(con, wt.scan(con), "test")), 0)
 check("… both still listed", g(r2, "worktree", "list").count("\n"), 2)
 
-# ── the tick: an hour after closing, once a day, once a week ──────────────────────────────────
-check("the first look only sets the starting point", (wt.on_close(con), stay.exists()), ([], True))
+# ── the tick: every ten minutes for a merge, once a day, once a week ──────────────────────────
+opq.kv_set(con, "worktrees_daily_at", opq.now())
 c1, t1 = work(app, "closing", status="running", ago=9000)
 c2, t2 = work(app, "closing2", None, status="running", ago=9000)
 opq.update(con, t1, status="done"); opq.update(con, t2, status="done")
-wt.on_close(con)
-check("approved just now: still there", c1.exists())
-opq.kv_set(con, "worktrees_closed_upto", opq.now() - 5000)
-con.execute("UPDATE transitions SET at=? WHERE task_id IN (?,?) AND status='done'", (opq.now() - 3700, t1, t2))
-lines = wt.on_close(con)
-check("an hour later: the merged one goes, the other stays", (c1.exists(), c2.exists(), len(lines)), (False, True, 1))
-check("… older work isn't the close's to take", stay.exists())
+lines = wt.tick(con)
+check("approved just now: the merged one goes, the other stays", (c1.exists(), c2.exists(), any(c1.name in x for x in lines)), (False, True, True))
+check("… and so does older merged work", stay.exists(), False)
 
 # a redo gets its folder back before the session starts
 spec = importlib.util.spec_from_loader("qd", importlib.machinery.SourceFileLoader("qd", str(HERE / "q-dispatch")))
@@ -591,6 +598,7 @@ check("… and the timeline says so", con.execute("SELECT count(*) FROM events W
 
 old, _ = work(app, "old", ago=4 * wt.DAY)
 young, _ = work(app, "young", ago=2 * wt.DAY)
+undone, _ = work(app, "undone", None, ago=2 * wt.DAY)
 config(WORKTREE_CLEAN="list")
 opq.kv_set(con, "worktrees_daily_at", 0); opq.kv_set(con, "worktrees_weekly_at", opq.now() - 8 * wt.DAY)
 wt.tick(con)
@@ -603,7 +611,8 @@ check("Off: nothing at all", (wt.tick(con), opq.kv_get(con, "worktrees_daily_at"
 config(WORKTREE_CLEAN="yes please")
 check("a word it doesn't know is List only", wt.mode(), "list")
 config()
-check("On: the daily check waits the days out", (bool(wt.tick(con)), old.exists(), young.exists()), (True, False, True))
+opq.kv_set(con, "worktrees_merge_at", opq.now())
+check("On: the daily check takes what is merged, however lately", (bool(wt.tick(con)), old.exists(), young.exists(), undone.exists()), (True, False, False, True))
 check("… and once a day", wt.tick(con), [])
 big_b, _ = work(app, "bigbuild", None, ago=9 * wt.DAY)
 put(big_b, "target/big", "1" * 3_000_000)

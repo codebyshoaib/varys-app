@@ -515,7 +515,8 @@ def judge_targets(targets: list[str], unsure: bool, what: str) -> Verdict:
 
 # ── per-command rules ─────────────────────────────────────────────────────────────────────────
 
-def git_rule(w: list[str], cwd: str) -> Verdict:
+def git_words(w: list[str], cwd: str) -> tuple[list[str], str]:
+    """A git command without git's own options: ([its subcommand, its arguments …], the folder it runs in)."""
     d = cwd
     w = w[1:]
     while w and w[0].startswith("-"):
@@ -525,10 +526,95 @@ def git_rule(w: list[str], cwd: str) -> Verdict:
             w = w[2:]
         else:
             w = w[1:]
+    return w, d
+
+
+# #102: work reaches main by the operator's yes: a pull request, or the "Merge into main?" card in a repo with no remote.
+_GIT_VALUE_OPTS = {"-m", "--message", "-F", "--file", "-s", "--strategy", "-X", "--strategy-option", "--into-name", "--cleanup",
+                   "-o", "--upload-pack", "--depth", "--refmap", "-u", "--set-upstream-to", "--server-option", "-j", "--jobs"}
+
+
+def _positional(args: list[str]) -> list[str]:
+    out, i = [], 0
+    while i < len(args):
+        if args[i] in _GIT_VALUE_OPTS:
+            i += 2
+            continue
+        if args[i] in ("<", ">", ">>"):
+            break
+        if not args[i].startswith("-"):
+            out.append(args[i])
+        i += 1
+    return out
+
+
+def main_lines(d: str) -> set[str]:
+    """The branches work lands on in the repo at d: main and its like, and the one WORKTREE_MAIN names for it."""
+    out = PROTECTED_BRANCHES
+    if _CFG.get("WORKTREE_MAIN"):
+        common = git(existing_parent(d), "rev-parse", "--path-format=absolute", "--git-common-dir") or ""
+        top = os.path.dirname(common)
+        for x in _csv("WORKTREE_MAIN"):
+            k, _, v = (y.strip() for y in x.partition("="))
+            if v and common and (k == os.path.basename(top) or os.path.realpath(os.path.expanduser(k)) == os.path.realpath(top)):
+                out = out | {v}
+    return out
+
+
+def merges_into_main(w: list[str], d: str, branch: str) -> str | None:
+    """The main line this git command (git_words) puts other work into, or None. branch: the one checked out at d."""
+    sub, args = w[0], w[1:]
+    if sub not in ("merge", "pull", "fetch", "update-ref", "symbolic-ref", "branch"):
+        return None
+    lines, pos = main_lines(d), _positional(args)
+    short = lambda r: r.lstrip("+").removeprefix("refs/heads/")  # noqa: E731
+    if sub == "merge":
+        if branch not in lines or any(a in ("--abort", "--quit") for a in args):
+            return None
+        own = {f"{r}/{branch}" for r in (git(existing_parent(d), "remote") or "").split()} | {"@{u}", "@{upstream}", "FETCH_HEAD"}
+        return branch if "--continue" in args or any(p.removeprefix("refs/remotes/") not in own for p in pos) else None
+    if sub in ("pull", "fetch"):
+        for spec in pos[1:]:
+            src, _, dst = spec.partition(":")
+            into = short(dst) if dst else branch if sub == "pull" else ""
+            if into in lines and (short(src) != into or pos[0] in (".", "./")):
+                return into
+        return None
+    if sub == "update-ref":
+        return "main" if "--stdin" in args else short(pos[0]) if pos and pos[0].startswith("refs/heads/") and short(pos[0]) in lines else None
+    if sub == "symbolic-ref":
+        return short(pos[0]) if len(pos) > 1 and pos[0].startswith("refs/heads/") and short(pos[0]) in lines else None
+    if any(a in ("-f", "--force", "-M", "-C") for a in args) and pos:
+        into = (pos[1] if len(pos) > 1 else branch) if any(a in ("-M", "-C") for a in args) else pos[0]
+        return into if into in lines else None
+    return None
+
+
+def merge_rule(w: list[str], d: str, branch: str) -> Verdict:
+    into = merges_into_main(w, d, branch)
+    top = into and (git(existing_parent(d), "rev-parse", "--show-toplevel") or d)
+    if not into or any((top + "/").startswith(r) for r in SAFE_ROOTS):  # a scratch repo is the run's own
+        return ALLOW
+    return op("production", f"git {w[0]} puts work into {into} of {top}, which is the operator's to approve (with no remote, "
+                            "q done asks them \"Merge into main?\" by itself: just finish)")
+
+
+def switches_to(w: list[str]) -> str | None:
+    """The branch `git checkout <b>` or `git switch <b>` leaves checked out, for the commands after it on the same line."""
+    if w[:1] not in (["checkout"], ["switch"]) or "--" in w:
+        return None
+    return next((a for a in w[1:] if not a.startswith("-")), None)
+
+
+def git_rule(w: list[str], cwd: str) -> Verdict:
+    w, d = git_words(w, cwd)
     if not w:
         return ALLOW
     sub, args = w[0], w[1:]
     info = repo_info(d)
+    v = merge_rule(w, d, (info or {}).get("branch", ""))
+    if v.decision == "operator":
+        return v
     if sub == "push":
         flags = [a for a in args if a.startswith("-")]
         pos = [a for a in args if not a.startswith("-")]
@@ -995,7 +1081,7 @@ def segment_rule(w: list[str], cwd: str, seg: str) -> Verdict:
     if exe == "q" and w[1:2] == ["gate"]:  # #263: break-glass for a broken gate is the operator's, never a worker's
         return op("machine", "q gate opens the overnight gate")
     qa = q_args(w)
-    if qa is not None and re.match(r"\s*(?:\w+=\S*\s+)*(OPQ_(?:ROLE|UNATTENDED)=|env\s+(?:\S+\s+)*?(?:-i\b|-u\s*OPQ_(?:ROLE|UNATTENDED)\b|OPQ_(?:ROLE|UNATTENDED)=))", seg) and qa[:1] in (["say"], ["front"], ["done-approve"], ["send-back"], ["approve"], ["rules"]):
+    if qa is not None and re.match(r"\s*(?:\w+=\S*\s+)*(OPQ_(?:ROLE|UNATTENDED)=|env\s+(?:\S+\s+)*?(?:-i\b|-u\s*OPQ_(?:ROLE|UNATTENDED)\b|OPQ_(?:ROLE|UNATTENDED)=))", seg) and qa[:1] in (["say"], ["front"], ["done-approve"], ["send-back"], ["approve"], ["rules"], ["kb"], ["retro"]):
         # #440: Varys's "done on their word" reads what the queue recorded of the operator's own messages; a session that
         # clears or changes its role to type as the operator (`OPQ_ROLE= q say --task 5 "mark 5 done"`) would forge it
         return op(DONE_CATEGORY, f"q {qa[0]} with OPQ_ROLE changed: only the operator speaks as the operator")
@@ -1109,6 +1195,7 @@ def bash_rule(cmd: str, cwd: str, depth: int = 0) -> Verdict:
     d = cwd
     verdicts = []
     db = role_off = False
+    on: dict = {}  # #102: the branch an earlier part of this command checks out, by folder
     for seg in segments(body):
         if role_off and SPEAKS.search(seg):
             return op(DONE_CATEGORY, "q with OPQ_ROLE changed: only the operator speaks as the operator")
@@ -1118,6 +1205,14 @@ def bash_rule(cmd: str, cwd: str, depth: int = 0) -> Verdict:
         if uw[:1] == ["cd"] and len(uw) > 1 and not has_var(uw[1]):
             d = resolve(uw[1], d)
             continue
+        if uw[:1] == ["git"]:
+            gw, gd = git_words(uw, d)
+            if gw and gd in on:
+                v = merge_rule(gw, gd, on[gd])
+                if v.decision == "operator":
+                    return v
+            if gw and switches_to(gw):
+                on[gd] = switches_to(gw)
         db = db or runs_db_client(uw, seg)
         v = deploy_rule(uw, seg, d, depth)
         if v.decision == "operator":

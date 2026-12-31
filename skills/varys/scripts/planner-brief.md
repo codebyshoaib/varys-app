@@ -40,6 +40,7 @@ WHAT TO DO
    --source <path|url|need:N|task:N>` (`q kb search <words>` to find the page; `q kb add person|project "<name>" --alias
    <short name> --about "<one line>"` when it has none). No secrets, no phone numbers or emails; colleagues' messages
    summarised and linked, never pasted; only the operator quoted (`--said`). Nothing new learned: skip it.
+   They are provisional until the operator approves the finished task: only this task and the ones waiting on it see them.
    A shared doc the task rests on: DOCS ON FILE above lists those on its pages (open the file); `q doc search <words>`;
    `q doc add <link|file> --about <page>` saves one for later sessions.
    PRE-APPROVED STEPS. In the plan file, a short section "Pre-approved steps": each step the brief, the notes or the standing rules

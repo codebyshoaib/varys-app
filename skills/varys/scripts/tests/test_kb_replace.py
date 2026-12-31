@@ -104,7 +104,7 @@ check("the event names numbers, never words", con.execute("SELECT count(*) FROM 
 c, d = fact("The shed key is under the blue pot; the door sticks in rain"), fact("The shed key is on the hook now")
 check("something true is left: marked, not hidden", rep.apply(con, [pair(c, d, still="the door sticks in rain", why="the key moved to the hook")]) == [(c, d, "part")] and hidden(c) == 0)
 check("… and says what changed", "the key moved to the hook" in mark(c) and f"fact {d}" in mark(c), mark(c))
-con.execute("INSERT INTO tasks(id,title,body,status,created_at,updated_at) VALUES (1,'Open the garden shed','Get the shed key','inbox',9,9)")
+con.execute("INSERT INTO tasks(id,title,body,status,created_at,updated_at) VALUES (1,'Open the garden shed','Get the shed key','done',9,9)")
 t = opq.get_task(con, 1)
 line = next((x for x in kb.brief_block(con, t, [c]).splitlines() if "blue pot" in x), "")
 check("… in a brief, on the same line", "the key moved to the hook" in line, line)

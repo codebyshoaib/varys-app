@@ -195,7 +195,7 @@
       els.acts.querySelectorAll("button").forEach(b => (b.disabled = true));
       try {
         const res = await api("/api/act", { action, id: String(id), text: text || "" });
-        V.toast(V.SETTLED[action] ? `${V.SETTLED[action]} #${id}.` : (res && res.out) || "Done.");
+        V.toast(r && r.kind === "merge" ? V.saidOf(res) : V.SETTLED[action] ? `${V.SETTLED[action]} #${id}.` : (res && res.out) || "Done.");
         els.more.replaceChildren();
         V.refresh(); reload(P);
       } catch (e) {
@@ -238,6 +238,7 @@
       }
       if (r.status === "plan_ready") btns.push(h("button.btn", { type: "button", onclick: () => askWords("revise") }, "Send back"));
       else if (r.status === "done_check") btns.push(h("button.btn", { type: "button", onclick: () => askWords("send-back") }, "Send back"));
+      else if (r.kind === "merge") btns.push(h("button.btn", { type: "button", onclick: () => act("decline") }, V.KEEP_BRANCH));
       else if (pa === "approve") btns.push(h("button.btn", { type: "button", onclick: () => act("decline") }, "Skip this step"));
       return btns;
     }
@@ -358,7 +359,7 @@
   }
 
   // ---- Overview ----
-  function needCard(t, c) {
+  function needCard(t, c, alone) {
     const facts = [["Touches", c.touches], ["Yes does", c.yes_does], ["Undo", c.undo], ["After", c.after], ["To", c.to], ["Can", c.can], ["Goes in", c.goes_in], ["What", c.what]]
       .filter(x => x[1]);
     const det = h("div.task-needmore");
@@ -377,6 +378,7 @@
       facts.length ? h("dl.task-facts", facts.map(([k, v]) => [h("dt", k), h("dd", line(v))])) : null,
       c.sheet_edit ? V.sheetEdit(c.sheet_edit) : null,
       c.sheet_edit ? V.editAnswers(c.id, c.primary) : null,
+      c.kind === "merge" && !alone ? V.editAnswers(c.id, c.primary, V.KEEP_BRANCH) : null,  // alone, its buttons are the page's own
       c.draft ? h("div.task-draft", h("span.task-quiet", "The draft"), h("p", c.draft)) : null,
       c.cmd ? h("pre.task-cmd", h("code", c.cmd)) : null,
       (c.evidence || []).length ? h("div.task-ev", c.evidence.map(evChip)) : null,
@@ -418,11 +420,12 @@
         const reason = String(t.park_reason || "").trim();
         if (reason && !/^Waiting on the operator to approve:/.test(reason)) kids.push(says(reason, "task-why"));
         if (q && (q.evidence || []).length) kids.push(h("div.task-ev", q.evidence.map(evChip)));
-      } else if (why) kids.push(h("p.task-why", line(why)));
+      } else if (why && r.kind !== "merge") kids.push(h("p.task-why", line(why)));
       const needs = (t.needs || []).filter(n => n.status === "open");
       if (needs.length) {
-        if (needs.length > 1) kids.push(h("p.task-quiet", `${needs.length} steps wait; Approve okays all of them.`));
-        for (const n of needs) kids.push(needCard(t, n.card || { id: n.id, kind: n.category, category: n.category, text: n.action, ask: firstLine(n.action) }));
+        const steps = needs.filter(n => n.category !== "merge").length;  // a merge has its own answers (#102)
+        if (steps > 1) kids.push(h("p.task-quiet", `${steps} steps wait; Approve okays all of them.`));
+        for (const n of needs) kids.push(needCard(t, n.card || { id: n.id, kind: n.category, category: n.category, text: n.action, ask: firstLine(n.action) }, needs.length === 1 && r.kind === "merge"));
       }
     }
     if (below) kids.push(...below);

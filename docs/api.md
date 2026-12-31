@@ -346,6 +346,13 @@ Errors: `400 {"error": "which tasks?"}`, `400 {"error": "bad json"}`.
 
 ### Chat
 
+#### A merge card (`kind: "merge"`)
+
+A task that finishes in a repo with no remote waits on "Merge into main?" (#102). Its row in `needs_view.rows` has `kind: "merge"`, the task's
+number, `card.why` (the title and "3 commits, 6 files, no conflicts.") and `primary: {"label": "Merge", "action": "approve"}`; `decline` keeps
+the branch. When the task waits for other steps too, the merge is a row of its own with `task: null`, its `need`, and `need-approve` /
+`need-close`. The commits and files are the need's details. A merge that can't be made answers `ok: true` too: `out` says what happened, so show it.
+
 #### `GET /api/sheet-edit/<n>`
 
 The cells of one Google Sheet edit (#51), read from its private file; a card in `needs_view` that is a sheet edit carries only its number,

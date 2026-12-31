@@ -14,6 +14,7 @@ and sends Varys ONE `[queue] heartbeat: N for you to act on: …` line (q-dispat
 operator's items. #337 adds a fifth, (e) covered needs: open steps of ANY kind (production and sends included, never
 money or credentials) whose card, brief, notes, plan or an OPERATOR.md scoped exception carries the operator's own words
 approving that step. They come as `covered: approve` lines at once, desk or away, on-hours or off, idle queue or not.
+A sixth, (g): its own notebook has too much In flight (opq_inflight).
 What Varys may do is its OPERATOR.md's to say, so the tick only points: it never approves,
 answers, releases or starts anything. Each item is named once, then again only after ACT_AGAIN_H hours if it still
 stands, so a rule that says "not this" isn't asked about every few minutes.
@@ -25,6 +26,7 @@ import re
 from pathlib import Path
 
 import opq
+import opq_inflight
 
 ACT_AGAIN_H = 3          # hours before an item still standing is named again
 ACT_AGAIN_COVERED_H = 0.5  # a covered step still open is named again after this: it is not left for hours
@@ -38,7 +40,7 @@ RISK_OK = ("none", "low", "contained")      # a "wide" step is never pointed at 
 STAGE_WORDS = re.compile(r"\b(staging|sandbox)\b", re.I)
 STAGE_ACTION = re.compile(r"\b(merge|push|cherry-pick|deploy|promote)\b", re.I)   # a staging step that acts, not one that reads
 RELEASE_ACTION = re.compile(r"git\s+push|setup\.sh|\binstall\b|\brelease\b", re.I)
-NEVER_CATEGORIES = ("send", "share", "payment", "money", "credential", "credentials", "data", "question", "plan", "sheet-edit")
+NEVER_CATEGORIES = ("send", "share", "payment", "money", "credential", "credentials", "data", "question", "plan", "sheet-edit", "merge")
 # the operator's whatever the category: going public, or a step that asks them to read, check or decide
 OWN_WORDS = re.compile(r"go[- ]?public|going public|open[- ]?source|oss[- ]ready|make (?:it|the repo) public", re.I)
 OWN_ASK = re.compile(r"^\s*(read|review|look|check|decide|choose|pick|confirm|sign|answer|tell|approve the copy)\b", re.I)
@@ -131,7 +133,7 @@ def needs_for_godfather(con, cfg=None) -> list[dict]:
 # operator's words approve that exact step: its card (`q need … --covered`), its task's brief, notes, answers or approved
 # plan, or an OPERATOR.md scoped exception naming the task or the person. `q needs --triage` lists each open need with the
 # words found and a verdict (mine | his | unclear); the heartbeat names the covered ones at once.
-NO_COVER_CATEGORIES = ("payment", "money", "credential", "credentials", "sheet-edit")   # never covered by words found, or set (#51: an edit is approved on its own card)
+NO_COVER_CATEGORIES = ("payment", "money", "credential", "credentials", "sheet-edit", "merge")   # never covered by words found, or set (#51, #102: an edit or a merge is approved on its own card)
 _SAYS = r"(?:varys|godfather|the\s+orchestrator|gf)"  # Varys: its own name, and upstream's
 APPROVAL_RES = [re.compile(x, re.I) for x in (
     _SAYS + r"\s+(?:may|can|could|will|should|is\s+allowed\s+to|is\s+to)\s+(?:also\s+)?approv\w*",
@@ -512,7 +514,7 @@ def signals(con, cfg, tick) -> list[dict]:
     out = []
     for f in (lambda: covered_needs(con), lambda: needs_for_godfather(con, cfg), lambda: parked_kept_stopping(con),
               lambda: sandbox_waiters(con, cfg, tick or {}), lambda: held_by_hours(con, tick or {}),
-              lambda: backoffice_monitors(con)):
+              lambda: backoffice_monitors(con), opq_inflight.signal):
         out += f()
     covered = {i["key"][2:] for i in out if i["kind"] == "e"}
     return [i for i in out if not (i["kind"] == "a" and i["key"][2:] in covered)]
@@ -546,6 +548,7 @@ def line(items, total: int) -> str:
                "(`q mon show N`, `q mon item <n> open`) and do what the monitor's own `about` says (a task: `q mon item <n> task`; a line "
                "for the operator only if the about says so or it needs their word: `q front`); then `q mon item <n> dismiss` or `q mon seen N` "
                "so it isn't named again." if any(i["kind"] == "f" for i in items) else "")
+            + (" Your NOTEBOOK.md: tidying it needs no rule, do it now." if any(i["kind"] == "g" for i in items) else "")
             + " This is for YOU, not the operator's list: check each other item against OPERATOR.md and do only what its rules allow "
               "(approve/decline the need, q answer a park once you've looked at the session, q now a task). "
               "Nothing allowed: say nothing and do nothing; it won't come again for a few hours.")

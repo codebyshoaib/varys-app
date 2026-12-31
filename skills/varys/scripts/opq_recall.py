@@ -57,14 +57,15 @@ def request_text(t) -> str:
     return "\n".join(x for x in (get("title"), brief or get("body"), "" if brief else get("plan_summary")) if x)
 
 
-def _all(con) -> list[dict]:
-    return [dict(r) for r in con.execute(
+def _all(con, tid=None) -> list[dict]:
+    import opq_vet
+    return opq_vet.visible(con, [dict(r) for r in con.execute(
         "SELECT f.*, p.name AS page, p.aliases AS aliases, p.summary AS summary FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id "
-        "WHERE f.forgotten=0 AND p.archived=0 AND p.kind IN ('person','project')")]
+        "WHERE f.forgotten=0 AND p.archived=0 AND p.kind IN ('person','project')")], tid)
 
 
 def shortlist(con, t, more: str = "", n: int = SHORTLIST) -> list[dict]:
-    fs = _all(con)
+    fs = _all(con, t["id"])
     if not fs:
         return []
     title, ask = words(t["title"]), words(request_text(t) + "\n" + more)

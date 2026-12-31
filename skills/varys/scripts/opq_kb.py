@@ -378,12 +378,16 @@ def note(con, key, text: str, said: str | None = None, source: str | None = None
     else:
         kind, ref, tid = parse_source(source, task or env_task, who)
     tid = tid or task or env_task
+    import opq_vet
+    held = opq_vet.holder(con, who)
     old = con.execute("SELECT * FROM kb_facts WHERE page_id=? AND text=? AND forgotten=0", (p["id"], text)).fetchone()
     if old:
+        if old["held"] and old["held"] != held:  # said again by someone else: it waits on them now, or on nobody
+            con.execute("UPDATE kb_facts SET held=?, recheck=0 WHERE id=?", (held, old["id"]))
         return {**dict(old), "page": p, "existing": True}
     ts = at or opq.now()
-    cur = con.execute("INSERT INTO kb_facts(page_id, text, said, actor, source_kind, source_ref, task_id, at) VALUES (?,?,?,?,?,?,?,?)",
-                      (p["id"], text, said, who, kind, ref, tid, ts))
+    cur = con.execute("INSERT INTO kb_facts(page_id, text, said, actor, source_kind, source_ref, task_id, at, held) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (p["id"], text, said, who, kind, ref, tid, ts, held))
     con.execute("UPDATE kb_pages SET updated_at=MAX(updated_at, ?) WHERE id=?", (ts, p["id"]))
     if tid:
         link(con, p["id"], tid, "note" if p["kind"] != "decision" else "decision")
@@ -420,13 +424,15 @@ def set_fact(con, fid, action: str, who: str | None = None) -> dict:
     if action == "forget":
         con.execute("UPDATE kb_facts SET forgotten=1 WHERE id=?", (f["id"],))
     elif action == "confirm":
-        con.execute("UPDATE kb_facts SET confirmed=1, forgotten=0 WHERE id=?", (f["id"],))
+        con.execute("UPDATE kb_facts SET confirmed=1, forgotten=0, held=NULL, recheck=0 WHERE id=?", (f["id"],))
     elif action == "unforget":
         con.execute("UPDATE kb_facts SET forgotten=0 WHERE id=?", (f["id"],))
     else:
         raise ValueError("forget, confirm or unforget")
     import opq_replace
     opq_replace.settled(con, f["id"], action)
+    import opq_used
+    opq_used.settled(con, f["id"], action)
     # the audit line names the fact, never its words: a forgotten fact must not live on in the event log (or the snapshot)
     opq.event(con, f["task_id"], "kb", f"{action} fact {f['id']} on {f['page_name']}", who)
     return _fact(con, f["id"])
@@ -846,8 +852,11 @@ def stale(f: dict, ts: float | None = None) -> bool:
 def with_marks(con, facts: list[dict]) -> list[dict]:
     """The facts, each with what a newer one changed about it ("marks")."""
     import opq_replace
-    m = opq_replace.marks(con, [f["id"] for f in facts])
-    return [{**f, "marks": m.get(f["id"], [])} for f in facts]
+    import opq_used
+    import opq_vet
+    ids = [f["id"] for f in facts]
+    m, w = opq_replace.marks(con, ids), opq_used.marks(con, ids)
+    return [{**f, "marks": [x for x in [opq_vet.label(f)] if x] + w.get(f["id"], [])[:1] + m.get(f["id"], [])} for f in facts]
 
 
 def fact_view(f: dict, ts: float | None = None) -> dict:
@@ -855,7 +864,7 @@ def fact_view(f: dict, ts: float | None = None) -> dict:
             "day": day(f["at"]), "task": f["task_id"], "source": {"kind": f["source_kind"], "ref": f["source_ref"],
             "label": source_label(f["source_kind"], f["source_ref"]), "url": source_url(f["source_kind"], f["source_ref"])},
             "confirmed": bool(f["confirmed"]), "unconfirmed": unconfirmed(f), "stale": stale(f, ts), "forgotten": bool(f["forgotten"]),
-            "replaced": f["forgotten"] == 2, "marks": f.get("marks") or []}
+            "held": f.get("held"), "replaced": f["forgotten"] == 2, "archived": f["forgotten"] == 3, "marks": f.get("marks") or []}
 
 
 def _links(con, pid) -> list[dict]:
@@ -985,6 +994,7 @@ def lists(con) -> dict:
 
 
 def search(con, words: str, n: int = 20) -> list[dict]:
+    import opq_vet
     ws = [w.lower() for w in re.findall(r"[\w'.@-]{2,}", words or "")]
     if not ws:
         return []
@@ -996,7 +1006,7 @@ def search(con, words: str, n: int = 20) -> list[dict]:
         if not all(w in head or any(w in b for b in body) for w in ws):
             continue
         score = sum(2 for w in ws if w in head) + sum(1 for b in body for w in ws if w in b)
-        hits = [fs[i]["text"] for i, b in enumerate(body) if any(w in b for w in ws)][:3]
+        hits = [fs[i]["text"] + (f" ({opq_vet.label(fs[i])})" if fs[i].get("held") else "") for i, b in enumerate(body) if any(w in b for w in ws)][:3]
         out.append({"slug": p["slug"], "kind": p["kind"], "name": p["name"], "summary": p["summary"], "hits": hits, "score": score})
     return sorted(out, key=lambda x: -x["score"])[:n]
 
@@ -1043,7 +1053,7 @@ def snapshot_lines(con) -> list[str]:
             lines.append(f"{'':9}+{len(items) - k} more ({more})")
 
     def what(p):
-        f = con.execute("SELECT text FROM kb_facts WHERE page_id=? AND forgotten=0 ORDER BY at DESC LIMIT 1", (p["id"],)).fetchone()
+        f = con.execute("SELECT text FROM kb_facts WHERE page_id=? AND forgotten=0 AND held IS NULL ORDER BY at DESC LIMIT 1", (p["id"],)).fetchone()
         return p["summary"] or p["now_line"] or (f[0] if f else "")
 
     block("people", ppl, lambda p: _w(f"{p['name']}: {what(p)}", 100) + tasks_of(p), 6, "q kb people")
@@ -1061,7 +1071,7 @@ def snapshot_lines(con) -> list[str]:
     block("decided", worded[:5] + [p for p in dec if p not in worded[:5]] if worded else dec, dline, 5, "q kb decisions")
     ts = opq.now()
     old = [dict(r) for r in con.execute("SELECT f.*, p.name AS page_name FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id "
-                                        "WHERE f.forgotten=0 AND f.confirmed=0 AND p.archived=0 AND p.kind!='decision' AND f.at<? "
+                                        "WHERE f.forgotten=0 AND f.held IS NULL AND f.confirmed=0 AND p.archived=0 AND p.kind!='decision' AND f.at<? "
                                         "ORDER BY f.at", (ts - STALE_DAYS * 86400,))]
     block("stale", old, lambda f: _w(f"{f['page_name']}: {f['text']}", 90) + f" ({int((ts - f['at']) // 86400)} days; q kb confirm|forget {f['id']})",
           3, "q kb tidy")
@@ -1069,7 +1079,7 @@ def snapshot_lines(con) -> list[str]:
 
 
 def _fact_line(f: dict) -> str:
-    bits = [actor_label(f["actor"]), day(f["at"])]
+    bits = [f"fact {f['id']}", actor_label(f["actor"]), day(f["at"])]
     bits.append(source_label(f["source_kind"], f["source_ref"]))
     if unconfirmed(f):
         bits.append("not confirmed")
@@ -1085,6 +1095,7 @@ def brief_block(con, t, picked: list | None = None) -> str:
     """What the KB holds for a task's planner or worker: at most BRIEF_LINES lines. picked: the facts opq_recall chose for
     it, most useful first, whatever page they are on. Without them (None), the pages the task names: evidence first (facts
     that point at a task, a file, a thread), then the newest; nothing when it names none."""
+    import opq_vet
     try:
         link_task(con, t)  # a task the tick hasn't read yet
     except Exception:  # noqa: BLE001 — a brief is never held up by the KB
@@ -1105,7 +1116,7 @@ def brief_block(con, t, picked: list | None = None) -> str:
     if picked is not None:
         for i in picked:
             f = con.execute("SELECT f.* FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id WHERE f.id=? AND f.forgotten=0 AND p.archived=0", (i,)).fetchone()
-            if f:
+            if f and opq_vet.visible(con, [dict(f)], t["id"]):
                 chosen.setdefault(f["page_id"], []).append(dict(f))
         ps = [page_by_id(con, i) for i in chosen]
         if not ps and not docs and not named:
@@ -1122,7 +1133,7 @@ def brief_block(con, t, picked: list | None = None) -> str:
         if left < 1:
             skipped.append(p["name"])
             continue
-        fs = sorted(_facts(con, p["id"]), key=lambda f: (not f["confirmed"], (f["source_kind"] or "") not in EVIDENCE, -f["at"]))
+        fs = sorted(opq_vet.visible(con, _facts(con, p["id"]), t["id"]), key=lambda f: (not f["confirmed"], (f["source_kind"] or "") not in EVIDENCE, -f["at"]))
         fs = [f for f in fs if ("f", f["id"]) not in used and ("t", " ".join((f["text"] or "").split())) not in used]
         decs, said_here = [], set()
         for d in (_decisions_for(con, [x["id"] for x in _links(con, p["id"])], exclude_task=t["id"], n=12) if p["kind"] == "project" else []):
@@ -1130,7 +1141,7 @@ def brief_block(con, t, picked: list | None = None) -> str:
                 decs.append(d)
                 said_here.add(d["said"])
         top = (f"{p['name']} ({p['kind']})" + (f": {p['summary']}" if p["summary"] else "")
-               + (f". Now: {p['now_line']} ({actor_label(p['now_by'])}, {day(p['now_at'])})" if p["now_line"] else ""))
+               + (f". Now: {p['now_line']} ({actor_label(p['now_by'])}, {day(p['now_at'])}{', not approved yet' if opq_vet.holder(con, p['now_by'] or '') else ''})" if p["now_line"] else ""))
         room = left - 1
         dl = [f"  Decided {d['day']}: " + (f"\"{_cut(main_quote(d['said'], standing), 140)}\"" if d["said"] else _cut(d["text"] or d["name"], 140))
               + (f" (#{d['tasks'][0]})" if d["tasks"] else "") for d in decs][: max(0, min(2, room - 1))]
@@ -1143,7 +1154,7 @@ def brief_block(con, t, picked: list | None = None) -> str:
             used.add(("d", d["said"]))
         for f in fs[:len(fl)]:
             used.add(("f", f["id"])); used.add(("t", " ".join((f["text"] or "").split())))
-        more = (len(fs) if picked is None else len(_facts(con, p["id"]))) - len(fl)
+        more = (len(fs) if picked is None else len(opq_vet.visible(con, _facts(con, p["id"]), t["id"]))) - len(fl)
         out.append(top + (f" [+{more} more: q kb \"{p['name']}\"]" if more > 0 else ""))
         out += fl + dl
         left -= 1 + len(fl) + len(dl)
@@ -1214,21 +1225,34 @@ def _dupe(a: str, b: str) -> bool:
     return all(w in long_ or (len(w) == 1 and any(x.startswith(w) for x in long_)) for w in short)
 
 
+def _apart(con) -> set:
+    return {tuple(x) for x in json.loads(opq.kv_get(con, "kb_apart") or "[]")}
+
+
+def set_apart(con, a, b) -> tuple:
+    """Two pages with names alike are two things: the weekly look stops naming them as one."""
+    p, q = _need_page(con, a), _need_page(con, b)
+    if p["id"] == q["id"]:
+        raise ValueError(f"that is one page: {p['name']}")
+    opq.kv_set(con, "kb_apart", json.dumps(sorted(_apart(con) | {tuple(sorted((p["id"], q["id"])))})))
+    return p["name"], q["name"]
+
+
 def tidy(con, model: bool = False) -> dict:
     """What a weekly look finds: likely duplicate pages, stale facts, empty pages, and (with the model) contradictions."""
-    ts = opq.now()
+    ts, apart = opq.now(), _apart(con)
     out = {"duplicates": [], "stale": [], "empty": [], "contradictions": None}
     for kind in ("person", "project"):
         ps = pages(con, kind)
         for i, a in enumerate(ps):
             for b in ps[i + 1:]:
-                if any(_dupe(x, y) for x in [a["name"], *a["aliases"]] for y in [b["name"], *b["aliases"]]):
+                if tuple(sorted((a["id"], b["id"]))) not in apart and any(_dupe(x, y) for x in [a["name"], *a["aliases"]] for y in [b["name"], *b["aliases"]]):
                     out["duplicates"].append((a["name"], b["name"]))
         for p in ps:
             if not _facts(con, p["id"]) and not p["now_line"] and not _links(con, p["id"]) and ts - p["created_at"] > 7 * 86400:
                 out["empty"].append(p["name"])
     out["stale"] = [{"id": r["id"], "page": r["name"], "text": r["text"], "days": int((ts - r["at"]) // 86400)} for r in
-                    con.execute("SELECT f.id, f.text, f.at, p.name FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id WHERE f.forgotten=0 "
+                    con.execute("SELECT f.id, f.text, f.at, p.name FROM kb_facts f JOIN kb_pages p ON p.id=f.page_id WHERE f.forgotten=0 AND f.held IS NULL "
                                 "AND f.confirmed=0 AND p.archived=0 AND p.kind!='decision' AND f.at<? ORDER BY f.at", (ts - STALE_DAYS * 86400,))]
     if model:
         out["contradictions"] = _contradictions(con)
@@ -1237,10 +1261,11 @@ def tidy(con, model: bool = False) -> dict:
 
 def _contradictions(con) -> str | None:
     """One small-model look for facts on one page that disagree (Varys's account, SCHEDULE_MODEL, haiku by default)."""
-    pages_ = [p for p in pages(con, "person") + pages(con, "project") if len(_facts(con, p["id"])) >= 2][:40]
+    import opq_vet
+    pages_ = [p for p in pages(con, "person") + pages(con, "project") if len(opq_vet.visible(con, _facts(con, p["id"]))) >= 2][:40]
     if not pages_:
         return None
-    digest = "\n".join(f"{p['name']}:\n" + "\n".join(f"  [{f['id']}] {f['text']}" for f in _facts(con, p["id"])[:12]) for p in pages_)
+    digest = "\n".join(f"{p['name']}:\n" + "\n".join(f"  [{f['id']}] {f['text']}" for f in opq_vet.visible(con, _facts(con, p["id"]))[:12]) for p in pages_)
     cfg = opq.config()
     prompt = ("Below are facts kept about people and projects, grouped by page, each with its id. Name any two facts on the "
               "same page that contradict each other, as 'page: [id] vs [id], why' separated by '; '. If none do, answer exactly "
