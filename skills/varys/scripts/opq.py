@@ -716,7 +716,7 @@ def db() -> sqlite3.Connection:
     import opq_pins  # #390: pinned links (q pin) and the opens that rank the frequent ones
     con.executescript(opq_pins.SCHEMA)
     import opq_worktrees  # #52: what the worktree clean-up removed, and how to bring it back
-    con.executescript(opq_worktrees.SCHEMA)
+    opq_worktrees.ensure(con)
     if not con.execute("SELECT 1 FROM workspaces LIMIT 1").fetchone():
         _first_workspace(con)
     return con

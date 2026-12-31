@@ -6,17 +6,20 @@
   q worktrees log [-n 30]              what was removed or cleared: path, branch, commit, size, reason
   q worktrees restore <n>              put a removed folder back from line n of the log, at the same commit
 
-A worktree is REMOVED only when all of it holds: Varys made it for a task (the gate's record, made/<task>.json), the task
-is done or dropped and no open task names the folder, no process is in it, it is merged into the repo's main, nothing in it
-is uncommitted, untracked, locked or half done, no commit in it is held by no branch, and every ignored file in it can be
-made again (a .env or data keeps the folder: `git worktree remove` would delete those without a word). Tool caches and a
+A worktree is REMOVED only when all of it holds: Varys made it for a task (the gate's record, made/<task>.json), it is merged
+into the repo's main, the task is finished (waiting at Done?, done or dropped) with its session closed, no task still at work
+names the folder, no process is in it, nothing in it is uncommitted, untracked, locked or half done, no commit in it is held
+by no branch, and every ignored file in it can be made again (a .env or data keeps the folder: `git worktree remove` would
+delete those without a word; an ignored folder with no files in it doesn't count). Tool caches and a
 Python environment (.venv, venv) can be, but only when every file in them is accounted for: see venv_left. Anything Varys
 didn't make, a repo named in WORKTREE_LIST_ONLY and anything under .claude/worktrees is only ever listed.
 Removing is `git worktree remove`, never --force. The branch stays, so a folder can come back.
 
-When (the tick): an hour after the operator approves a task as done, its merged worktrees go; once a day the same rules catch
-the rest, WORKTREE_DAYS after the task closed; build files (target/, node_modules/) of a finished task's folder go after as
-many idle days, merged or not. A task that runs again gets its removed folders back first (bring_back, from launch).
+When (the tick): every ten minutes the folders of finished tasks are checked for a merge, whoever made it (#102: on_merge): git
+first, then one gh call for each GitHub repo that still has one waiting, none when nothing waits. Once a day the same rules
+go over everything; build files (target/, node_modules/) of a closed task's folder go WORKTREE_DAYS after it closed and was
+last touched, merged or not. A folder the operator put back is left alone for three days. A task that runs again gets its
+removed folders back first (bring_back, from launch). Work in a repo with no remote is merged from a card: opq_merge.
 
 Settings: WORKTREE_CLEAN off | list | on (list: nothing is touched) · WORKTREE_DAYS · and, in the file only,
   WORKTREE_MAIN       the branch work lands on where it isn't the default one: ~/app=develop,other=trunk
@@ -53,12 +56,17 @@ CREATE TABLE IF NOT EXISTS worktree_log (
   path TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT, head TEXT,
   kb INTEGER NOT NULL DEFAULT 0,    -- what it freed
   reason TEXT, tasks TEXT, by_ TEXT, note TEXT,
-  restored_at REAL
+  restored_at REAL,
+  restored_by TEXT                  -- hand (q worktrees restore) | sent back (bring_back)
 );
 """
-CLOSE_GRACE = 3600          # an approved task may be sent back at once (#40: 11 minutes later)
+CLOSE_GRACE = 3600          # build files of a task approved a moment ago stay: it may be sent back at once (#40: 11 minutes later)
 DAY = 86400
+RESTORE_KEEP = 3 * DAY      # a folder the operator put back isn't taken again for this long
+MERGE_EVERY = 600           # how often finished tasks' folders are checked for a merge
+PR_LIST = 100               # merged pull requests one gh call reads, the last changed first
 OPEN_NOT = ("done", "dropped")
+FINISHED = ("done_check", *OPEN_NOT)  # its work can be cleaned up once it is merged (#102)
 MOUNTS = ("/media/", "/run/media/", "/mnt/", "/Volumes/")  # a folder "gone" from here may be a disk that isn't plugged in
 SKIP_DIRS = {"node_modules", "target", "venv", "__pycache__"}
 REPO_DEPTH = 4
@@ -88,6 +96,12 @@ JUNK_JS = {"dist", ".next"}
 BUILD = {"target": "Cargo.toml", "node_modules": "package.json"}
 # never thrown away with a folder that is otherwise made again
 PRIVATE = re.compile(r"(^\.env|\.env$|\.(pem|key|p12|pfx|sqlite3?|db|dump|csv|xlsx|parquet)$|credential|secret|^id_(rsa|ed25519|ecdsa))", re.I)
+
+
+def ensure(con):
+    con.executescript(SCHEMA)
+    if "restored_by" not in {r["name"] for r in con.execute("PRAGMA table_info(worktree_log)")}:  # #102, a queue from before
+        con.execute("ALTER TABLE worktree_log ADD COLUMN restored_by TEXT")
 
 
 # ── git, read without taking its locks ────────────────────────────────────────────────────────
@@ -411,6 +425,16 @@ def _hash_is(at: str, digest: str) -> bool:
     return base64.urlsafe_b64encode(h).rstrip(b"=").decode() == want.rstrip("=")
 
 
+def _no_files(full: str) -> bool:
+    """A folder with nothing in it but folders, at any depth: no file, no link. One that can't all be read isn't."""
+    def stop(e):
+        raise e
+    try:
+        return not any(files or any(os.path.islink(os.path.join(root, d)) for d in dirs) for root, dirs, files in os.walk(full, onerror=stop))
+    except OSError:
+        return False
+
+
 def _venv_beside(full: str) -> str | None:
     """Why this .venv can't be made again, or None: it is a real one and the project beside it says what goes in."""
     if not os.path.isfile(os.path.join(full, "pyvenv.cfg")):
@@ -443,6 +467,8 @@ def sort_ignored(path: str, rels: list[str], junk: list[str]) -> tuple[list[str]
             continue
         seen.add(top)
         full, name = os.path.join(path, top), os.path.basename(top)
+        if os.path.isdir(full) and not os.path.islink(full) and _no_files(full):
+            continue  # #102: git lists an ignored folder even when nothing is in it
         beside, note, left = os.path.dirname(full), "", None  # left: what in it can't be made again; None: not known
         if os.path.islink(full):  # removing the folder takes the link, never what it points to
             if name in BUILD or (name in VENVS and not _venv_beside(full)):
@@ -545,44 +571,129 @@ def main_ref(repo: str, cfg: dict) -> tuple[str, str, str]:
     return "", "", origin
 
 
-def github_merged(repo: str, origin: str, branch: str, head: str, into: str) -> tuple[bool | None, str]:
-    """A merged pull request into `into` whose last commit is exactly `head`. None: GitHub couldn't be asked."""
+def _slug(origin: str) -> str | None:
     m = re.search(r"github\.com[^/:]*[:/]([^/]+/[^/]+?)(?:\.git)?/?$", origin)
-    if not m or not branch:
-        return False, ""
-    try:
-        r = subprocess.run([os.environ.get("OPQ_GH") or "gh", "pr", "list", "--repo", m[1], "--state", "merged", "--head", branch,
-                            "--limit", "30", "--json", "number,headRefOid,baseRefName"],
-                           capture_output=True, text=True, timeout=30, cwd=repo, env=_env())
-        prs = json.loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        prs = None
-    if not isinstance(prs, list):
-        return None, "GitHub couldn't be asked"
-    hit = next((p for p in prs if p.get("headRefOid") == head and p.get("baseRefName") == into), None)
-    return (True, f"PR #{hit['number']} is merged") if hit else (False, "")
+    return m[1] if m else None
+
+
+class Hub:
+    """GitHub's merged pull requests: one list a repo for one look, kept for the check just before a removal. What is settled
+    for good is remembered in the queue: the PR that merged a commit, and the PRs known not to hold it."""
+
+    def __init__(self, con, full: bool = True):
+        self.con, self.full, self.lists = con, full, {}  # full: also ask by branch, for a PR older than the list
+
+    def _gh(self, repo: str, *args) -> subprocess.CompletedProcess | None:
+        try:
+            return subprocess.run([os.environ.get("OPQ_GH") or "gh", *args], capture_output=True, text=True, timeout=30, cwd=repo, env=_env())
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+    def _prs(self, repo: str, slug: str, *more) -> list | None:
+        r = self._gh(repo, "pr", "list", "--repo", slug, "--state", "merged", "--limit", str(PR_LIST), *more,
+                     "--json", "number,headRefOid,headRefName,baseRefName")
+        try:
+            prs = json.loads(r.stdout) if r and r.returncode == 0 else None
+        except ValueError:
+            prs = None
+        return [p for p in prs if isinstance(p, dict) and p.get("headRefOid")] if isinstance(prs, list) else None
+
+    def recent(self, repo: str, slug: str) -> list | None:
+        if slug not in self.lists:
+            self.lists[slug] = self._prs(repo, slug, "--search", "sort:updated-desc")
+        return self.lists[slug]
+
+    def _kv(self, slug: str, head: str, into: str) -> tuple[str, dict]:
+        key = f"wt_pr:{slug}:{into}:{head}"
+        try:
+            return key, json.loads(opq.kv_get(self.con, key) or "{}")
+        except ValueError:
+            return key, {}
+
+    def known(self, origin: str, head: str, into: str) -> str | None:
+        """"PR #7 is merged", when an earlier look found it. A merged PR stays merged, so it is never asked again."""
+        slug = _slug(origin)
+        return self._kv(slug, head, into)[1].get("hit") if slug else None
+
+    def merged(self, repo: str, origin: str, branch: str, head: str, into: str) -> tuple[bool | None, str]:
+        """A pull request merged into `into` whose last commit is head, or holds it (a later task's that carried it, or one
+        updated on GitHub before the merge). None: GitHub couldn't be asked."""
+        slug = _slug(origin)
+        if not slug:
+            return False, ""
+        key, mem = self._kv(slug, head, into)
+        if mem.get("hit"):
+            return True, mem["hit"]
+        prs = self.recent(repo, slug)
+        if prs is None:
+            return None, "GitHub couldn't be asked"
+        hit, unsure = self._holds(repo, slug, branch, head, into, prs, mem)
+        if not hit and self.full and branch and len(prs) >= PR_LIST:
+            old = self._prs(repo, slug, "--head", branch)
+            unsure = unsure or old is None
+            hit, u = self._holds(repo, slug, branch, head, into, old or [], mem)
+            unsure = unsure or u
+        if hit:
+            mem = {"hit": f"PR #{hit['number']} is merged"}
+        if mem:
+            opq.kv_set(self.con, key, json.dumps(mem))
+        return (True, mem["hit"]) if hit else (None, "GitHub couldn't be asked") if unsure else (False, "")
+
+    def _holds(self, repo, slug, branch, head, into, prs, mem) -> tuple[dict | None, bool]:
+        """(the PR that holds head, whether some couldn't be asked about)."""
+        prs = [p for p in prs if p.get("baseRefName") == into]
+        hit = next((p for p in prs if p["headRefOid"] == head), None)
+        if hit or not prs:
+            return hit, False
+        # one question for all of them: is head reachable from any of their last commits (those not on this computer are skipped)
+        out = run_git(repo, "rev-list", "-1", "--ignore-missing", head, *(f"^{p['headRefOid']}" for p in prs))
+        if out.returncode == 0 and not out.stdout.strip():
+            hit = next((p for p in prs if run_git(repo, "merge-base", "--is-ancestor", head, p["headRefOid"]).returncode == 0), None)
+            if hit:
+                return hit, False
+        unsure = False
+        for p in [p for p in prs if branch and p.get("headRefName") == branch and p["headRefOid"] not in mem.get("not", [])]:
+            if git(repo, "cat-file", "-e", p["headRefOid"] + "^{commit}") is not None:
+                continue  # it is here, and git has just said no
+            r = self._gh(repo, "api", f"repos/{slug}/compare/{head}...{p['headRefOid']}", "--jq", ".status")
+            if r and r.returncode == 0 and r.stdout.strip() in ("ahead", "identical"):
+                return p, False
+            if r and (r.returncode == 0 or "HTTP 404" in r.stderr):  # GitHub doesn't know our commit, or it isn't in that PR
+                mem["not"] = (mem.get("not", []) + [p["headRefOid"]])[-20:]
+            else:
+                unsure = True
+        return None, unsure
+
+
+def try_merge(repo: str, ref: str, head: str) -> tuple[str | None, list[str] | None]:
+    """Merging head into ref, without touching any folder: (the files' tree, []), or (None, the files that conflict), or
+    (None, None) when git can't say. What git writes to find out goes to a throwaway folder, not into the repo."""
+    objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    if not objects:
+        return None, None
+    with tempfile.TemporaryDirectory(prefix="varys-wt-") as tmp:
+        r = run_git(repo, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ref, head,
+                    env=_env(GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects))
+    got = [x for x in r.stdout.split("\0") if x.strip()]
+    if r.returncode == 0 and got:
+        return got[0].strip(), []
+    return None, got[1:] if r.returncode == 1 and got else None
 
 
 def merge_changes_nothing(repo: str, ref: str, head: str) -> bool:
-    """Would merging head into ref leave ref's files as they are? (A squash merge, with no GitHub to ask.) What git writes
-    to find out goes to a throwaway folder, not into the repo."""
-    objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    """Would merging head into ref leave ref's files as they are? (A squash merge, with no GitHub to ask.)"""
     tree = git(repo, "rev-parse", "-q", "--verify", ref + "^{tree}")
-    if not objects or not tree:
-        return False
-    with tempfile.TemporaryDirectory(prefix="varys-wt-") as tmp:
-        r = run_git(repo, "merge-tree", "--write-tree", ref, head, env=_env(GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects))
-    return r.returncode == 0 and r.stdout.split("\n", 1)[0].strip() == tree
+    return bool(tree) and try_merge(repo, ref, head)[0] == tree
 
 
-def merged(repo: str, w: dict, cfg: dict) -> tuple[bool, str]:
+def merged(repo: str, w: dict, cfg: dict, hub: Hub) -> tuple[bool, str]:
     ref, name, origin = main_ref(repo, cfg)
     if not ref:
         return False, "its main branch couldn't be found"
     if run_git(repo, "merge-base", "--is-ancestor", w["head"], ref).returncode == 0:
         return True, f"merged into {name}"
     if origin:
-        ok, why = github_merged(repo, origin, w["branch"], w["head"], name)
+        ok, why = hub.merged(repo, origin, w["branch"], w["head"], name)
         if ok:
             return True, why
         if ok is None:
@@ -598,13 +709,33 @@ def merged(repo: str, w: dict, cfg: dict) -> tuple[bool, str]:
 class Look:
     """What one scan knows beyond a single worktree: settings, records, tasks, processes."""
 
-    def __init__(self, con, records=None):
+    def __init__(self, con, records=None, hub: Hub | None = None):
         self.con, self.cfg = con, opq.config()
+        self.hub = hub or Hub(con)
         self.records = made_records() if records is None else records
         self.tasks = {t["id"]: t for t in con.execute("SELECT * FROM tasks")}
-        self.procs = processes()
         self.allow = set()   # folders the operator adds to a list although they hold ignored files the main folder has too
-        self._text, self._siblings = None, {}
+        self._text, self._siblings, self._procs, self._open = None, {}, (), ()
+
+    @property
+    def procs(self):
+        if self._procs == ():
+            self._procs = processes()
+        return self._procs
+
+    def session_open(self, ts) -> str | None:
+        """Why one of these tasks' sessions may still be at work, or None. A session works in the folder from outside it too."""
+        if self._open == ():
+            try:
+                self._open = set(opq.open_sessions())
+            except Exception:  # noqa: BLE001 — not known is not closed
+                self._open = None
+        if self._open is None:
+            return "open sessions couldn't be read"
+        for t in ts:
+            if t["session"] in self._open or any(re.match(rf"[pq]{t['id']}-", n) for n in self._open):
+                return f"#{t['id']}'s session is still open"
+        return None
 
     def siblings(self, repo: str) -> dict[str, list[tuple[str, str]]]:
         """Each checkout of the repo that is there, with the untracked or ignored links in it and where they lead."""
@@ -616,12 +747,12 @@ class Look:
         return self._siblings[repo]
 
     def open_text(self) -> dict[int, str]:
-        """What each open task says (its request, brief, plan and folder). The task running this command isn't asked: its
+        """What each task still to finish says (its request, brief, plan and folder). The task running this command isn't asked: its
         own plan names every folder on the list."""
         if self._text is None:
             self._text = {}
             for t in self.tasks.values():
-                if t["status"] in OPEN_NOT or str(t["id"]) == (os.environ.get("OPQ_TASK") or ""):
+                if t["status"] in FINISHED or str(t["id"]) == (os.environ.get("OPQ_TASK") or ""):
                     continue
                 bits = [str(t[k] or "") for k in ("title", "body", "brief", "resume_prompt", "dir")]
                 try:
@@ -653,7 +784,7 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
          remove   everything holds                 clear    only its build files (target/, node_modules/)
          keep     something would be lost, or it isn't merged; with wait=True: only its task, or time, is in the way
          list     not Varys's to touch             gone     a record of a folder that isn't there
-    closed_for: seconds since its task closed; idle_for: seconds since anything in it changed, for build files."""
+    closed_for: seconds since its task closed; idle_for: seconds since anything in it changed; both for build files alone."""
     now = opq.now() if now is None else now
     path = w["path"]
     ids = makers(look.records, repo, w)
@@ -677,16 +808,20 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
     ts = [look.tasks.get(i) for i in ids]
     if any(t is None for t in ts):
         return say("list", "its task isn't in the queue any more")
-    alive = next((t for t in ts if t["status"] not in OPEN_NOT), None)
+    alive = next((t for t in ts if t["status"] not in FINISHED), None)
     if alive:
         return say("keep", f"#{alive['id']} is still open", wait=True)
-    back = look.con.execute("SELECT max(restored_at) AS at FROM worktree_log WHERE path=?", (path,)).fetchone()["at"] or 0
-    closed = max([closed_at(look.con, t) for t in ts] + [back])
+    unsettled = next((t for t in ts if t["status"] not in OPEN_NOT), None)  # at Done?: only merged work goes
     named = look.named_by(path)
     if named:
         return say("keep", f"#{named} is open and names it", wait=True)
-    if now - closed < closed_for:
-        return say("keep", f"its task closed {opq.ago(closed)} ago" if closed != back else "put back a short while ago", wait=True)
+    still = look.session_open(ts)
+    if still:
+        return say("keep", still, wait=True)
+    back = look.con.execute("SELECT max(restored_at) AS at FROM worktree_log WHERE path=? AND COALESCE(restored_by,'hand')='hand'",
+                            (path,)).fetchone()["at"] or 0
+    if now - back < RESTORE_KEEP:
+        return say("keep", f"put back {opq.ago(back)} ago, so it is left alone for {RESTORE_KEEP // DAY} days", wait=True)
     if w["locked"]:
         return say("keep", "git has it locked")
     if look.procs is None:
@@ -711,7 +846,7 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
     junk = _by_repo(repo, str(look.cfg.get("WORKTREE_JUNK") or ""))
     changed = [(xy, rel) for xy, rel in st if xy != "!!"]
     v["builds"], v["junk"], v["blocks"] = sort_ignored(path, [rel for xy, rel in st if xy == "!!"], junk)
-    is_merged, how = merged(repo, w, look.cfg)
+    is_merged, how = merged(repo, w, look.cfg, look.hub)
     v["merged"] = is_merged
     block = None
     half = next((n for n in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG")
@@ -745,6 +880,11 @@ def judge(look: Look, repo: str, w: dict, closed_for: float = CLOSE_GRACE, idle_
             v["notes"].append(f"{', '.join(extra)} {'goes' if len(extra) == 1 else 'go'} too")
         return say("remove", "; ".join([how, *v["notes"]]))
     v["notes"] = []
+    if unsettled:
+        return say("keep", block if is_merged else f"{block}; #{unsettled['id']} waits for your OK", wait=True)
+    closed = max([closed_at(look.con, t) for t in ts] + [back])
+    if now - closed < closed_for:
+        return say("keep", block, wait=now - closed < CLOSE_GRACE)
     if v["builds"] and not half:
         idle = now - last_touched(path, gitdir, v["builds"])
         if idle >= idle_for:
@@ -817,13 +957,13 @@ def _finish(con, n: int, ok: bool, note: str | None = None, kb: int | None = Non
                 ("done" if ok else "failed", note, kb, n))
 
 
-def carry_out(con, v: dict, by: str, closed_for: float = CLOSE_GRACE, idle_for: float = 0, allow=()) -> tuple[bool, str]:
+def carry_out(con, v: dict, by: str, closed_for: float = CLOSE_GRACE, idle_for: float = 0, allow=(), hub: Hub | None = None) -> tuple[bool, str]:
     """Do one verdict, after judging the folder again from nothing: (done, what happened). It must come out the same, at the
     same commit; a list approved as "remove" never turns into less careful work."""
     w = next((x for x in worktrees_of(v["repo"])[1:] if x["path"] == v["path"]), None)
     if w is None:
         return False, "it isn't there any more"
-    look = Look(con)
+    look = Look(con, hub=hub)
     look.allow = set(allow)
     fresh = judge(look, v["repo"], w, closed_for, idle_for)
     if fresh["verdict"] != v["verdict"] or fresh["head"] != v["head"]:
@@ -890,7 +1030,7 @@ def tell_tasks(con, done: list[dict]):
                       "dispatcher")
 
 
-def restore(con, n: int) -> tuple[bool, str]:
+def restore(con, n: int, by: str = "hand") -> tuple[bool, str]:
     """Put a removed folder back: on its branch when that is still at the same commit and free, else at the commit itself."""
     r = con.execute("SELECT * FROM worktree_log WHERE id=?", (int(n),)).fetchone()
     if not r or r["action"] != "removed" or r["state"] != "done":
@@ -911,45 +1051,91 @@ def restore(con, n: int) -> tuple[bool, str]:
     got = run_git(r["repo"], "worktree", "add", *args, timeout=300)
     if got.returncode != 0 or git(r["path"], "rev-parse", "HEAD") != r["head"]:
         return False, f"git couldn't put {tilde(r['path'])} back: {(got.stderr.strip().splitlines() or ['no reason given'])[-1][:200]}"
-    con.execute("UPDATE worktree_log SET restored_at=? WHERE id=?", (opq.now(), r["id"]))
+    con.execute("UPDATE worktree_log SET restored_at=?, restored_by=? WHERE id=?", (opq.now(), by, r["id"]))
     return True, f"{tilde(r['path'])} is back at {r['head'][:7]}{note}"
 
 
 def bring_back(con, t, log=lambda s: None) -> int:
-    """A task that runs again gets the folders that were removed after it closed. Called before its session starts."""
+    """A task that runs again gets the folders that were removed after it finished. Called before its session starts."""
     n, bad = 0, []
     rows = con.execute("SELECT * FROM worktree_log WHERE action='removed' AND state='done' AND restored_at IS NULL AND tasks LIKE ? ORDER BY id",
                        (f"%,{int(t['id'])},%",)).fetchall()
     for r in {r["path"]: r for r in rows}.values():
         if os.path.lexists(r["path"]):
             continue
-        ok, why = restore(con, r["id"])
+        ok, why = restore(con, r["id"], "sent back")
         log(f"#{t['id']} worktree: {why}")
         n += ok
         if not ok:
             bad.append(os.path.basename(r["path"]))
     if n:
-        opq.event(con, t["id"], "worktree", f"Put back {_n(n, 'work folder')}\nit was removed after you approved the task", "dispatcher")
+        opq.event(con, t["id"], "worktree", f"Put back {_n(n, 'work folder')}\nit was removed when its work was merged", "dispatcher")
     if bad:
         opq.event(con, t["id"], "worktree", f"Couldn't put back {_n(len(bad), 'work folder')}\n{', '.join(bad)}: q worktrees log", "dispatcher")
     return n
 
 
+def merged_note(con, t) -> str:
+    """What a task that runs again is told about its work that is merged already, or "": which PR, so new work gets one of its own."""
+    lines, cfg, hub = [], opq.config(), Hub(con)
+    rows = {r["path"]: r for r in con.execute("SELECT * FROM worktree_log WHERE action='removed' AND state='done' AND restored_by='sent back' "
+                                              "AND restored_at>? AND tasks LIKE ? ORDER BY id", (t["finished_at"] or 0, f"%,{int(t['id'])},%"))}
+    for p in dict.fromkeys([*rows, *made_records().get(t["id"], {}).get("paths", [])]):
+        ws = worktrees_of(p) if os.path.isdir(p) else []
+        w = next((x for x in ws[1:] if x["path"] == p), None)
+        if not w or (p in rows and rows[p]["head"] != w["head"]):
+            continue
+        why = rows[p]["reason"].split("; ")[0] if p in rows else None
+        if not why:
+            _, name, origin = main_ref(ws[0]["path"], cfg)
+            why = hub.known(origin, w["head"], name)
+        if why:
+            lines.append(f"- {tilde(p)}{' on ' + w['branch'] if w['branch'] else ''}: {why}" + (" (the folder was removed then, and is back at the same commit)" if p in rows else ""))
+    if not lines:
+        return ""
+    return ("\n\nWork of yours that is merged already:\n" + "\n".join(lines) + "\nSo put new work on a new branch cut from the up-to-date main branch, "
+            "and in a new PR where the repo has them: a merged one takes no more commits. A folder that was put back has no .venv or node_modules; install them again.")
+
+
 # ── the tick ──────────────────────────────────────────────────────────────────────────────────
 
-def on_close(con, by: str = "on close") -> list[str]:
-    """The merged worktrees of tasks that closed over an hour ago, each task once: what couldn't go then is the daily check's."""
-    upto, edge = float(opq.kv_get(con, "worktrees_closed_upto") or 0), opq.now() - CLOSE_GRACE
-    opq.kv_set(con, "worktrees_closed_upto", edge)
-    if not upto or mode() != "on":  # the first look sets the starting point: older work is the daily check's
+def _waiting(look: Look) -> list[tuple[str, dict]]:
+    """(repo, worktree) of every folder of a finished task that is there and Varys may touch. Only the recorded places: one
+    moved by hand is the daily check's."""
+    out, seen = [], set()
+    for tid, r in look.records.items():
+        t = look.tasks.get(tid)
+        if t is None or t["status"] not in FINISHED:
+            continue
+        for p in r["paths"]:
+            if p in seen or not os.path.isdir(p):
+                continue
+            seen.add(p)
+            ws = worktrees_of(p)
+            w = next((x for x in ws[1:] if x["path"] == p), None)
+            if w and not list_only(ws[0]["path"], p, look.cfg):
+                out.append((ws[0]["path"], w))
+    return out
+
+
+def on_merge(con, by: str = "on merge") -> list[str]:
+    """#102: the folders whose work is merged go, whoever merged it and whether or not the task has its OK yet."""
+    if mode() != "on":
         return []
-    ids = {r["task_id"] for r in con.execute("SELECT DISTINCT task_id FROM transitions WHERE status IN ('done','dropped') AND at>? AND at<=?", (upto, edge))}
-    out, done = [], []
-    for v in scan(con, only=ids, idle_for=days() * DAY, sizes=False) if ids else []:
-        if v["verdict"] == "remove":
-            ok, why = carry_out(con, v, by, idle_for=days() * DAY)
-            out.append(f"{tilde(v['path'])}: {why}")
-            done += [v] if ok else []
+    look, out, done = Look(con, hub=Hub(con, full=False)), [], []
+    for repo, w in _waiting(look):
+        try:
+            if not merged(repo, w, look.cfg, look.hub)[0]:
+                continue
+            v = judge(look, repo, w)
+            if v["verdict"] != "remove":
+                continue
+            ok, why = carry_out(con, v, by, hub=look.hub)
+        except Exception as e:  # noqa: BLE001 — one odd folder never stops the rest, and is never touched
+            out.append(f"{tilde(w['path'])}: left alone: {type(e).__name__}: {e}")
+            continue
+        out.append(f"{tilde(v['path'])}: {why}")
+        done += [v] if ok else []
     tell_tasks(con, done)
     return out
 
@@ -957,12 +1143,13 @@ def on_close(con, by: str = "on close") -> list[str]:
 def sweep(con, by: str = "daily check") -> tuple[list[str], list[dict]]:
     """The daily check: (log lines, every worktree with its verdict as it stands afterwards)."""
     wait = days() * DAY
-    rows, out, done = scan(con, closed_for=wait, idle_for=wait), [], []
+    look = Look(con)
+    rows, out, done = scan(con, closed_for=wait, idle_for=wait, look=look), [], []
     if mode() == "on":
         for v in rows:
             if v["verdict"] not in ("remove", "clear"):
                 continue
-            ok, why = carry_out(con, v, by, wait, wait)
+            ok, why = carry_out(con, v, by, wait, wait, hub=look.hub)
             out.append(f"{tilde(v['path'])}: {why}")
             if ok:
                 done.append(v)
@@ -993,7 +1180,10 @@ def tick(con, dry: bool = False) -> list[str]:
     m = mode()
     if dry or m == "off":
         return []
-    out, now = on_close(con), opq.now()
+    out, now = [], opq.now()
+    if now - float(opq.kv_get(con, "worktrees_merge_at") or 0) >= MERGE_EVERY:
+        opq.kv_set(con, "worktrees_merge_at", now)
+        out += on_merge(con)
     if now - float(opq.kv_get(con, "worktrees_daily_at") or 0) >= DAY:
         opq.kv_set(con, "worktrees_daily_at", now)
         lines, rows = sweep(con)
@@ -1013,10 +1203,10 @@ def tick(con, dry: bool = False) -> list[str]:
 # ── the list the operator approves ────────────────────────────────────────────────────────────
 
 GROUPS = [
-    ("remove", "Remove", "Task closed, work already in the repo's main branch, nothing unsaved. Python environments "
+    ("remove", "Remove", "Task finished, work already in the repo's main branch, nothing unsaved. Python environments "
      "and tool caches go with it. The branch stays, so any folder can be put back."),
     ("clear", "Clear build files, keep the folder", "Only target/ and node_modules/. The next build makes them again, so that one build is slower."),
-    ("wait", "Not yet", "Its task is still open or has only just closed, another open task names it, or a program is running in it."),
+    ("wait", "Not yet", "Its task is still open or has only just closed, another open task names it, a session or program is still in it, or you put it back."),
     ("keep", "Keep", "Not merged, or something in it would be lost."),
     ("list", "Never touched, only listed", "Made by a tool, by someone else, or in a repo that is off limits."),
     ("gone", "Leftover records", "Git still lists these folders; they are already gone and take no space."),
@@ -1117,12 +1307,12 @@ def apply_list(con, n: int, skip: list[str]) -> int:
     if opq.now() - d["at"] > LIST_MAX_AGE:
         raise SystemExit(f"q worktrees apply: list {n} is over a week old; make a new one with q worktrees plan")
     leave = _pick(d["items"], skip, "apply --skip") if skip else set()
-    done, missed = [], 0
+    done, missed, hub = [], 0, Hub(con)
     for v in d["items"]:
         if v["verdict"] not in ("remove", "clear") or v["path"] in leave:
             continue
         try:
-            ok, why = carry_out(con, v, f"list {n}", allow=d.get("allow") or ())
+            ok, why = carry_out(con, v, f"list {n}", allow=d.get("allow") or (), hub=hub)
         except Exception as e:  # noqa: BLE001 — one odd folder never stops the rest
             ok, why = False, f"left alone: {type(e).__name__}: {e}"
         print(f"{'ok  ' if ok else 'left'}  {size_text(v['frees']) if ok else '':>10}  {tilde(v['path'])}: {why}")

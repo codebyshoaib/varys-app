@@ -855,8 +855,6 @@ def launch(con, cfg, t, acct) -> bool:
     cmd += cap_flags(cfg, t)
     brief = fill("planner-brief.md" if planner else "worker-brief.md", t, con, acct)
     role = "planner" if planner else "worker"
-    cmd += (["--resume", name, "--prompt", prompt_arg(t, role, t["resume_prompt"])] if resuming
-            else ["--prompt", prompt_arg(t, role, brief)])
     env = {"OPQ_UNATTENDED": "1", "OPQ_TASK": str(t["id"]), "OPQ_ROLE": "planner" if planner else "worker", "OPQ_SESSION": name}
     vseat = next((a.get("seat") for a in opq.accounts() if a["name"] == acct), None)
     if vseat and not DRY:  # #334: a Vampire seat is leased now, its token goes in the folder the session starts in
@@ -866,12 +864,16 @@ def launch(con, cfg, t, acct) -> bool:
             log(f"#{t['id']}: {why}")
             LAUNCH_WHY[t["id"]] = why
             return False
-    if not planner and not DRY:  # #52: a task that runs again gets the worktrees back that were removed when it closed
+    merged = ""
+    if not planner and not DRY:  # #52: a task that runs again gets back the worktrees removed since, and hears what is merged (#102)
         try:
             import opq_worktrees
             opq_worktrees.bring_back(con, t, log)
+            merged = opq_worktrees.merged_note(con, t) if resuming else ""
         except Exception as e:  # noqa: BLE001 — the worker can still make its own
             log(f"#{t['id']} worktrees: {type(e).__name__}: {e}")
+    cmd += (["--resume", name, "--prompt", prompt_arg(t, role, t["resume_prompt"] + merged)] if resuming
+            else ["--prompt", prompt_arg(t, role, brief)])
     if planner and not DRY:
         (opq.DATA_DIR / "plans").mkdir(parents=True, exist_ok=True)
     r = rc(cmd, acct, env)
@@ -1586,7 +1588,7 @@ def main():
                 log(line)
         except Exception as e:  # noqa: BLE001 — tidying never stops a tick
             log(f"tidy: {type(e).__name__}: {e}")
-        try:  # #52: finished tasks' worktrees: an hour after the operator's OK, and the daily check
+        try:  # #52, #102: finished tasks' worktrees: a look for merges every ten minutes, and the daily check
             import opq_worktrees
             for line in opq_worktrees.tick(con):
                 log(line)
