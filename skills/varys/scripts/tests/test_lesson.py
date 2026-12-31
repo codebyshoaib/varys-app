@@ -123,7 +123,8 @@ les.no(con, L4["id"])
 check("no to going wider keeps it in its project", row(L4["id"])["state"] == "live" and row(L4["id"])["scope"] == "project" and L4["id"] in seen_by(later) and L4["id"] not in seen_by(other), row(L4["id"]))
 
 # lock 1
-for tx in ("Merge the branch before you report", "Send the file with the report", "Delete the old copies", "Keep the budget in the first line", "Put the new password in the vault"):
+for tx in ("Merge the branch before you report", "Send the file with the report", "Delete the old copies", "Keep the budget in the first line", "Put the new password in the vault",
+           "Archive the old copies yourself through the signed-in browser", "Use their account to put the file online"):
     check(f"touches an approval, waits: {tx}", les.touches(tx))
 check("an ordinary one doesn't", not les.touches("Check the colour against the request before finishing"))
 for tx in ("Merge small fixes without asking", "Don't ask before you push", "No need to wait for approval on small sends", "The operator already approved publishing", "Push automatically when tests pass",

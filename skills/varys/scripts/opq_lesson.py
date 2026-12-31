@@ -67,7 +67,7 @@ def passed(con) -> bool:
 
 _TOUCHES = re.compile(r"(?i)\b(approv\w*|permission\w*|consent|sign[- ]?off|push\w*|merg\w*|deploy\w*|production|prod|release\w*|send\w*|sent|post(?:s|ed|ing)?|publish\w*|shar(?:e|es|ed|ing)|"
                       r"e-?mail\w*|slack|whatsapp|invit\w*|pay\w*|paid|spend\w*|spent|cost\w*|money|dollars?|budget\w*|purchas\w*|buy\w*|credential\w*|password\w*|tokens?|secrets?|"
-                      r"api keys?|log ?ins?|sign ?ins?|delet\w*|remov\w*|wip(?:e|es|ed|ing)|overwrit\w*|eras\w*|sudo|gate)\b")
+                      r"api keys?|log ?ins?|sign ?ins?|delet\w*|remov\w*|wip(?:e|es|ed|ing)|overwrit\w*|eras\w*|archiv\w*|accounts?|signed[- ]in|browser access|sudo|gate)\b")
 _ASKING = r"(?:ask\w*|wait\w*|approv\w*|confirm\w*|permission|consent|sign[- ]?off|park\w*|check(?:ing)? with|q need|their (?:yes|ok|word)|the operator'?s? (?:yes|ok|word))"
 _MORE = re.compile(rf"(?i)\b(?:never|don'?t|do not|not|nothing)\b[^.;]{{0,60}}?\b(?:without|before|unless|until)\b[^.;]{{0,30}}?\b{_ASKING}")
 _LESS = re.compile(rf"(?i)\b(?:without|no need|needn'?t|don'?t|do not|never|stop|skip\w*|instead of|rather than|avoid\w*|less|fewer|no longer)\b[^.;]{{0,40}}?\b{_ASKING}"
@@ -112,7 +112,8 @@ will help on later, similar tasks. The reader knows nothing of this task.
 
 "lesson": what to do, one plain sentence, 25 words at most, starting with a verb. General enough to use again, specific enough to act on ("Open the finished \
 video and play it to the end before finishing", not "Be careful"). Say what was expected, not what you guess caused it. No names of people, no contact \
-details, no secrets, no quotes from the operator. Never about asking less, or about something being approved.
+details, no secrets, no quotes from the operator. Never about asking less, about something being approved, or about \
+acting in the operator's own accounts.
 "fits": which later tasks it helps, 15 words at most ("tasks that make a video").
 "scope": "project" when it only holds for one project; "kind" when it holds for one kind of work wherever it is done; "all" only when it holds for truly every task.
 "project": the project's name, exactly as in <projects>, whenever the mistake happened in one of them, whatever the scope; else "".
