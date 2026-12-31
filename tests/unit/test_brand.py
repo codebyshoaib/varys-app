@@ -44,7 +44,8 @@ WORDS_OK = {"CHANGELOG.md", "REBRAND.md", "docs/varys-rebrand-handoff.md",
             "tests/unit/test_brand.py", "skills/varys/scripts/tests/v_brand_ui.mjs"}  # the guards name what they guard against
 BINARY = {".png", ".ico", ".gif", ".jpg", ".jpeg", ".webp", ".icns", ".pdf", ".woff", ".woff2", ".ttf", ".pen"}
 
-files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+# safe.directory: CI's container runs as root on another user's checkout, and the sandbox's HOME has no git settings
+files = subprocess.run(["git", "-c", f"safe.directory={ROOT}", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
 files = [f for f in files if f and (ROOT / f).exists()]
 
 # 1. file names
