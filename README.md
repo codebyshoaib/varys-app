@@ -282,3 +282,4 @@ Tests that write logins or settings refuse to run outside the sandbox, `tests/sa
 - [`skills/varys/`](skills/varys): the queue, the gate, the timer and the dashboard.
 - [`skills/session-tools/`](skills/session-tools): starting and closing Claude Code sessions.
 - [`docs/api.md`](docs/api.md): what the dashboard asks its server.
+- [`docs/chief-of-staff.md`](docs/chief-of-staff.md): how the chief of staff is built, and the rules it must keep.
