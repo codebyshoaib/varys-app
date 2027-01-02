@@ -103,7 +103,7 @@ def _waiting(con) -> list[dict]:
             out.append(_it({"reply": f"a reply to {d['who']}: {d['about']}", "chaser": f"a reminder to {d['who']}: {d['about']}", "update": f"a question to {d['who']}: {d['about']}"}[d["kind"]]
                            + (f" ({d['careful']})" if d["careful"] else ""), side, ref=f"D{d['id']}", link=d["link"], sub=f"missing: {d['missing']}" if d["missing"] else None))
         if len(some) > 5:
-            out.append(_it(f"{len(some) - 5} more drafts", side, n=len(some) - 5))
+            out.append(_it(f"{len(some) - 5} more draft{'s' if len(some) > 6 else ''}", side, n=len(some) - 5))
     for grp, word in (("reply", "to answer, with no draft yet"), ("do", "asks you to do something")):
         for side in wall.SIDES:
             rs = [r for r in reply.waiting(con, grp, opq.now() - 7 * 86400) if r["side"] == side]
