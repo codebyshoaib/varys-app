@@ -707,6 +707,10 @@ def db() -> sqlite3.Connection:
     opq_learn.ensure(con)
     import opq_lesson  # and what later tasks learn from it
     opq_lesson.ensure(con)
+    import opq_wall  # work or personal
+    opq_wall.ensure(con)
+    import opq_commit  # what was promised, both ways (q commit)
+    opq_commit.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
@@ -2985,6 +2989,11 @@ def snapshot(con) -> str:
             lines += mon
     except Exception as e:  # noqa: BLE001
         lines.append(f"\nMONITORS: couldn't be read ({type(e).__name__}: {str(e)[:80]}); try q mon ls")
+    try:  # what was promised, both ways (q commit); never stops the snapshot
+        import opq_commit
+        lines += opq_commit.snapshot_lines(con)
+    except Exception as e:  # noqa: BLE001
+        lines.append(f"\nCOMMITMENTS: couldn't be read ({type(e).__name__}: {str(e)[:80]}); try q commit")
     try:  # #276: the running lists Varys keeps (q list), at most 40 lines; never stops the snapshot
         import opq_lists
         lines += opq_lists.snapshot_lines(con)

@@ -3628,6 +3628,10 @@ def main():
         backoffice_guard(a)
         import importlib
         raise SystemExit(importlib.import_module("opq_" + a.cmd).main(a.rest))
+    if sys.argv[1:2] == ["commit"]:  # commitments: promises by the operator and to them
+        backoffice_guard(argparse.Namespace(cmd="commit", rest=sys.argv[2:]))
+        import opq_commit
+        raise SystemExit(opq_commit.main(sys.argv[2:], opq.db()))
     if sys.argv[1:2] == ["worktrees"]:  # #52: finished tasks' work folders
         backoffice_guard(argparse.Namespace(cmd="worktrees", rest=sys.argv[2:]))
         import opq_worktrees
