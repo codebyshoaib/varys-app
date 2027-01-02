@@ -8,7 +8,7 @@ import { realpathSync as _rp } from 'node:fs'; import { userInfo as _ui } from '
 //   node tests/v_chief_ui.mjs     PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core
 import { createRequire } from 'node:module';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,6 +138,17 @@ try {
   check('what they do is saved', /Saved already/.test(await text()));
   await p.click('.chief-wall button'); await p.waitForSelector('button:has-text("work")');
   await shot('chief-setup-dark');
+  // its switch is on the Schedule page, where the guide says it is
+  await p.goto(`http://localhost:${PORT}/?theme=dark#/settings/schedule`, { waitUntil: 'load' }); await p.reload({ waitUntil: 'load' });
+  await p.waitForSelector('.settings-item[data-row="cos"]');
+  check('the chief of staff is under Settings, Schedule: its switch, its limit and the rest', (await p.$$('[aria-label="Chief of staff"] .settings-item')).length === 4);
+  await shot('chief-settings-dark');
+  const cosOn = () => /^COS=on$/m.test(readFileSync(join(T, 'config'), 'utf8'));
+  await p.click('.settings-item[data-row="cos"] .settings-switch');
+  check('switched off there, it is off', await until(() => !cosOn()));
+  check('… and it leaves the menu', await until(async () => !(await p.$('.mainnav a[href="#/chief"]'))), await p.evaluate(async () => (await (await fetch('/api/state')).json()).cos));
+  await p.click('.settings-item[data-row="cos"] .settings-switch');
+  check('… and on again', await until(cosOn) && await until(async () => !!(await p.$('.mainnav a[href="#/chief"]'))));
   check('a worker\'s words never post here', execFileSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-X', 'POST', '-H', 'content-type: application/json', '-d', '{"action":"keep","id":3}', `http://localhost:${PORT}/api/chief`], { encoding: 'utf8' }) === '403');
 
   const phone = await (await browser.newContext({ viewport: { width: 390, height: 800 }, colorScheme: 'light' })).newPage();

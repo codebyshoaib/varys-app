@@ -126,7 +126,8 @@
   function field(f, err) {
     const save = async (v) => {
       err.textContent = "";
-      try { const j = await api("/api/settings", { change: { [f.key]: v } }); f.value = v; toast(j.out || "Saved."); return true; }
+      try { const j = await api("/api/settings", { change: { [f.key]: v } }); f.value = v; toast(j.out || "Saved."); if (f.key === "COS") V.refresh();  // its page comes and goes in the menu
+        return true; }
       catch (e) { err.textContent = e.message; return false; }
     };
     const pre = f.pre ? h("span.settings-pre", f.pre) : null;
@@ -490,6 +491,10 @@
       if ((j.line || []).length > rows.length) line.append(h("p.settings-empty", `And ${j.line.length - rows.length} more.`));
     }).catch(e => line.replaceChildren(h("p.err", e.message)));
     body.append(note("Plans are written at any hour. To put a task first, use its own page or tell Varys."));
+
+    // the chief of staff: its switch, its limit, and the rest
+    body.append(h("section.sec.settings-subsec", { "aria-label": "Chief of staff" }, head("Chief of staff"),
+      h("div.list", ["cos", "prep_limit", "cos_more", "cos_names"].map(row).map(settingRow).filter(Boolean))));
 
     // the timing rows
     body.append(h("section.sec.settings-subsec", { "aria-label": "Timing" }, head("Timing"),
