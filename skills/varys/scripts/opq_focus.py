@@ -229,14 +229,17 @@ def work_for(con, ts: float) -> list[dict]:
 
 def plan(con, ts: float, opening: dict | None = None) -> dict:
     """{lines: items for the brief, left: what didn't fit}. Work in work blocks; what is personal is for the evening."""
-    bs, lines = blocks(con, ts), []
+    import opq_meet
+    bs, ms, lines = blocks(con, ts), opq_meet.today(con, ts), []
     todo = [w for w in work_for(con, ts) if w["side"] == wall.WORK]
     for b in bs:
         if b["end"] <= ts:
             continue
         head = f"{_hm(b['start'])}–{_hm(b['end'])}"
         if b["what"] == "focus":
-            n = max(1, int((b["end"] - max(b["start"], ts)) // SLOT))
+            a = max(b["start"], ts)
+            taken = sum(max(0, min(m["end"], b["end"]) - max(m["start"], a)) for m in ms)
+            n = max(1, int((b["end"] - a - taken + SLOT / 2) // SLOT))
             here, todo = todo[:n], todo[n:]
             lines.append({"text": f"{head} focus: " + ("; ".join(f"{w['text']} ({w['why']})" for w in here) if here else "nothing asks for it yet"), "side": wall.WORK})
         elif opening:

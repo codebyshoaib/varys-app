@@ -971,6 +971,19 @@ The People page's Lessons tab: `{on, passed, look: {left, total, next}, score, w
 `{"action": "yes" | "no" | "undo" | "edit" | "label" | "looked" | "test", "id": 4, "text": "…"}`: `text` for `edit` (the lesson) and `label` (the
 label; `id` is then the point, for `looked` the send-back). `200 {"ok": true, "out": "In use"}`; `400 {error}`.
 
+#### `GET /api/chief`
+
+The chief of staff's page: `{on, times, brief, commitments, drafts, incoming, openings, focus, goals, workspaces, no_side, meetings, profile, limit, not_read, errors,
+score, personal, open}`. Personal things are left out, and `personal` is a line of counts ("Personal: 3 items, 1 due today"); with `?open=1` they are in, each with
+`"side": "personal"`. `500 {error}`.
+
+#### `POST /api/chief`
+
+`{"action": "…", "id": 4, …}`, always the operator's: `keep | remove | close | reopen | commit-add | commit-edit | chase` (a promise), `draft-edit | draft-ok | draft-sent |
+draft-drop`, `group | incoming-done | incoming-task` (a message), `opening-take | opening-focus | opening-drop`, `focus-pick | focus-add | focus-reached | focus-drop`, `goal`, `side`,
+`meeting`, `lead | lead-rm`, `profile`, `block-rm`. None sends a message: `draft-ok` with `text` (what was on the screen) is refused when the draft changed since.
+`200 {"ok": true, "out": "Kept: …"}`; `400 {error}`; `502 {error}` when Slack, Google or a model didn't answer.
+
 #### `GET /api/docs/<n|slug>`
 
 A saved document with its text: the list item's fields plus `text`, `outline`, `prev` (an earlier copy is kept) and

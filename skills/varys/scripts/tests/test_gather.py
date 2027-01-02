@@ -165,10 +165,11 @@ got = ga.parse_notes(note, ["Pat Operator", "Pat"])
 check("the notes' title, length and link", (got["title"], got["mins"], got["link"]) == ("Team Sync", 29, "https://meet.example.org/m/1?x=1"), got)
 check("whose each item is, and by when from the meeting's day", [(i["mine"], i["due"]) for i in got["items"]] == [(True, "2026-12-25"), (False, "2026-12-18"), (False, "2026-12-20")], got["items"])
 check("a guessed owner is not sure", [i["unsure"] for i in got["items"]] == [False, True, False], got["items"])
+check("a shared item is the operator's, not sure", [(i["mine"], i["unsure"]) for i in ga.parse_notes({**note, "lines": ["ACTION ITEMS", "- Unassigned: @Ana & Pat Operator: Order lunch."]}, ["Pat Operator"])["items"]] == [(True, True)])
 check("a reminder about recordings isn't notes", ga.parse_notes({**note, "lines": ["2 recordings will be deleted", "in 7 days"]}, ["Pat"]) is None)
 n = len(asked)
 before = {r["id"] for r in con.execute("SELECT id FROM commitments")}
-check("no model for them; an item between others is left alone", ga.keep_notes(con, note, ["Pat Operator", "Pat"]) == 2 and len(asked) == n)
+check("no model for them; an item between others, or of nobody known, is left alone", ga.keep_notes(con, note, ["Pat Operator", "Pat"]) == 1 and len(asked) == n)
 new = [com.get(con, r["id"]) for r in con.execute("SELECT id FROM commitments") if r["id"] not in before]
 check("in place of a quote, the action item", all(x["noted"] and x["source"] == "meeting" for x in new) and "Send the venue list" in new[0]["quote"], new)
 i, fresh = com.add(con, "mine", "send the venue list", "Ana", None, "work", "spotted", "slack")

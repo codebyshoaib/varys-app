@@ -244,6 +244,7 @@ def snapshot_lines(con) -> list[str]:
 USE = """q commit: what the operator promised, and what was promised to them
   q commit                                   the open ones (--all: closed and removed too; --spotted; --side work|personal)
   q commit add mine|theirs "<what>" [--who <person>] [--due "8 Jan"] [--side work|personal]    one they told you: kept from the start
+                                             (--missed: it was said on Slack or in mail and wasn't found; q cos score counts it)
   q commit show <n>                          everything about one, with its quote and link
   q commit keep <n>… | remove <n>… | close <n>… | reopen <n>
   q commit edit <n> [--what "…"] [--who "…"] [--due "8 Jan"|none] [--side …] [--dir mine|theirs]"""
@@ -255,7 +256,7 @@ def _args(argv: list[str]) -> tuple[list[str], dict]:
     pos, f, i = [], {}, 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--all", "--spotted"):
+        if a in ("--all", "--spotted", "--missed"):
             f[a[2:]] = True
         elif a in FLAGS:
             i += 1
@@ -297,7 +298,7 @@ def main(argv: list[str], con) -> int:
             import opq_lists
             if len(pos) < 2:
                 raise Refused('q commit add mine|theirs "<what>" [--who …] [--due …] [--side work|personal]')
-            i, new = add(con, pos[0], " ".join(pos[1:]), f.get("who", ""), opq_lists.parse_due(f.get("due")), f.get("side") or wall.PERSONAL)
+            i, new = add(con, pos[0], " ".join(pos[1:]), f.get("who", ""), opq_lists.parse_due(f.get("due")), f.get("side") or wall.PERSONAL, source="missed" if f.get("missed") else "chat")
             print(("kept: " if new else "there already, now kept: ") + line(view(get(con, i))) + ("" if f.get("side") else " (personal until you say --side work)"))
         elif act == "show":
             x = view(get(con, (pos or [""])[0]))

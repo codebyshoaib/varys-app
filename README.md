@@ -61,6 +61,7 @@ clean-up on under Settings, Work folder clean-up.
 A page on your own computer, at `http://localhost:8775`:
 
 - **Docket**: what needs you, what is running, what is next, what closed today, and your goals.
+- **Brief**: your chief of staff, when it is on: the morning brief, promises, drafts, the week ([below](#chief-of-staff)).
 - **Chat**: talk to Varys. The tasks it names are there with their buttons.
 - **A task's page**: its plan, timeline, files, report, and what its sessions are doing now.
 - **Lists**: running checklists that aren't tasks yet.
@@ -197,6 +198,21 @@ tell your sessions about it with a line in your `CLAUDE.md`:
 
 `vcanvas` leaves private folders out of what it lists and exports. The
 [Canvas README](https://github.com/codebyshoaib/varys-canvas#private-folders) says what that does and doesn't protect.
+
+## Chief of staff
+
+Optional, and off at first. With your Slack key and your Google sign-in, Varys reads what you could read yourself and gives you two messages on a working day: a
+morning brief and an evening close. In them: your meetings with what to know before each, what you promised and what was promised to you, this week's three outcomes,
+drafts of the replies people wait for, and up to two places where you could help. Between them, only five kinds of news interrupt you.
+
+- **It sends nothing.** A mail is a draft in your Gmail; a Slack message is text for you to paste. Your inboxes stay as they are.
+- **Work and personal stay apart.** Personal things are a count until you open them, and never in anything written for work.
+- **It keeps little.** Messages are read and not stored: a line in Varys's words and a link. For a promise, its one sentence, deleted 30 days after it is done.
+- **It has a limit.** `PREP_WEEK_USD` (5 by default, as API prices; it runs on your Claude plan). At the limit it stops, and the brief says what it left out.
+
+Turn it on under Settings, Schedule. Then tell it, on the Brief page under Setup, what you do and which projects and goals are work. In the settings file: `COS_ME` (what you are called
+in a text), `COS_VIP` (who may interrupt you), `COS_SKIP` (people and channels never read), `COS_CAREFUL` (clients and seniors, marked on a draft), `COS_NOTES_FROM` (who mails your meeting notes), `COS_FOCUS` and
+`COS_EXPLORE` (the titles of your own blocks). What you read on Slack goes to Claude to be sorted: check that your workplace is fine with that.
 
 ## Google
 

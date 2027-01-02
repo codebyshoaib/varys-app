@@ -207,10 +207,11 @@ def parse_notes(m: dict, me: list[str]) -> dict | None:
         owner = (g["at"] or "").lstrip("@") or ("" if (g["owner"] or "").strip().lower() in ("unassigned", "") else g["owner"])
         d = _DUE.search(g["what"])
         what = _DUE.sub("", g["what"]).strip()
-        unsure = not owner or bool(re.search(r"(?i)unknown|likely|\bor\b|team|all ", owner))
+        unsure = not owner or bool(re.search(r"(?i)unknown|likely|\bor\b|team|all |&|,|\band\b", owner))
+        nobody = not owner or bool(re.match(r"(?i)\W*unknown", owner))
         who = re.sub(r"\s*\((?:likely)?[^)]*\)", "", owner.replace("@", "")).strip()
         items.append({"who": opq._cut(who, 80), "what": opq._cut(what, 200), "due": loose_day(d.group(1), m["ts"]) if d else None, "mine": bool(my and my.search(owner)),
-                      "named": bool(my and my.search(what)), "unsure": unsure, "line": ln.lstrip("-•* ")})
+                      "named": bool(my and my.search(what)), "nobody": nobody, "unsure": unsure, "line": ln.lstrip("-•* ")})
     return {"key": m["key"], "title": opq._cut(title, 80), "at": m["ts"], "mins": mins, "link": link, "items": items}
 
 
@@ -232,8 +233,8 @@ def keep_notes(con, m: dict, me: list[str]) -> int:
                 (n["key"], n["title"], n["at"], n["mins"], n["link"], json.dumps([{k: x[k] for k in ("who", "what", "due", "mine")} for x in n["items"]])))
     lead, new = led(con, n["title"]), 0
     for x in n["items"]:
-        # theirs: when they lead the project, or the item is about them
-        d = "mine" if x["mine"] else "theirs" if (lead and x["who"]) or x["named"] else None
+        # theirs: when they lead the project, or the item is about them; not when the notes don't know whose it is
+        d = "mine" if x["mine"] else "theirs" if x["who"] and not x["nobody"] and (lead or x["named"]) else None
         if d:
             try:
                 new += com.add(con, d, x["what"], "" if d == "mine" else x["who"], x["due"], wall.WORK, "spotted", "meeting", n["link"], x["line"], noted=True, unsure=x["unsure"],
@@ -251,7 +252,7 @@ Lines marked (before) are only there so you understand an answer.
 "commitments": open promises between the OPERATOR and someone else. A promise is someone saying they will do a definite thing, or plainly agreeing to a request to do it \
 ("yes, will do" after "can you send the sheet?"). "dir" is "mine" when the OPERATOR will do it, "theirs" when the other person will do it for the OPERATOR. "who" is the other \
 person. "what" is the thing in your words, 15 words at most, starting with a verb. "due" is a date (YYYY-MM-DD) only when they said when, else null. "quote" is the promise itself, one \
-sentence copied exactly from message "m". "unsure" is true when it may be a promise. NOT promises: a request nobody agreed to, a wish ("we should talk some time"), something already \
+sentence copied exactly from message "m". "unsure" is true when it may be a promise. NOT promises: a request nobody agreed to, a wish or a plan to talk ("we should talk some time", "let's speak today"), what people outside the conversation will do, something already \
 done, something happening right now ("calling you"), small talk, a promise between two other people.
 "done": numbers of commitments in <open> that a message says are finished, each with the message that says it.
 "incoming": every message marked TO SORT, once, in one group. "reply": they expect an answer from the OPERATOR. "do": the OPERATOR has to do something other than answer. "know": worth \
@@ -384,7 +385,7 @@ def sort_in(con, m: dict, group: str, about: str, side: str) -> int:
     if len(fixed) == 2 and fixed[0]["grp"] == fixed[1]["grp"]:  # moved by hand twice running: that is where this sender goes
         group = fixed[0]["grp"]
     return con.execute("INSERT OR IGNORE INTO incoming(key, source, who, addr, place, link, thread, about, grp, side, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                       (m["key"], m["source"], opq._cut(m["who"], 80), m.get("addr"), m["place"], m["link"], m["conv"] if m["source"] == "slack" else m["thread"], about, group, side, m["ts"])).rowcount
+                       (m["key"], m["source"], opq._cut(m["who"], 80), m.get("addr"), m["place"], m["link"], m["conv"], about, group, side, m["ts"])).rowcount
 
 
 def regroup(con, i, group: str) -> dict:
@@ -543,8 +544,6 @@ def look(con, source: str, read, run=None, side: str = wall.WORK, before=None) -
         handled([m])
     talk = [m for m in msgs if not m.get("notes")]
     ours = [m for m in talk if m["mine"] or m["tome"]]
-    import opq_reply
-    opq_reply.notice(con, [m for m in talk if m["mine"]])
     for kind, part in (("own", ours), ("around", [m for m in talk if not (m["mine"] or m["tome"]) and len(m["text"]) >= 15])):
         for b in _batches(part):
             try:
@@ -560,6 +559,8 @@ def look(con, source: str, read, run=None, side: str = wall.WORK, before=None) -
             for k, v in got.items():
                 total[k] += v
             handled(b)
+    import opq_reply
+    opq_reply.notice(con, [m for m in talk if m["mine"]])  # last: what they answered in this same look isn't waiting
     if total["left"]:
         prep.skipped(con, UNREAD[source], total["left"], total["why"])  # the starting point stays where it was: they are read next time
     else:

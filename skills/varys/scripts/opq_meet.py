@@ -43,10 +43,6 @@ def _same_title(a: str, b: str) -> bool:
     return bool(x and y) and (x == y or x in y or y in x)
 
 
-def _first(name: str) -> str:
-    return com._who_key(name)
-
-
 def same_person(a: str, b: str) -> bool:
     """'Sam' is Sam Example; Sam Other is not."""
     x, y = com._flat(a).casefold().split(), com._flat(b).casefold().split()
@@ -139,20 +135,21 @@ def own_block(title: str, cfg: dict | None = None) -> str:
 
 
 def today(con, ts: float | None = None) -> list[dict]:
-    """Today's meetings, by time: {id, title, start, end, guests, known}. All-day events, reminders and their own blocks aren't meetings."""
+    """Today's meetings, by time: {id, title, start, end, guests, known, own}. All-day events, reminders and their own blocks aren't meetings."""
     ts = opq.now() if ts is None else ts
     day0 = prep._midnight(ts)
     out = []
     for r in con.execute("SELECT * FROM cal_events WHERE start_at>=? AND start_at<? AND all_day=0 ORDER BY start_at", (day0, day0 + 86400)):
         if (r["kind"] or "") in ("reminder", "focus") or own_block(r["title"]):
             continue
-        out.append({"id": r["event_id"], "title": r["title"], "start": r["start_at"], "end": r["end_at"], "guests": r["guests"] or 0, "known": False})
+        out.append({"id": r["event_id"], "title": r["title"], "start": r["start_at"], "end": r["end_at"], "guests": r["guests"] or 0, "known": False,
+                    "own": not r["guests"] and not r["meet"]})  # nobody else in it: the operator's own, so its title stays on the personal side
     wd = str(time.localtime(ts).tm_wday)
     for k in known(con).values():
         if k["state"] == "yes" and k["hhmm"] and wd in k["days"].split(",") and not any(_same_title(e["title"], k["title"]) for e in out):
             h, m = map(int, k["hhmm"].split(":"))
             a = day0 + (h * 60 + m) * 60
-            out.append({"id": "", "title": k["title"], "start": a, "end": a + (k["mins"] or 30) * 60, "guests": 0, "known": True})
+            out.append({"id": "", "title": k["title"], "start": a, "end": a + (k["mins"] or 30) * 60, "guests": 0, "known": True, "own": False})
     return sorted(out, key=lambda e: e["start"])
 
 

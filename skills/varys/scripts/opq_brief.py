@@ -152,6 +152,9 @@ def morning(con, ts: float) -> dict:
     ms, ready = meet.today(con, ts), {(m["title"], m["start"]): m for m in prepared(con, ts)}
     today = []
     for m in ms:
+        if m["own"]:
+            today += [_it(f"{focus._hm(m['start'])} Busy"), _it(f"  {m['title']}", wall.PERSONAL)]
+            continue
         today.append(_it(f"{focus._hm(m['start'])} {m['title']}" + (f", {m['guests']} guests" if m["guests"] > 1 else "") + (" (as it usually runs; not on your calendar)" if m["known"] else "")))
         b = ready.get((m["title"], m["start"]))
         today += [{**x, "text": "  " + x["text"]} for x in (b or {}).get("lines", [])]
@@ -206,7 +209,7 @@ def evening(con, ts: float) -> dict:
     add("Where you could add value", [_opening(o) for o in openings(con)])
     tomorrow = ts + 86400
     nxt = meet.today(con, tomorrow)
-    add("Tomorrow", ([_it(f"first: {focus._hm(nxt[0]['start'])} {nxt[0]['title']}")] if nxt else []) + [_com(x) for x in com.rows(con, ("kept",), ts=ts) if x["due"] == com.today(tomorrow)])
+    add("Tomorrow", ([_it(f"first: {focus._hm(nxt[0]['start'])} {'Busy' if nxt[0]['own'] else nxt[0]['title']}")] if nxt else []) + [_com(x) for x in com.rows(con, ("kept",), ts=ts) if x["due"] == com.today(tomorrow)])
     add("Not in here", _notes(con, ts))
     return {"kind": "evening", "day": day, "at": ts, "sections": secs}
 
@@ -280,7 +283,7 @@ def prepare(con, kind: str, run=None, c=None) -> dict:
     if kind == "morning":
         if focus.ask_now(con, ts):
             part("pattern", lambda: ga.pattern(con, run))
-        part("meetings", lambda: opq.kv_set(con, "cos_meetings", json.dumps({"day": com.today(ts), "list": [meet.prepare(con, m, run, c) for m in meet.today(con, ts)]})))
+        part("meetings", lambda: opq.kv_set(con, "cos_meetings", json.dumps({"day": com.today(ts), "list": [meet.prepare(con, m, run, c) for m in meet.today(con, ts) if not m["own"]]})))
     else:
         part("huddles", lambda: after_huddles(con, ts, run, c))
         part("openings", lambda: ga.still_open(con, c))
@@ -358,7 +361,7 @@ def due_soon(con, ts: float) -> int:
 def meeting_changes(con, ts: float) -> int:
     """2: today's meetings against the last look. Own blocks, reminders and Varys's own events don't count, nor one that has begun."""
     day = com.today(ts)
-    have = {m["id"]: [m["title"], m["start"]] for m in meet.today(con, ts) if m["id"]}
+    have = {m["id"]: ["something of your own" if m["own"] else m["title"], m["start"]] for m in meet.today(con, ts) if m["id"]}
     try:
         old = json.loads(opq.kv_get(con, "cos_cal") or "{}")
     except ValueError:

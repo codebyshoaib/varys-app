@@ -147,6 +147,8 @@ def replies(con, run=None, c=None) -> int:
         how = samples(c) if how is None else how
         try:
             talk, mail_id = _said(m, c)
+            if not talk.rstrip().rpartition(":")[2].strip():
+                continue  # a picture or a file with no words: nothing to answer from
             d = write(con, "reply", f"It answers the last message from {m['who']}.", m["source"], m["who"], m["side"], talk, how if m["side"] == wall.WORK else "", run)
             if d:
                 _keep(con, "reply", f"M{m['id']}", m["source"], m["who"], m["addr"], m["link"], m["side"], m["about"], d, mail_id, "personal" if m["side"] == wall.PERSONAL else "work")
@@ -310,8 +312,9 @@ def notice(con, mine: list[dict]):
             if com.alike(d["text"], m["text"]) >= 0.8 and (not m.get("peer") or com._who_key(m["peer"]) == com._who_key(d["who"]) or ":" in m["conv"]):
                 sent(con, d["id"])
                 break
-        where = m["conv"] if m["source"] == "slack" else None
-        for r in con.execute("SELECT id FROM incoming WHERE state='open' AND at<? AND source=? AND (thread=? OR link IN (SELECT link FROM incoming WHERE thread=?))", (m["ts"], m["source"], where or m["conv"], where or m["conv"])).fetchall():
+        # the same thread, mail or DM; or a thread begun under the message itself. Words in an open channel answer nobody in particular
+        whole = ":" in m["conv"] or m.get("peer")
+        for r in con.execute("SELECT id FROM incoming WHERE state='open' AND at<? AND source=? AND ((? AND thread=?) OR key=?)", (m["ts"], m["source"], bool(whole), m["conv"], m["conv"])).fetchall():
             con.execute("UPDATE incoming SET state='answered' WHERE id=?", (r["id"],))
             for d in con.execute("SELECT id FROM cos_drafts WHERE ref=? AND state='open'", (f"M{r['id']}",)).fetchall():
                 _set(con, d["id"], state="dropped")
