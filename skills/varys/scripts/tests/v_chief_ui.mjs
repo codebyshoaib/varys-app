@@ -68,7 +68,7 @@ try {
 
   await go('', '.chief-part');
   check('it is in the menu while it is on', await p.$('.mainnav a[href="#/chief"]'));
-  check('the evening close is there, with what was found and its one sentence', /Evening close/.test(await text()) && /Keep or remove/.test(await text()) && /book the/.test(await text()));
+  check('the evening close is there, with what was found and its one sentence', /Evening close/.test(await text()) && /Keep, already done, or remove/.test(await text()) && /book the/.test(await text()));
   check('a quote stays text', !(await p.$('.chief-quote b')));
   check('nothing personal on the page, only a count', !PRIVATE.test(await p.content()) && /Personal: \d+ items/.test(await text()), await text());
   check('nothing empty is written out', !/null|undefined|\[object|NaN/.test(await text()), await text());
@@ -93,6 +93,14 @@ try {
   await p.click('.chief-said button:has-text("Undo")');
   await until(() => row('SELECT state FROM commitments WHERE id=4') === 'kept');
   check('Undo puts it back', row('SELECT state FROM commitments WHERE id=4') === 'kept');
+  pyq(`con.execute("UPDATE commitments SET state='spotted', judged_at=NULL WHERE id=4")`); await p.reload({ waitUntil: 'load' });
+  await p.waitForSelector('[data-ref="C4"] button:has-text("Already done")');
+  await p.click('[data-ref="C4"] button:has-text("Already done")');
+  await until(() => row('SELECT state FROM commitments WHERE id=4') === 'closed');
+  check('Already done closes a found one, as a real one', row('SELECT state, judged_at IS NOT NULL FROM commitments WHERE id=4') === 'closed 1');
+  await p.click('.chief-said button:has-text("Undo")');
+  await until(() => row('SELECT state FROM commitments WHERE id=4') === 'kept');
+  check('a kept one has Done, not Already done', await p.locator('[data-ref="C4"] button:has-text("Already done")').count() === 0);
   await p.click('[data-ref="C1"] button:has-text("Edit")');
   await p.fill('[data-ref="C1"] input[aria-label="What"]', 'send the new budget sheet');
   await p.fill('[data-ref="C1"] input[type="date"]', '2027-12-24');

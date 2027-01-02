@@ -54,6 +54,7 @@
         x.quote ? h("p.chief-quote", x.quote) : null,
         x.done_hint ? h("p.chief-sub", "Looks done. ", link({ link: x.done_hint }, "See why")) : null, more, h("p.err", { role: "alert" })),
       h("div.chief-do", spotted ? btn("Keep", { action: "keep", id: x.id }, { cls: ".primary" }) : btn("Done", { action: "close", id: x.id }, { undo }),
+        spotted ? btn("Already done", { action: "close", id: x.id }, { undo }) : null,
         spotted ? btn("Remove", { action: "remove", id: x.id }, { undo }) : x.dir === "theirs" ? btn("Draft a reminder", { action: "chase", id: x.id }) : null, edit, link(x)));
   }
   function commitments() {
@@ -61,7 +62,7 @@
     const what = h("input", { type: "text", placeholder: "send the sheet", "aria-label": "What" }), who = h("input", { type: "text", placeholder: "to or from whom", "aria-label": "Who" }), due = h("input", { type: "date", "aria-label": "Day" }),
       dir = h("select", { "aria-label": "Direction" }, h("option", { value: "mine" }, "I owe"), h("option", { value: "theirs" }, "Owed to me")), side = h("select", { "aria-label": "Side" }, h("option", { value: "work" }, "work"), h("option", { value: "personal" }, "personal")),
       missed = h("input", { type: "checkbox", id: "chief-missed" });
-    return [part("Found, not judged yet", xs.filter(x => x.state === "spotted"), "Keep the real ones. Only a kept one can be followed up."),
+    return [part("Found, not judged yet", xs.filter(x => x.state === "spotted"), "Keep: real and still open, so it can be followed up. Already done: real, and finished. Remove: it was never a promise, which counts as a mistake."),
       part("You owe", xs.filter(x => x.state === "kept" && x.dir === "mine")), part("Owed to you", xs.filter(x => x.state === "kept" && x.dir === "theirs")),
       xs.length ? null : empty("No open commitments."),
       h("section.sec", h("div.sechead", h("h2", "Add one")), h("div.chief-row.chief-add", h("div.chief-edit", dir, what, who, due, side,

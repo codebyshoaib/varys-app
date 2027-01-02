@@ -260,7 +260,7 @@ USE = """q commit: what the operator promised, and what was promised to them
   q commit add mine|theirs "<what>" [--who <person>] [--due "8 Jan"] [--side work|personal]    one they told you: kept from the start
                                              (--missed: it was said on Slack or in mail and wasn't found; q cos score counts it)
   q commit show <n>                          everything about one, with its quote and link
-  q commit keep <n>… | remove <n>… | close <n>… | reopen <n>
+  q commit keep <n>… | remove <n>… | close <n>… | reopen <n>    close: done, also for a found one that was done already (it counts as real); remove: it was no promise
   q commit edit <n> [--what "…"] [--who "…"] [--due "8 Jan"|none] [--side …] [--dir mine|theirs]"""
 FLAGS = {"--who": "who", "--due": "due", "--side": "side", "--what": "what", "--dir": "direction"}
 READS = ("ls", "show")
