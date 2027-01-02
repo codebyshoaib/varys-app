@@ -820,6 +820,7 @@ def state() -> dict:
         "workspaces": [{**w, "open": con.execute("SELECT count(*) FROM tasks WHERE workspace=? AND status NOT IN ('done','dropped')",
                                                  (w["id"],)).fetchone()[0]} for w in opq.workspaces(con)],
         "needs_view": nv,
+        "cos": str(cfg.get("COS") or "off").strip().lower() == "on",  # the chief of staff's page is in the menu
         "nodes": nodes_view(con),  # #263: the other computers (none: the Computers panel stays hidden)
         "away": opq.away_view(con),  # finished work the operator hasn't seen yet (#43)
         "since": since_brief(con),  # #196: what happened since they last wrote to Varys, for the line by the side's buttons
@@ -1650,6 +1651,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, opq_monitor.detail(con, int(route.rsplit("/", 1)[1])))
             except ValueError as e:
                 return self._json(404, {"error": str(e)})
+        if route == "/api/chief":  # the chief of staff's page (opq_cos): personal things only with ?open=1
+            import opq_cos
+            try:
+                return self._json(200, opq_cos.view(opq.db(), (parse_qs(query).get("open") or [""])[0] == "1"))
+            except Exception as e:  # a bad read never takes the page down
+                return self._json(500, {"error": f"{type(e).__name__}: {e}"})
         if route == "/api/lessons":  # the People page's Lessons tab (opq_lesson): what came back and what later tasks are told
             import opq_lesson
             try:
@@ -2168,6 +2175,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"ok": True, "out": opq_lesson.act(opq.db(), body_json(self))})
             except ValueError as e:
                 return self._json(400, {"error": str(e)})
+        if self.path == "/api/chief":  # {action, id, …}: the operator's word on a promise, a draft, an opening …; none of them sends anything
+            import opq_cos
+            try:
+                return self._json(200, {"ok": True, "out": opq_cos.act(opq.db(), body_json(self))})
+            except (ValueError, TypeError, OSError) as e:
+                return self._json(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001 — prep.Full, a Slack or Google error: said, not hidden
+                return self._json(502, {"error": f"{type(e).__name__}: {e}"[:200]})
         if self.path == "/api/kb/fact":  # the People page (#69): {action: forget|confirm|unforget, id}; nothing else is written here
             body = body_json(self)
             import opq_kb

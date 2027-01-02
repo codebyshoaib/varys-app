@@ -1,0 +1,43 @@
+/* page-chief.css: the chief of staff's page. Tokens only, no hex values; hairlines, not cards. The tabs are the People page's. */
+.chief { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.chief-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.chief-when { margin: 0; font: var(--type-morning); color: var(--ink); }
+.chief-wall { display: flex; align-items: center; gap: 8px; font: var(--type-meta); color: var(--ink-muted); }
+.chief-said { margin: 0; font: var(--type-ui); color: var(--ink); }
+.chief-said.bad { color: var(--bad); }
+.chief-empty { margin: 0; padding: 12px 0; font: var(--type-ui); color: var(--ink-muted); }
+.chief-list { border-top: 1px solid var(--hair); }
+.chief-row { display: flex; gap: 8px 16px; align-items: flex-start; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--hair); }
+.chief-main { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.chief-do { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; justify-content: flex-end; flex: 0 1 auto; }
+.chief-do .btn.on { color: var(--ink); border-color: var(--ink-muted); font-weight: 600; }
+.chief-t { margin: 0; font: var(--type-item); color: var(--ink); overflow-wrap: anywhere; }
+.chief-sub { margin: 0; font: var(--type-meta); color: var(--ink-muted); overflow-wrap: anywhere; }
+.chief-sub.warn, .chief-note.warn { color: var(--warn); }
+.chief-quote { margin: 0; font: var(--type-meta); color: var(--ink-muted); border-left: 2px solid var(--hair-strong); padding-left: 8px; overflow-wrap: anywhere; }
+.chief-note, .chief-side { margin-left: 8px; font: var(--type-meta); color: var(--ink-muted); white-space: nowrap; }
+.chief-side { border: 1px solid var(--hair-strong); border-radius: var(--radius-tag); padding: 0 5px; }
+.chief-link { font: var(--type-ui); color: var(--ink-muted); padding: 0 6px; }
+.chief-link:hover { color: var(--ink); }
+.chief .err { margin: 0; }
+.chief .err:empty { display: none; }
+.chief textarea, .chief input[type=text], .chief input[type=date], .chief input[type=time], .chief select { font: var(--type-ui); color: var(--ink); background: none; border: 1px solid var(--hair-strong);
+  border-radius: var(--radius-sm); padding: 3px 8px; min-width: 0; }
+.chief select option { color: var(--ink); background: var(--surface); }
+.chief textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; font: var(--type-body); }
+.chief-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; }
+.chief-edit input[type=text] { flex: 1 1 160px; }
+.chief-check { display: inline-flex; align-items: center; gap: 6px; font: var(--type-meta); color: var(--ink-muted); }
+.chief-fold summary { cursor: pointer; font: 600 12px/16px var(--font-ui); color: var(--ink-muted); padding: 4px 0; }
+.chief-items { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hair); }
+.chief-items li { padding: 6px 0; border-bottom: 1px solid var(--hair); font: var(--type-item); color: var(--ink); display: flex; flex-direction: column; align-items: flex-start; gap: 2px; overflow-wrap: anywhere; }
+.chief-items li.under { padding-left: 16px; font: var(--type-body); color: var(--ink-muted); }
+.chief-items li a { color: inherit; text-decoration: none; }
+.chief-items li a:hover { text-decoration: underline; }
+.chief-items .chief-side { margin-left: 0; }
+@media (max-width: 720px) {
+  .chief-row { flex-direction: column; }
+  .chief-main { flex: none; width: 100%; }
+  .chief-do { justify-content: flex-start; }
+  .chief-do .btn, .chief select, .chief input { min-height: 32px; }
+}

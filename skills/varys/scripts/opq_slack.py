@@ -188,6 +188,7 @@ class Client:
         self.base = (base or os.environ.get("OPQ_SLACK_API") or API).rstrip("/")
         self._keys: dict | None = None
         self._names: dict = {}
+        self._bots: set = set()  # of the people looked up so far
         self._people: list | None = None
         self._me: dict = {}
         self.calls: list[str] = []  # method names called, for the tests and --json
@@ -292,9 +293,15 @@ class Client:
             try:
                 u = self.call("users.info", {"user": uid}, as_=self._reader()).get("user") or {}
                 self._names[uid] = _person_name(u) or uid
+                if u.get("is_bot") or uid == "USLACKBOT":
+                    self._bots.add(uid)
             except SlackError:
                 self._names[uid] = uid
         return self._names[uid]
+
+    def is_bot(self, uid: str) -> bool:
+        self.name(uid)
+        return not uid or uid in self._bots
 
     def directory(self) -> list[dict]:
         if self._people is None:
@@ -338,13 +345,14 @@ class Client:
     def search(self, query: str = "", froms: list[str] | None = None, after: float | None = None,
                limit: int | None = None) -> list[dict]:
         """search.messages as the operator, every page (newest first, so it stops at the first one at or before
-        `after`); oldest first back. `after` is a Unix time, kept to the second here (Slack's after: is a day)."""
+        `after`); oldest first back; self.cut says that older ones were left at PAGES_MAX. `after` is a Unix time, kept to the second here (Slack's after: is a day)."""
         q = " ".join(x for x in [(query or "").strip(), *(f"from:<@{u}>" for u in (froms or []))] if x)
         if after:
             q += " after:" + time.strftime("%Y-%m-%d", time.localtime(after - 86400))
         if not q.strip():
             raise SlackError("say what to search for", "usage", 1)
         out, page = [], 1
+        self.cut = False
         while page <= PAGES_MAX:
             r = self.call("search.messages", {"query": q.strip(), "count": 100, "page": page, "sort": "timestamp",
                                               "sort_dir": "desc", "highlight": "false"})
@@ -361,6 +369,7 @@ class Client:
             pages = int((mx.get("paging") or {}).get("pages") or (mx.get("pagination") or {}).get("page_count") or 1)
             if stop or page >= pages:
                 break
+            self.cut = page == PAGES_MAX
             page += 1
         seen, uniq = set(), []
         for m in sorted(out, key=lambda m: float(m["ts"])):
@@ -379,7 +388,8 @@ class Client:
         where = ("DM" if ch.get("is_im") else "group DM" if ch.get("is_mpim") else
                  "#" + (ch.get("name") or cid) if ch.get("name") else cid)
         uid = x.get("user") or ""
-        return self._msg(cid, where, x, link, thread, who=self.name(uid) if uid else (x.get("username") or "?"))
+        m = self._msg(cid, where, x, link, thread, who=self.name(uid) if uid else (x.get("username") or "?"))
+        return {**m, "im": bool(ch.get("is_im")), "mpim": bool(ch.get("is_mpim")), "peer": (ch.get("name") or "") if ch.get("is_im") else ""}
 
     def _msg(self, cid: str, where: str, x: dict, link: str = "", thread: str = "", who: str | None = None) -> dict:
         uid = x.get("user") or ""

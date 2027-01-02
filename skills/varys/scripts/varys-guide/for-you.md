@@ -1,5 +1,6 @@
 # Rarer items on the "for you" list
 
+- **the operator's morning brief / evening close is ready**, and **chief of staff** lines: `chief-of-staff.md`, beside this file.
 - **reminder** / **the Slack watch on #N ended** / **a schedule's answer** — pass it on in one line.
 - **Slack watch #S … found: …** (#109) — a watched person wrote: who, what about, its link, in one line; if it asks
   something of the operator or you can act on it (a bug, a question you can answer from what you know), say so.

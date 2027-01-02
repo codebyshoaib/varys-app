@@ -1081,9 +1081,7 @@ QUIET_SHOWN = 3     # items a quiet line names; the rest are "on the dashboard"
 BACK_BATCH = 6      # items handed to the back office at once
 
 
-def urgent_task(t) -> bool:
-    """A task whose waiting step reaches the operator at once: "now", P0, or a fire."""
-    return bool(t["now_flag"]) or opq.prio_of(t) == 0 or t["stake"] == "fire"
+urgent_task = opq.urgent_task
 
 
 def slack_wake_here(con, t, w) -> str | None:
@@ -1294,6 +1292,9 @@ def deliver_front(con, gf, presence_state, cfg):
         return
     hooked = bool(opq.kv_get(con, "front_last_prompt"))  # the hook has run: what rides only on a message can wait for one
     rest = [m for m in items if not (hooked and (m["kind"] or "") in opq.HOOK_ONLY)]
+    import opq_brief
+    rest = [m for m in rest if not opq_brief.held(m, cfg)]  # the chief of staff: news waits for the next brief (and rides on their next message, as ever)
+    brief = [m for m in rest if m["kind"] == "brief"]
     quiet_s = float(cfg.get("FRONT_QUIET_MIN") or opq.DEFAULTS["FRONT_QUIET_MIN"]) * 60
     if not rest or gap < quiet_s or idle_secs(gf) < quiet_s:
         return  # mid-conversation: it rides on their next message
@@ -1307,12 +1308,12 @@ def deliver_front(con, gf, presence_state, cfg):
     last = float(opq.kv_get(con, "heartbeat_at", 0) or 0)
     if away and opq.in_quiet_hours(cfg):
         return held(con, "quiet", f"quiet hours ({hb['quiet']}), and the operator is away: {len(rest)} item(s) wait")
-    if opq.now() - last < hb["gap"]:
+    if opq.now() - last < hb["gap"] and not brief:  # a brief has its own time
         nxt = time.strftime("%H:%M", time.localtime(last + hb["gap"]))
         return held(con, "gap", f"{len(rest)} item(s) wait; the next line from {nxt} (at most one every {opq._plain(hb['gap'] / 60)} min)")
     if not box_clear(con):
         return
-    shown = rest[:HEARTBEAT_SHOWN]
+    shown = (brief or rest)[:HEARTBEAT_SHOWN]
     more = len(rest) - len(shown)
     line = (f"[queue] heartbeat: {len(rest)} new for the operator: " + " · ".join(opq.front_text(m, 160) for m in shown)
             + (f" · and {more} more on the next line" if more > 0 else "")
@@ -1421,7 +1422,8 @@ def tell_operator(con, presence_state):
     last = float(opq.kv_get(con, "told_at", 0) or 0)
     if opq.now() - last < 900:
         return
-    dm = opq.operator_dm(con)  # #134: from the card fields only, never a need's text
+    import opq_brief
+    dm = opq.operator_dm(con, urgent_only=opq_brief.holding())  # #134: from the card fields only, never a need's text
     if not dm:
         return
     try:  # #197: a paired phone had each of these as a notification when it happened (opq_push's watcher)
@@ -1602,6 +1604,12 @@ def main():
                 log(line)
         except Exception as e:  # noqa: BLE001 — mail never stops a tick
             log(f"mail: {type(e).__name__}: {e}")
+        try:  # the chief of staff: its two briefs, the look each hour, and the few things that don't wait (no model in the tick)
+            import opq_brief
+            for line in opq_brief.tick(con):
+                log(line)
+        except Exception as e:  # noqa: BLE001 — it never stops a tick
+            log(f"chief of staff: {type(e).__name__}: {e}")
         try:  # #51: a sheet edit nobody answered ends after 24 hours; kept old values go after 30 days (no request to Google)
             import opq_edit
             for line in opq_edit.tick(con):

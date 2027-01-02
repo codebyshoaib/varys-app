@@ -197,20 +197,22 @@ class FakeSlack:
 
     def search(self, p: dict) -> dict:
         q = p.get("query") or ""
-        froms, after, words, is_dm = [], None, [], False
+        froms, after, words, is_dm, before = [], None, [], False, None
         for part in q.split():
             if part.startswith("from:<@") and part.endswith(">"):
                 froms.append(part[7:-1])
             elif part.startswith("after:"):
                 after = time.mktime(time.strptime(part[6:], "%Y-%m-%d")) + 86400   # Slack: after the whole day
+            elif part.startswith("before:"):
+                before = time.mktime(time.strptime(part[7:], "%Y-%m-%d"))   # Slack: before that day begins
             elif part == "is:dm":
                 is_dm = True
             else:
                 words.append(part.lower())
         hits = [m for m in self.messages
-                if (not froms or m["user"] in froms) and (after is None or float(m["ts"]) >= after)
+                if (not froms or m["user"] in froms) and (after is None or float(m["ts"]) >= after) and (before is None or float(m["ts"]) < before)
                 and (not is_dm or self.channels[m["channel"]]["im"]) and all(w in m["text"].lower() for w in words)
-                and m["channel"] in ("CGENERAL01", "CPROJECT01", "DOPSAM0001")]   # what the operator can see
+                and (m["channel"] in ("CGENERAL01", "CPROJECT01", "DOPSAM0001") or self.channels[m["channel"]].get("seen"))]   # what the operator can see
         hits.sort(key=lambda m: -float(m["ts"]))
         count = min(int(p.get("count") or 20), self.page_size_cap)
         page = int(p.get("page") or 1)

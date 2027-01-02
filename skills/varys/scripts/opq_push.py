@@ -332,9 +332,14 @@ def tick(con=None, adapter=None) -> int:
             opq.kv_set(con, "push_last_reply", newest_reply)
         return 0
     sent = 0
+    import opq_brief
+    wait = opq_brief.holding()  # the chief of staff: only an urgent task's event reaches the phone between two briefs
     for e in con.execute(f"SELECT * FROM events WHERE id>? AND kind IN ({','.join('?' * len(EVENT_KINDS))}) ORDER BY id",
                          (int(last), *EVENT_KINDS)).fetchall():
         n = note_for(con, e)
+        if n and wait:
+            t = con.execute("SELECT * FROM tasks WHERE id=?", (n["task"],)).fetchone()
+            n = n if t and opq.urgent_task(t) else None
         if n:
             sent += notify(con, n["kind"], n["title"], n["body"], n["url"], n["tag"], n["task"], n.get("actions"), n.get("act"),
                            n.get("urgency", "normal")) > 0
