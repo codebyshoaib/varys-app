@@ -135,7 +135,8 @@ def morning(con, ts: float | None = None, cfg: dict | None = None) -> str | None
         return None
     opq.kv_set(con, MORNING_KV, day)
     text = due_text(con, day)
-    if not text:
+    import opq_brief
+    if not text or opq_brief.holding(ts, cfg):  # the chief of staff's morning brief has them
         return None
     opq.front_add(con, text, source="lists", kind="climb", ref=day)
     return "climb: the steps due today are on the for-you list"

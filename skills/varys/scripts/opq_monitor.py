@@ -1240,6 +1240,9 @@ def morning(con, ts: float, cfg: dict) -> str | None:
     text = morning_text(con, ts)
     day = time.strftime("%Y-%m-%d", time.localtime(ts))
     opq.kv_set(con, "mon_morning", json.dumps({"day": day, "at": ts, "text": text}))
+    import opq_brief
+    if opq_brief.holding(ts, cfg):
+        return "monitors: the morning line is in the morning brief"
     opq.front_add(con, f"the monitors' morning line; tell the operator in one line, as it is: {text}", source="monitors", kind="morning")
     return f"monitors: the morning line is on the for-you list ({len(text)} characters, no model)"
 

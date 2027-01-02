@@ -715,6 +715,14 @@ def db() -> sqlite3.Connection:
     opq_prep.ensure(con)
     import opq_gather  # what was read, in Varys's words
     opq_gather.ensure(con)
+    import opq_focus  # the week's focus
+    opq_focus.ensure(con)
+    import opq_meet  # projects the operator leads, and meetings that aren't on the calendar
+    opq_meet.ensure(con)
+    import opq_reply  # drafts that wait for the operator to send
+    opq_reply.ensure(con)
+    import opq_brief  # the two briefs a day
+    opq_brief.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
@@ -4960,8 +4968,13 @@ DM_KIND = {"production": ("production", "goes live"), "data": ("DB write", "chan
 DM_RISK = {"none": "no risk", "low": "low risk", "contained": "can be undone", "wide": "reaches many people"}
 
 
-def operator_dm(con, register: str | None = None) -> dict | None:
-    """{text, needs, tasks}: what the timer DMs the operator while they're away, from what nobody told them yet; None
+def urgent_task(t) -> bool:
+    """A task whose waiting step reaches the operator at once: "now", P0, or a fire."""
+    return bool(t["now_flag"]) or prio_of(t) == 0 or t["stake"] == "fire"
+
+
+def operator_dm(con, register: str | None = None, urgent_only: bool = False) -> dict | None:
+    """{text, needs, tasks}: what the timer DMs the operator while they're away (urgent_only: the rest waits for a brief), from what nobody told them yet; None
     when there's nothing. The caller marks needs (needs.told_at) and tasks (tasks.told_at) told once it's sent."""
     tech = (register or register_of()) == "technical"
     lines, told_needs, told_tasks = [], [], []
@@ -4970,18 +4983,24 @@ def operator_dm(con, register: str | None = None) -> dict | None:
         lines.append(f"• {head}" + (f"\n   {sub}" if sub else ""))
 
     for t in con.execute("SELECT * FROM tasks WHERE status='done_check' AND told_at IS NULL ORDER BY id").fetchall():
+        if urgent_only and not urgent_task(t):
+            continue
         dc = done_check_card(con, t)  # #374: from the card's words alone, like the rest of the DM
         two(f"#{t['id']} *Done? {mask(_cut(dc['outcome'] or t['title'], 70))}*",
             mask(("finished · " + (f"{dc['missing']} is missing" if dc["prod_missing"] else "waits for your OK"))))
         told_tasks.append(t["id"])
     for t in con.execute("SELECT * FROM tasks WHERE status='plan_ready' AND told_at IS NULL ORDER BY id").fetchall():
+        if urgent_only and not urgent_task(t):
+            continue
         c = get_card(t).get("plan") or {}
         sub = " · ".join(x for x in ((f"size {t['size']}" if t["size"] else ""),
                                      ("needs you: " + ", ".join(c["needs"])) if c.get("needs") else "") if x)
         two(f"#{t['id']} *Plan: {mask(_cut(t['title'], 70))}*", mask(sub))
         told_tasks.append(t["id"])
-    for n in con.execute("SELECT n.*, t.title FROM needs n LEFT JOIN tasks t ON t.id=n.task_id WHERE n.status='open' AND n.told_at IS NULL "
+    for n in con.execute("SELECT n.*, t.title, t.now_flag, t.prio, t.stake FROM needs n LEFT JOIN tasks t ON t.id=n.task_id WHERE n.status='open' AND n.told_at IS NULL "
                          "AND (n.task_id IS NULL OR t.status='parked') ORDER BY n.id").fetchall():
+        if urgent_only and not (n["task_id"] and urgent_task(n)):
+            continue
         kind = need_kind(n)
         where = f"#{n['task_id']}" if n["task_id"] else f"need {n['id']}"
         ask = n["ask"] or (_cut(n["title"], 70) if n["task_id"] and n["title"] else "a step waits on your OK")
@@ -6595,7 +6614,7 @@ OTHER_KEYS = {"THEME": "paper", "THEME_OWN": "", "THEME_FOLLOW_DEVICE": "on", "G
               # and the names it goes by, in the file only: who the operator is in a text, who may interrupt, who or where is never read,
               # who mails the meeting notes, and the titles of the operator's own focus and exploring blocks
               "COS": "off", "COS_MORNING": "09:30", "COS_EVENING": "18:00", "COS_READ_MODEL": "haiku", "COS_WRITE_MODEL": "sonnet", "PREP_WEEK_USD": "5",
-              "COS_ME": "", "COS_VIP": "", "COS_SKIP": "", "COS_NOTES_FROM": "", "COS_FOCUS": "Focus Time", "COS_EXPLORE": "", "COS_PERSONAL_MAIL": "off",
+              "COS_ME": "", "COS_VIP": "", "COS_SKIP": "", "COS_NOTES_FROM": "", "COS_FOCUS": "Focus Time", "COS_EXPLORE": "", "COS_PERSONAL_MAIL": "off", "COS_CAREFUL": "", "COS_BLOCK_MIN": "0",
               "MAIL_ALERTS": "",  # #45: the senders whose new mail is a line on the for-you list (opq_mail): NAME=domain, commas between
               # #52: finished tasks' git worktrees (opq_worktrees): off | list (nothing is touched) | on; days before a closed task's
               # build files go; and by repo, commas between: the branch work lands on, repos never touched (a word), folders that are made again
@@ -6818,6 +6837,18 @@ SETTINGS = [
     _r("mail_alerts", "queue", "Mail alerts", "Senders whose new mail Varys tells you about: a name and a domain or address each, "
        "commas between. Who and when only, never the subject. Empty: none. Sign in: q google doctor.", ["MAIL_ALERTS"],
        fields=[_f("MAIL_ALERTS", "senders", pre="senders", label="mail alerts: senders", hint="HR=example.org,Bank=example.com")]),
+    # the chief of staff (opq_cos)
+    _r("cos", "schedule", "Chief of staff", "A morning brief and an evening close on working days; between them only what can't wait interrupts. Reads your Slack and work mail. "
+       "Sends nothing.", ["COS", "COS_MORNING", "COS_EVENING"],
+       fields=[_ft("COS", label="chief of staff"),
+               _fc("COS_MORNING", [[t, t] for t in ("07:00", "08:00", "08:30", "09:00", "09:30", "10:00", "10:30")], pre="morning", label="morning brief"),
+               _fc("COS_EVENING", [[t, t] for t in ("16:00", "17:00", "17:30", "18:00", "18:30", "19:00", "20:00")], pre="evening", label="evening close")]),
+    _r("prep_limit", "schedule", "Preparation limit", "The most its reading and drafting may use in a week, as API prices; a fifth of it in one day. At the limit it stops, and the brief says what it left out.",
+       ["PREP_WEEK_USD", "COS_READ_MODEL", "COS_WRITE_MODEL"],
+       fields=[_fn("PREP_WEEK_USD", 0, 200, 0.5, "$ a week", " $", "at most", "preparation limit"), _fm("COS_READ_MODEL", "reads", "reading model"), _fm("COS_WRITE_MODEL", "writes", "writing model")]),
+    _r("cos_more", "schedule", "Chief of staff: more", "Read your personal mail too (kept on the personal side); and add one private focus block a day, this long, when the day doesn't fit.",
+       ["COS_PERSONAL_MAIL", "COS_BLOCK_MIN"],
+       fields=[_ft("COS_PERSONAL_MAIL", label="personal mail"), _fc("COS_BLOCK_MIN", [["0", "No block"], ["30", "30 min"], ["60", "60 min"]], pre="own block", label="own focus block")]),
     # Workspaces (#43 phase 3)
     _r("workspaces", "workspaces", "Workspaces", "Each task belongs to one: a folder and its defaults. With two or more, tasks wear a "
        "chip and the queue gets a filter.", [], editor="workspaces", store="kept in the queue · q ws"),
@@ -6906,6 +6937,8 @@ SETTINGS = [
        how=f"Not from here: {_BY_HAND}."),
     _r("gate_connectors", "file", "Gate: Google connectors", "The claude.ai Google connectors a session may use; none until you know whose account they are on.",
        ["GATE_CONNECTORS_OK"], ro=True, how=f"Not from here: {_BY_HAND}."),
+    _r("cos_names", "file", "Chief of staff: names", "What you are called in a text, who may interrupt you, who is never read, clients and seniors, who mails the meeting notes, and the titles of your own "
+       "focus blocks.", ["COS_ME", "COS_VIP", "COS_SKIP", "COS_CAREFUL", "COS_NOTES_FROM", "COS_FOCUS", "COS_EXPLORE"], ro=True, how="In the settings file, commas between: they are about people, so they stay there."),
     _r("monitor_env", "file", "Monitors' keys", "The env file monitors read their keys from, by name (never stored in the queue).",
        ["MONITOR_ENV"], ro=True, how="In the settings file; keep the file mode 600."),
     _r("ui_port", "file", "Dashboard port", "Where this page is served.", ["UI_PORT"], ro=True,

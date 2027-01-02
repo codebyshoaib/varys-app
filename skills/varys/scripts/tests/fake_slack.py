@@ -210,7 +210,7 @@ class FakeSlack:
         hits = [m for m in self.messages
                 if (not froms or m["user"] in froms) and (after is None or float(m["ts"]) >= after)
                 and (not is_dm or self.channels[m["channel"]]["im"]) and all(w in m["text"].lower() for w in words)
-                and m["channel"] in ("CGENERAL01", "CPROJECT01", "DOPSAM0001")]   # what the operator can see
+                and (m["channel"] in ("CGENERAL01", "CPROJECT01", "DOPSAM0001") or self.channels[m["channel"]].get("seen"))]   # what the operator can see
         hits.sort(key=lambda m: -float(m["ts"]))
         count = min(int(p.get("count") or 20), self.page_size_cap)
         page = int(p.get("page") or 1)

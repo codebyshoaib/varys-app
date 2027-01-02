@@ -45,7 +45,7 @@ fs.start()
 Path(f"{T}/slack.env").write_text(f"SLACK_USER_TOKEN={fs.user_token}\nSLACK_BOT_TOKEN={fs.bot_token}\n")
 os.chmod(f"{T}/slack.env", 0o600)
 os.environ["OPQ_SLACK_API"] = fs.base
-fs.channels["CRANDOM001"] = {"name": "random", "im": False, "bot_in": False}
+fs.channels["CRANDOM001"] = {"name": "random", "im": False, "bot_in": False, "seen": True}
 con = opq.db()
 NOW = time.time()
 ME, SAM, KIM, OTHER, BOT = "UOPERATOR1", "UEXAMPLE01", "UEXAMPLE02", "UEXAMPLE03", "UBOTEXAMPL"
