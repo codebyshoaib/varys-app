@@ -188,6 +188,7 @@ class Client:
         self.base = (base or os.environ.get("OPQ_SLACK_API") or API).rstrip("/")
         self._keys: dict | None = None
         self._names: dict = {}
+        self._bots: set = set()  # of the people looked up so far
         self._people: list | None = None
         self._me: dict = {}
         self.calls: list[str] = []  # method names called, for the tests and --json
@@ -292,9 +293,15 @@ class Client:
             try:
                 u = self.call("users.info", {"user": uid}, as_=self._reader()).get("user") or {}
                 self._names[uid] = _person_name(u) or uid
+                if u.get("is_bot") or uid == "USLACKBOT":
+                    self._bots.add(uid)
             except SlackError:
                 self._names[uid] = uid
         return self._names[uid]
+
+    def is_bot(self, uid: str) -> bool:
+        self.name(uid)
+        return not uid or uid in self._bots
 
     def directory(self) -> list[dict]:
         if self._people is None:
@@ -379,7 +386,8 @@ class Client:
         where = ("DM" if ch.get("is_im") else "group DM" if ch.get("is_mpim") else
                  "#" + (ch.get("name") or cid) if ch.get("name") else cid)
         uid = x.get("user") or ""
-        return self._msg(cid, where, x, link, thread, who=self.name(uid) if uid else (x.get("username") or "?"))
+        m = self._msg(cid, where, x, link, thread, who=self.name(uid) if uid else (x.get("username") or "?"))
+        return {**m, "im": bool(ch.get("is_im")), "mpim": bool(ch.get("is_mpim")), "peer": (ch.get("name") or "") if ch.get("is_im") else ""}
 
     def _msg(self, cid: str, where: str, x: dict, link: str = "", thread: str = "", who: str | None = None) -> dict:
         uid = x.get("user") or ""

@@ -711,6 +711,10 @@ def db() -> sqlite3.Connection:
     opq_wall.ensure(con)
     import opq_commit  # what was promised, both ways (q commit)
     opq_commit.ensure(con)
+    import opq_prep  # what preparation cost
+    opq_prep.ensure(con)
+    import opq_gather  # what was read, in Varys's words
+    opq_gather.ensure(con)
     con.executescript(DOCS)
     import opq_monitor  # #125: monitors, their readings and inbox items
     con.executescript(opq_monitor.MONITORS)
@@ -6587,6 +6591,11 @@ OTHER_KEYS = {"THEME": "paper", "THEME_OWN": "", "THEME_FOLLOW_DEVICE": "on", "G
               "CHAT_EARS": "claude",  # #36: who hears the chat's mic on this computer: claude (its dictation) | whisper (here)
               # #346: the operator's Google Calendar (opq_cal): a hold first, then a SEND card; reminders as events; the working day
               "CAL_BOOKING": "hold", "CAL_REMINDERS": "on", "CAL_DAY_START": "09:00", "CAL_DAY_END": "18:00", "CAL_TZ": "",
+              # the chief of staff (opq_brief): off | on, its two messages a day, its models (opq_prep) and the week's limit on them as API prices;
+              # and the names it goes by, in the file only: who the operator is in a text, who may interrupt, who or where is never read,
+              # who mails the meeting notes, and the titles of the operator's own focus and exploring blocks
+              "COS": "off", "COS_MORNING": "09:30", "COS_EVENING": "18:00", "COS_READ_MODEL": "haiku", "COS_WRITE_MODEL": "sonnet", "PREP_WEEK_USD": "5",
+              "COS_ME": "", "COS_VIP": "", "COS_SKIP": "", "COS_NOTES_FROM": "", "COS_FOCUS": "Focus Time", "COS_EXPLORE": "", "COS_PERSONAL_MAIL": "off",
               "MAIL_ALERTS": "",  # #45: the senders whose new mail is a line on the for-you list (opq_mail): NAME=domain, commas between
               # #52: finished tasks' git worktrees (opq_worktrees): off | list (nothing is touched) | on; days before a closed task's
               # build files go; and by repo, commas between: the branch work lands on, repos never touched (a word), folders that are made again
