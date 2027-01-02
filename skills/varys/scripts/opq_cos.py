@@ -148,7 +148,10 @@ def act(con, b: dict) -> str:
             raise ValueError("no such project")
         return "Removed"
     if a == "profile":
-        opq.kv_set(con, "cos_profile", opq._cut(com._flat(s("text")), 2000))
+        text = com._flat(s("text"))
+        if not text:
+            raise ValueError("write what you do first: an empty box changes nothing")
+        opq.kv_set(con, "cos_profile", opq._cut(text, 2000))
         return "Saved: openings are judged by this"
     if a == "block-rm":
         return focus.rm_block(con).capitalize()
@@ -188,7 +191,7 @@ def view(con, open_: bool = False) -> dict:
            "goals": side([{k: g[k] for k in ("list", "n", "ref", "text", "due", "side", "late", "stalled")} for g in focus.goals(con, ts) + focus.aside(con)]),
            "workspaces": [{"id": w["id"], "name": w["name"], "side": wall.get(con, "workspace", w["id"])} for w in opq.workspaces(con)] if open_ else [],
            "no_side": sum(1 for w in opq.workspaces(con) if not wall.get(con, "workspace", w["id"])),
-           "meetings": {"ask": meet.missing(con, ts), "leads": meet.leads(con)}, "profile": bool(opq.kv_get(con, "cos_profile")),
+           "meetings": {"ask": meet.missing(con, ts), "leads": meet.leads(con)}, "profile": opq.kv_get(con, "cos_profile") or "",
            "limit": prep.view(con), "not_read": prep.not_read(con, ts - 86400), "errors": ga.errors(con), "score": score(con)}
     out["personal"] = wall.line(folded)
     out["open"] = open_

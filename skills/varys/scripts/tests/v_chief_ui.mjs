@@ -134,8 +134,21 @@ try {
 
   await p.click('.people-tab[data-key="setup"]'); await p.waitForSelector('.chief-body textarea');
   await p.fill('.chief-body textarea', 'Pat builds small tools.'); await p.click('.chief-add button:has-text("Save")');
-  await until(async () => /Saved already/.test(await text()));
-  check('what they do is saved', /Saved already/.test(await text()));
+  const whoBox = '.chief-body textarea', saved = () => row("SELECT v FROM kv WHERE k='cos_profile'");
+  await until(() => saved() === 'Pat builds small tools.');
+  check('what they do is saved', saved() === 'Pat builds small tools.', saved());
+  await p.reload({ waitUntil: 'load' }); await p.waitForSelector(whoBox);
+  await until(async () => await p.inputValue(whoBox) !== '');
+  check('and is in the box when the page is opened again', await p.inputValue(whoBox) === 'Pat builds small tools.', await p.inputValue(whoBox));
+  await p.fill(whoBox, 'Pat builds small tools. And a half-writ');
+  await p.click('.chief-wall button'); await p.waitForSelector('button:has-text("work")');
+  check('words not saved yet stay through a refresh', await p.inputValue(whoBox) === 'Pat builds small tools. And a half-writ', await p.inputValue(whoBox));
+  await p.click('.chief-wall button');
+  await p.fill(whoBox, ''); await p.click('.chief-add button:has-text("Save")');
+  await until(async () => /an empty box changes nothing/.test(await text()));
+  check('an empty box does not wipe what is saved', /an empty box changes nothing/.test(await text()) && saved() === 'Pat builds small tools.', saved());
+  await p.fill(whoBox, 'Pat builds small tools.'); await p.click('.chief-add button:has-text("Save")');
+  await until(async () => await p.inputValue(whoBox) === 'Pat builds small tools.');
   await p.click('.chief-wall button'); await p.waitForSelector('button:has-text("work")');
   await shot('chief-setup-dark');
   // its switch is on the Schedule page, where the guide says it is

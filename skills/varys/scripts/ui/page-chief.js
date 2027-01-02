@@ -7,7 +7,7 @@
   const TABS = [["", "Brief"], ["commitments", "Commitments"], ["messages", "Messages"], ["openings", "Week and openings"], ["setup", "Setup"]];
   const GROUP = { reply: "Needs a reply", do: "Needs something done", know: "Good to know", ignore: "Ignore" };
   let D = null, open = false, tab = "", box = null, err = null, last = null, loading = 0;
-  const typed = new Map();  // draft id -> words not saved yet, so a refresh doesn't lose them
+  const typed = new Map();  // draft id, or "who" for what you do -> words not saved yet, so a refresh doesn't lose them
 
   const hm = (t) => new Date(t * 1000).toLocaleString("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit" });
   const link = (x, words) => x.link && /^https:\/\//.test(x.link) ? h("a.chief-link", { href: x.link, target: "_blank", rel: "noopener" }, words || "Open") : null;
@@ -129,12 +129,14 @@
   // ---- setup ----
   function setup() {
     const L = D.limit, s = D.score, judged = s.kept + s.removed;
-    const who = h("textarea", { rows: 4, "aria-label": "What you do and are good at", placeholder: "What you work on, what people come to you for, what you have built" });
+    const was = typed.has("who") ? typed.get("who") : D.profile;
+    const who = h("textarea", { rows: Math.min(14, 4 + Math.ceil(was.length / 130)), maxlength: "2000", oninput: () => typed.set("who", who.value), "aria-label": "What you do and are good at", placeholder: "What you work on, what people come to you for, what you have built" });
+    who.value = was;
     const name = h("input", { type: "text", placeholder: "Project", "aria-label": "Project" }), meet = h("input", { type: "text", placeholder: "Its meeting's title", "aria-label": "Meeting" }), people = h("input", { type: "text", placeholder: "Names, commas between", "aria-label": "People" });
     const sides = (label, kind, ref, now) => h("div.chief-row", h("div.chief-main", h("p.chief-t", label), h("p.err", { role: "alert" })), h("div.chief-do", ["work", "personal"].map(x => h("button.btn" + (now === x ? ".on" : ""), { type: "button", "aria-pressed": String(now === x), onclick: (e) => act({ action: "side", kind, ref: String(ref), side: x }, e.currentTarget) }, x))));
     return [h("section.sec", h("div.sechead", h("h2", "What it used")), h("p.chief-sub", `$${L.week.toFixed(2)} of $${L.limit.toFixed(2)} this week, $${L.today.toFixed(2)} of $${L.day_limit.toFixed(2)} today, as API prices. At the limit it stops, and the brief says what it left out.`)),
       h("section.sec", h("div.sechead", h("h2", "Does it find the right commitments?")), h("p.chief-sub", `In ${s.days} days, ${s.kept} of ${judged} you judged were real, and you added ${s.missed} it missed. ` + (s.pass ? "That passes." : s.enough ? "That doesn't pass yet: 8 in 10 must be real, and 2 missed at most." : "20 judged ones are needed to say."))),
-      h("section.sec", h("div.sechead", h("h2", "What you do")), h("div.chief-row.chief-add", h("div.chief-main", who, h("p.chief-sub", D.profile ? "Saved already. Writing here replaces it." : "Needed for openings."), h("p.err", { role: "alert" })), h("div.chief-do", btn("Save", () => ({ action: "profile", text: who.value }))))),
+      h("section.sec", h("div.sechead", h("h2", "What you do")), h("div.chief-row.chief-add", h("div.chief-main", who, h("p.chief-sub", D.profile ? "This is what openings are judged by. Change it here and press Save." : "Needed for openings."), h("p.err", { role: "alert" })), h("div.chief-do", btn("Save", () => { typed.delete("who"); return { action: "profile", text: who.value }; })))),
       h("section.sec", h("div.sechead", h("h2", "Projects you lead")), h("div.chief-list", D.meetings.leads.map(x => h("div.chief-row", h("div.chief-main", h("p.chief-t", x.name), h("p.chief-sub", (x.people.join(", ") || "nobody named yet") + (x.meeting ? `. Meeting: ${x.meeting}` : "")), h("p.err", { role: "alert" })), h("div.chief-do", btn("Remove", { action: "lead-rm", name: x.name }, { cls: ".text" })))),
         h("div.chief-row.chief-add", h("div.chief-edit", name, meet, people, btn("Add", () => ({ action: "lead", name: name.value, meeting: meet.value, people: people.value.split(",").map(t => t.trim()).filter(Boolean) }))), h("p.err", { role: "alert" })))),
       D.meetings.ask.length ? h("section.sec", h("div.sechead", h("h2", "Meetings that aren't on your calendar")), h("div.chief-list", D.meetings.ask.map(k => { const t = h("input", { type: "time", value: k.hhmm, "aria-label": "Time" });
