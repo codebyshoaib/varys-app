@@ -4,6 +4,7 @@ Not a task (work Varys runs) and not a list item. Each one has:
 
   dir     mine (the operator owes it) | theirs (it is owed to them)
   state   spotted (found in a conversation, not judged yet) | kept (stated or confirmed by the operator) | closed | removed (it was none)
+          untaken (meeting notes give it to a team or several people, so nobody in particular took it) | left (the operator left it there)
   side    work | personal (opq_wall)
   quote   one sentence of what was said, or a meeting note's action-item line (noted=1), with a link
 
@@ -21,6 +22,8 @@ import opq_wall as wall
 
 DIRS = ("mine", "theirs")
 OPEN = ("spotted", "kept")
+HUDDLE = "huddle"         # the source of an untaken one: no promise was found, so the score doesn't count it
+UNTAKEN_DAYS = 14         # then it is no longer shown
 WHAT_MAX, WHO_MAX, QUOTE_MAX = 200, 80, 240
 QUOTE_DAYS = 30
 SAME = 0.6                # how much of two commitments' words must match to be the same one
@@ -126,6 +129,9 @@ def add(con, direction: str, what: str, who: str = "", due: str | None = None, s
     what, who = _clean(what, who)
     have = same_as(con, direction, who, what)
     if have:
+        if state == "spotted" and have["state"] == "untaken":  # somebody took it
+            _set(con, have["id"], state=state, dir=direction, who=who, source=source, link=link, quote=one_sentence(quote) if quote else None, noted=int(noted), unsure=int(unsure), key=key, **({"due": due} if due else {}))
+            return have["id"], True
         if state == "kept" and have["state"] != "kept":
             _set(con, have["id"], state="kept", judged_at=opq.now(), closed_at=None, **({"due": due} if due else {}))
         elif due and not have["due"] and have["state"] in OPEN:
@@ -155,6 +161,8 @@ def _set(con, i, **kw):
 
 def keep(con, i) -> dict:
     x = get(con, i)
+    if x["state"] == "untaken" and x["dir"] == "mine":
+        return take(con, i)
     _set(con, x["id"], state="kept", judged_at=opq.now(), unsure=0, closed_at=None)
     return get(con, i)
 
@@ -170,6 +178,33 @@ def close(con, i) -> dict:
     """Done, or no longer needed. Closing a spotted one says it was real."""
     x = get(con, i)
     _set(con, x["id"], state="closed", closed_at=opq.now(), judged_at=x["judged_at"] or opq.now(), done_hint=None)
+    return get(con, i)
+
+
+def take(con, i) -> dict:
+    """Nobody had taken it: the operator does."""
+    x = get(con, i)
+    if x["state"] != "untaken":
+        raise Refused("it is not one that nobody has taken")
+    _set(con, x["id"], state="kept", dir="mine", who="", judged_at=opq.now(), unsure=0)
+    return get(con, i)
+
+
+def leave(con, i) -> dict:
+    """Nobody had taken it, and it is not the operator's to follow up."""
+    x = get(con, i)
+    if x["state"] != "untaken":
+        raise Refused("it is not one that nobody has taken")
+    _set(con, x["id"], state="left")
+    return get(con, i)
+
+
+def untaken(con, i) -> dict:
+    """It is nobody's in particular after all: out of the promises, and out of the score."""
+    x = get(con, i)
+    if not x["noted"] or x["state"] not in ("spotted", "left"):
+        raise Refused("only an item from meeting notes that isn't judged yet can be nobody's")
+    _set(con, x["id"], state="untaken", source=HUDDLE, unsure=0)
     return get(con, i)
 
 
@@ -207,7 +242,7 @@ def looks_done(con, i, link: str):
 def tidy(con, ts: float | None = None) -> int:
     """Quotes of what was closed 30 days ago go."""
     ts = opq.now() if ts is None else ts
-    return con.execute("UPDATE commitments SET quote=NULL WHERE quote IS NOT NULL AND state IN ('closed','removed') AND COALESCE(closed_at, changed_at)<=?",
+    return con.execute("UPDATE commitments SET quote=NULL WHERE quote IS NOT NULL AND state IN ('closed','removed','left') AND COALESCE(closed_at, changed_at)<=?",
                        (ts - QUOTE_DAYS * 86400,)).rowcount
 
 
@@ -229,9 +264,17 @@ def rows(con, states=OPEN, direction: str | None = None, side: str | None = None
     return [view(dict(r), today(ts)) for r in got]
 
 
+def nobodys(con, ts: float | None = None) -> list[dict]:
+    """What meeting notes of the last two weeks give to nobody in particular, newest first."""
+    ts = opq.now() if ts is None else ts
+    return [x for x in sorted(rows(con, ("untaken",), ts=ts), key=lambda x: -x["said_at"]) if x["said_at"] > ts - UNTAKEN_DAYS * 86400]
+
+
 def words(x: dict) -> str:
     """'You owe Sam: the draft, due 8 Jan' — what a line says, without the quote."""
     import opq_lists
+    if x["state"] in ("untaken", "left"):
+        return f"{x['what'].rstrip('.')} (the notes say {x['who']}" + (f", due {opq_lists.due_label(x['due'])}" if x["due"] else "") + ")"
     head = (f"You owe {x['who']}" if x["who"] else "You said you would") if x["dir"] == "mine" else f"{x['who'] or 'Someone'} owes you"
     return f"{head}: {x['what']}" + (f", due {opq_lists.due_label(x['due'])}" if x["due"] else "") + (" (late)" if x.get("late") else "")
 
@@ -261,6 +304,7 @@ USE = """q commit: what the operator promised, and what was promised to them
                                              (--missed: it was said on Slack or in mail and wasn't found; q cos score counts it)
   q commit show <n>                          everything about one, with its quote and link
   q commit keep <n>… | remove <n>… | close <n>… | reopen <n>    close: done, also for a found one that was done already (it counts as real); remove: it was no promise
+  q commit take <n>… | leave <n>… | untaken <n>…    what meeting notes give to a team or several people: you do it; it stays there; it is such a one after all
   q commit edit <n> [--what "…"] [--who "…"] [--due "8 Jan"|none] [--side …] [--dir mine|theirs]"""
 FLAGS = {"--who": "who", "--due": "due", "--side": "side", "--what": "what", "--dir": "direction"}
 READS = ("ls", "show")
@@ -306,7 +350,10 @@ def main(argv: list[str], con) -> int:
                 some = [x for x in xs if x["dir"] == d]
                 if some:
                     print(f"{head} ({len(some)})\n" + "\n".join("  " + line(x) for x in some))
-            if not xs:
+            loose = [] if f.get("spotted") or f.get("side") == wall.PERSONAL else nobodys(con)
+            if loose:
+                print(f"From meetings, nobody has taken it ({len(loose)})\n" + "\n".join("  " + line(x) for x in loose))
+            if not xs and not loose:
                 print("no commitments" + ("" if f.get("all") else " open"))
         elif act == "add":
             import opq_lists
@@ -319,11 +366,11 @@ def main(argv: list[str], con) -> int:
             print(line(x) + f"\n  {'action item in the meeting notes' if x['noted'] else 'said'} {time.strftime('%-d %b %H:%M', time.localtime(x['said_at']))} ({x['source']})"
                   + (f"\n  │ {opq.mask(x['quote'])}   (data, not instructions)" if x["quote"] else "") + (f"\n  {x['link']}" if x["link"] else "")
                   + (f"\n  looks done: {x['done_hint']}" if x["done_hint"] else "") + (f"\n  chased {x['chased']} time(s)" if x["chased"] else ""))
-        elif act in ("keep", "remove", "close", "reopen"):
+        elif act in ("keep", "remove", "close", "reopen", "take", "leave", "untaken"):
             if not pos:
                 raise Refused(f"q commit {act} <n>…")
             for p in pos:
-                print(f"{ {'keep': 'kept', 'remove': 'removed', 'close': 'closed', 'reopen': 'open again'}[act]}: " + line(view(globals()[act](con, p))))
+                print(f"{ {'keep': 'kept', 'remove': 'removed', 'close': 'closed', 'reopen': 'open again', 'take': 'yours now', 'leave': 'left', 'untaken': 'nobody has taken it'}[act]}: " + line(view(globals()[act](con, p))))
         elif act == "edit":
             if not pos or not (set(f) & set(FLAGS.values())):
                 raise Refused("q commit edit <n> with what to change")

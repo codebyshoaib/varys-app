@@ -38,6 +38,7 @@ com.add(con, "mine", "book the training room", "Sam Example", None, "work", "spo
 com.add(con, "mine", "find a printer for the posters", "Kim Example", None, "work", "spotted", "slack", "https://example.slack.com/archives/C1/p2", "I think I can find a printer.", unsure=True)
 com.add(con, "mine", "buy the zebrafish tank", "Ann Friend", day, "personal", "kept")
 L.add_goal(con, "Zebrafish course", due="2027-09-01")
+com.add(con, "theirs", "Repair the meeting-room screen.", "Kim & Lee Team", None, "work", "untaken", com.HUDDLE, "https://example.com/notes/1", noted=True)
 def draft(via, who, side, text, about, **k):
     con.execute("INSERT INTO cos_drafts(kind, ref, via, who, link, side, text, about, missing, careful, promise, at, changed_at) VALUES ('reply',?,?,?,?,?,?,?,?,?,?,?,?)", (k.get("ref"), via, who, "https://example.slack.com/archives/D1/p3", side, text, about, k.get("missing"), k.get("careful"), k.get("promise"), t, t))
 draft("slack", "Sam Example", "work", "Five schools is fine. I will send the list by Friday.", "asks if five schools are fine", missing="which five", promise="send the list of schools", ref="M1")
@@ -101,6 +102,14 @@ try {
   await p.click('.chief-said button:has-text("Undo")');
   await until(() => row('SELECT state FROM commitments WHERE id=4') === 'kept');
   check('a kept one has Done, not Already done', await p.locator('[data-ref="C4"] button:has-text("Already done")').count() === 0);
+  check("nobody's: what the notes say, apart from the promises", /From meetings: nobody has taken it/.test(await text()) && /the notes say Kim & Lee Team/.test(await text()));
+  await p.click('[data-ref="C6"] button:has-text("Leave it")');
+  await until(() => row('SELECT state FROM commitments WHERE id=6') === 'left');
+  await p.click('.chief-said button:has-text("Undo")'); await p.waitForSelector('[data-ref="C6"]');
+  check('left, and back again', row('SELECT state FROM commitments WHERE id=6') === 'untaken');
+  await p.click('[data-ref="C6"] button:has-text("I\'ll do it")');
+  await until(() => row('SELECT state, dir FROM commitments WHERE id=6') === 'kept mine');
+  check("taken: it is the operator's", row('SELECT state, dir FROM commitments WHERE id=6') === 'kept mine');
   await p.click('[data-ref="C1"] button:has-text("Edit")');
   await p.fill('[data-ref="C1"] input[aria-label="What"]', 'send the new budget sheet');
   await p.fill('[data-ref="C1"] input[type="date"]', '2027-12-24');

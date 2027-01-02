@@ -97,6 +97,8 @@ def spot(text):
 
 
 opq.kv_set(con, "cos_profile", "Writes scripts that replace work done by hand.")
+for s in ("slack", "mail"):  # a first look starts at midnight, and these messages are up to an hour old: run just after midnight, it would miss them
+    ga._save(con, s, {"since": NOW - 7200}, NOW)
 out = ga.run_all(con, model(spot, lambda t: {"openings": [{"m": at(t, "import script"), "kind": "manual", "what": "An import is re-run by hand every night", "why": "You write such scripts", "step": "Ask Sam for the log", "score": 5},
                                                          {"m": 1, "kind": "question", "what": "Weak one", "why": "x", "step": "y", "score": 2}], "topics": [{"m": 1, "note": "The nightly import keeps failing"}]}))
 xs = com.rows(con)
@@ -126,6 +128,24 @@ ga.run_all(con, model(good))
 check("it is read at the next look", [x["what"] for x in com.rows(con, direction="theirs")] == ["share the map"] and com.rows(con, direction="theirs")[0]["who"] == "Sam Example")
 check("then nothing is left out any more", prep.not_read(con, NOW) == "", prep.not_read(con, NOW))
 check("looks finished: asked, never closed", any(x["done_hint"] and x["state"] == "spotted" for x in com.rows(con)))
+
+# ── finished already, and other people's own work ──
+have = {x["id"] for x in com.rows(con)}
+for k, (who, said) in enumerate([(SAM, "Can you put your notes in the folder?"), (ME, "Oky"), (ME, "added it"), (SAM, "thank you, I will come back with a better version of my poster"), (SAM, "I will look at your login problem today")]):
+    fs.post("DOPSAM0001", who, said, time.time() - 19 + k)
+P = lambda t, words, d, what, **kw: {"m": at(t, words), "dir": d, "who": "", "what": what, "due": None, "quote": words, "unsure": False, **kw}  # noqa: E731
+ga.run_all(con, model(lambda t: {**NONE, "commitments": [
+    P(t, "Oky", "mine", "put your notes in the folder", finished=at(t, "added it")), P(t, "I will come back with a better version", "theirs", "improve the poster", gets="self", finished=None),
+    P(t, "I will look at your login problem", "theirs", "look at the login problem", gets="operator", finished=at(t, "Oky"))]}))
+new = [x["what"] for x in com.rows(con) if x["id"] not in have]
+check("finished in the same read, or their own work: not listed; an earlier message finishes nothing", new == ["look at the login problem"], new)
+check("the reading asks for both", '"gets"' in asked[-1][2] and '"finished"' in asked[-1][2])
+import opq_meet  # noqa: E402
+opq_meet.set_lead(con, "Poster project", None, ["Sam Example"])
+fs.post("DOPSAM0001", SAM, "I will line the poster up with the leaflet", time.time() - 12)
+ga.run_all(con, model(lambda t: {**NONE, "commitments": [P(t, "I will line the poster up", "theirs", "line the poster up with the leaflet", gets="self", finished=None)]}))
+check("somebody on a project they lead: their own work is followed too", "line the poster up with the leaflet" in [x["what"] for x in com.rows(con)], [x["what"] for x in com.rows(con)])
+con.execute("DELETE FROM leads")
 fs.fail["search.messages"] = "token_revoked"
 out = ga.run_all(con, model(good))
 check("Slack away: said, and nothing raised", "couldn't be read" in out[0] and "Slack" in ga.errors(con) and fs.user_token not in ga.errors(con), out)
@@ -184,6 +204,17 @@ new = [com.get(con, r["id"]) for r in con.execute("SELECT id FROM commitments") 
 check("in place of a quote, the action item", all(x["noted"] and x["source"] == "meeting" for x in new) and "Send the venue list" in new[0]["quote"], new)
 i, fresh = com.add(con, "mine", "send the venue list", "Ana", None, "work", "spotted", "slack")
 check("the same promise on Slack is the same commitment", not fresh and i == new[0]["id"])
+
+shared = {**note, "key": "mail:n2", "lines": ["ACTION ITEMS", "- Unassigned: @Ana & Lee Team: Repair the projector Pat uses. (Due: Today)", "- Unassigned: @Ana & Pat Operator: Order lunch.", "- Unassigned: @Ana Example: Lend Pat a key."]}
+check("a team or several people: shared; one name: not", [i["shared"] for i in ga.parse_notes(shared, ["Pat Operator", "Pat"])["items"]] == [True, True, False])
+had = com.rows(con)
+ga.keep_notes(con, shared, ["Pat Operator", "Pat"])
+loose = [dict(r) for r in con.execute("SELECT * FROM commitments WHERE state='untaken' ORDER BY id")]
+check("those are nobody's, and no promise", [(x["dir"], x["what"]) for x in loose] == [("theirs", "Repair the projector Pat uses."), ("mine", "Order lunch.")] and len(com.rows(con)) == len(had) + 1, loose)
+check("they say what the notes say", "the notes say Ana & Lee Team" in com.words(com.view(loose[0])), com.words(com.view(loose[0])))
+check("they are the operator's only when taken", (lambda x: (x["state"], x["dir"], x["who"]))(com.take(con, loose[1]["id"])) == ("kept", "mine", ""))
+check("one somebody then promises is theirs", com.add(con, "theirs", "repair the projector Pat uses", "Ana Example", None, "work", "spotted", "slack", quote="I will repair it") == (loose[0]["id"], True)
+      and com.get(con, loose[0]["id"])["state"] == "spotted" and com.get(con, loose[0]["id"])["who"] == "Ana Example")
 
 mails = {"m1": ("Omar Example", "omar@" + "b.example.com", ["Can you check the invoice?", "On Mon, Pat wrote:", "> SECRET OLD TEXT"], "Invoice"), "m2": ("Shop", "no-reply@" + "shop.example.com", ["A long advert"], "Sale"),
          "m3": ("Pat", "pat@" + "example.com", ["I will check it on Monday."], "Re: Invoice")}

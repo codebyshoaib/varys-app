@@ -226,6 +226,7 @@ def evening(con, ts: float) -> dict:
     rest = [x for x in new if x["id"] not in {y["id"] for y in fresh}]
     add("Commitments I found. Keep, already done, or remove?", [_com(x, quote=True, sub="not sure" if x["unsure"] else None) for x in fresh]
         + [_it(f"{k} older one{'s' if k != 1 else ''} you haven't judged, on the page", side, n=k) for side in wall.SIDES for k in [sum(1 for x in rest if x["side"] == side)] if k])
+    add("From meetings: nobody has taken it", [_com(x) for x in com.nobodys(con, ts) if x["at"] > told][:5])
     add("Waiting for you", _since_morning(con, day, _tasks_waiting(con) + _waiting(con)))
     add("Where you could add value", [_opening(o) for o in openings(con)])
     if last_day(ts):

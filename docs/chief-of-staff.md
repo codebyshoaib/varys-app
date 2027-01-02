@@ -26,7 +26,7 @@ All in `skills/varys/scripts/`. Standard library only; every table is in `queue.
 | File | Job | Tables |
 | --- | --- | --- |
 | `opq_wall.py` | Work or personal: sides, and what a place may show | `sides` |
-| `opq_commit.py` | Commitments: spotted, kept, closed, removed (`q commit`) | `commitments` |
+| `opq_commit.py` | Commitments: spotted, kept, closed, removed; and untaken or left, for what meeting notes give to a team (`q commit`) | `commitments` |
 | `opq_prep.py` | The one door to a model, its cost and its limit | `prep_calls`, `prep_skipped` |
 | `opq_gather.py` | Reads Slack, mail and meeting notes since the last look; spots, sorts, finds openings | `incoming`, `openings`, `topic_notes`, `meetings` |
 | `opq_focus.py` | The week's focus, goals that stand still, the day's plan, the private focus block | `focus` |
@@ -87,6 +87,9 @@ PLAYWRIGHT_CORE=/path/to/playwright-core tests/run-ui.sh v_chief_ui
 - **Cost in dollars, not in percent of the plan.** An account's usage comes in whole percents, too coarse to see one look.
 - **A small model reads, a better one writes.** On a trial over real messages the better model found almost the same commitments at about ten times the cost.
 - **Found is not kept.** A small model is sometimes wrong, so what it finds is never chased until the operator keeps it.
+- **A promise finished in the same read isn't listed.** The reading names the later message that finishes it, and the code checks that it is later and in the same conversation.
+- **Other people's own work isn't owed to the operator**, unless that person is on a project the operator leads (`q cos lead`).
+- **Meeting notes: the owner decides, not the word "Unassigned".** The notes may put that word on every line. One name is a commitment to judge. A team or several names is "nobody has taken it", and stays out of the score.
 
 ## Not done yet
 

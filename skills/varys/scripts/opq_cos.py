@@ -31,7 +31,7 @@ RIGHT, MISSED, ENOUGH = 0.8, 2, 20     # the bar of the accuracy check: kept of 
 def score(con, days: int = 7) -> dict:
     """Of the promises found in a week and judged by the operator: how many were real, and how many they had to add themselves."""
     since = opq.now() - days * 86400
-    f = "source NOT IN ('chat','missed') AND at>=?"
+    f = "source NOT IN ('chat','missed','huddle') AND at>=?"
     n = lambda w: con.execute(f"SELECT count(*) FROM commitments WHERE {f} AND {w}", (since,)).fetchone()[0]  # noqa: E731
     kept, gone, waits = n("state IN ('kept','closed')"), n("state='removed'"), n("state='spotted'")
     missed = con.execute("SELECT count(*) FROM commitments WHERE source='missed' AND at>=?", (since,)).fetchone()[0]
@@ -71,9 +71,9 @@ def act(con, b: dict) -> str:
     """{action, id, …}: one change, said in words. ValueError: why not."""
     a, i = b.get("action") or "", b.get("id")
     s = lambda k: b[k] if isinstance(b.get(k), str) else None  # noqa: E731
-    if a in ("keep", "remove", "close", "reopen"):
+    if a in ("keep", "remove", "close", "reopen", "take", "leave", "untaken"):
         x = getattr(com, a)(con, i)
-        return {"keep": "Kept", "remove": "Removed, with its quote", "close": "Closed", "reopen": "Open again"}[a] + f": {com.words(x)}"
+        return {"keep": "Kept", "remove": "Removed, with its quote", "close": "Closed", "reopen": "Open again", "take": "Yours now", "leave": "Left", "untaken": "Nobody has taken it"}[a] + f": {com.words(x)}"
     if a == "commit-add":
         import opq_lists
         n, new = com.add(con, s("dir") or "mine", s("what") or "", s("who") or "", opq_lists.parse_due(s("due")), s("side") or wall.PERSONAL, source="missed" if b.get("missed") else "chat")
@@ -183,7 +183,7 @@ def view(con, open_: bool = False) -> dict:
             {**x, "quote": brief._quote(con, x["ref"]) if x.get("quote") else None} for x in wall.fold(s["items"], place)[0]]} for s in last["sections"]]}
         briefs["sections"] = [s for s in briefs["sections"] if s["items"]]
     out = {"on": ga.on(), "times": [prep.setting("COS_MORNING"), prep.setting("COS_EVENING")], "brief": briefs,
-           "commitments": [words(x) for x in side(com.rows(con))],
+           "commitments": [words(x) for x in side(com.rows(con))], "nobodys": [words(x) for x in side(com.nobodys(con, ts))],
            "drafts": [_draft(d) for d in side(reply.rows(con))],
            "incoming": side([dict(r) for r in con.execute("SELECT id, source, who, place, link, about, grp, side, at FROM incoming WHERE state='open' AND at>? ORDER BY at DESC LIMIT 200", (ts - 7 * 86400,))]),
            "openings": side([dict(r) for r in con.execute("SELECT id, kind, what, why, step, link, also, place, side, score, state, at FROM openings WHERE state IN ('new','shown') AND at>? ORDER BY kind='pattern' DESC, score DESC, at DESC LIMIT 12", (ts - 14 * 86400,))]),

@@ -57,6 +57,9 @@
         spotted ? btn("Already done", { action: "close", id: x.id }, { undo }) : null,
         spotted ? btn("Remove", { action: "remove", id: x.id }, { undo }) : x.dir === "theirs" ? btn("Draft a reminder", { action: "chase", id: x.id }) : null, edit, link(x)));
   }
+  // an item meeting notes give to a team or several people: no promise, so nothing to judge
+  const nobodys = (x) => h("div.chief-row", { "data-ref": `C${x.id}` }, h("div.chief-main", h("p.chief-t", x.words), h("p.err", { role: "alert" })),
+    h("div.chief-do", btn("I'll do it", { action: "take", id: x.id }), x.dir === "theirs" ? btn("Follow it up", { action: "keep", id: x.id }) : null, btn("Leave it", { action: "leave", id: x.id }, { undo: { action: "untaken", id: x.id } }), link(x)));
   function commitments() {
     const xs = D.commitments, part = (t, some, sub) => some.length ? h("section.sec", h("div.sechead", h("h2", t), h("span.n", String(some.length)), h("span.sub")), sub ? h("p.chief-sub", sub) : null, h("div.chief-list", some.map(commitment))) : null;
     const what = h("input", { type: "text", placeholder: "send the sheet", "aria-label": "What" }), who = h("input", { type: "text", placeholder: "to or from whom", "aria-label": "Who" }), due = h("input", { type: "date", "aria-label": "Day" }),
@@ -64,7 +67,8 @@
       missed = h("input", { type: "checkbox", id: "chief-missed" });
     return [part("Found, not judged yet", xs.filter(x => x.state === "spotted"), "Keep: real and still open, so it can be followed up. Already done: real, and finished. Remove: it was never a promise, which counts as a mistake."),
       part("You owe", xs.filter(x => x.state === "kept" && x.dir === "mine")), part("Owed to you", xs.filter(x => x.state === "kept" && x.dir === "theirs")),
-      xs.length ? null : empty("No open commitments."),
+      D.nobodys.length ? h("section.sec", h("div.sechead", h("h2", "From meetings: nobody has taken it"), h("span.n", String(D.nobodys.length))), h("p.chief-sub", "The notes give these to a team or to several people. They aren't promises, and don't count in the score."), h("div.chief-list", D.nobodys.map(nobodys))) : null,
+      xs.length || D.nobodys.length ? null : empty("No open commitments."),
       h("section.sec", h("div.sechead", h("h2", "Add one")), h("div.chief-row.chief-add", h("div.chief-edit", dir, what, who, due, side,
         h("label.chief-check", { for: "chief-missed" }, missed, "it should have been found"),
         btn("Add", () => ({ action: "commit-add", dir: dir.value, what: what.value, who: who.value, due: due.value, side: side.value, missed: missed.checked }), { cls: ".primary" })), h("p.err", { role: "alert" })))];
