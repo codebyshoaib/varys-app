@@ -104,13 +104,13 @@ def _waiting(con) -> list[dict]:
                            + (f" ({d['careful']})" if d["careful"] else ""), side, ref=f"D{d['id']}", link=d["link"], sub=f"missing: {d['missing']}" if d["missing"] else None))
         if len(some) > 5:
             out.append(_it(f"{len(some) - 5} more drafts", side))
-    for grp, word in (("reply", "to answer, with no draft yet"), ("do", "ask you to do something")):
+    for grp, word in (("reply", "to answer, with no draft yet"), ("do", "asks you to do something")):
         for side in wall.SIDES:
             rs = con.execute("SELECT * FROM incoming WHERE grp=? AND state='open' AND side=? AND at>? AND NOT EXISTS (SELECT 1 FROM cos_drafts d WHERE d.ref='M'||incoming.id AND d.state IN ('open','approved')) "
                              "ORDER BY at DESC", (grp, side, opq.now() - 7 * 86400)).fetchall()
             out += [_it(f"{r['who']}: {r['about']}", side, ref=f"M{r['id']}", link=r["link"], sub=word) for r in rs[:4]]
             if len(rs) > 4:
-                out.append(_it(f"{len(rs) - 4} more {word}", side))
+                out.append(_it(f"{len(rs) - 4} more {word}".replace("asks you", "ask you"), side))
     return out
 
 

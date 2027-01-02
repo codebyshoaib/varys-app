@@ -189,7 +189,7 @@ G["granted"] = " ".join(reversed(opq_google.SCOPES))
 info = opq_google.shared().login(on_url=browser, timeout=20)
 check("the five scopes asked for, nothing wider", set(seen["scope"].split()) == {opq_google.AUTH + x for x in (
     "calendar.events", "calendar.freebusy", "gmail.readonly", "gmail.compose", "spreadsheets")}, seen.get("scope"))
-check("no scope wider than drafts and sheets in any module", not re.search(r"gmail\.(send|modify|insert)|auth/drive|https://mail\.google\.com/", " ".join(
+check("no scope wider than drafts and sheets in any module", not re.search(r"gmail\.(send|modify|insert)|auth/drive|https://mail\.google\.com/(?!mail/)", " ".join(
     p.read_text() for p in HERE.glob("opq_*.py"))))
 check("Google shows the account picker, with PKCE on a loopback address", "select_account" in seen["prompt"] and seen["code_challenge_method"] == "S256"
       and seen["redirect_uri"].startswith("http://127.0.0.1:"), seen)

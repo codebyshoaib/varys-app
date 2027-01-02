@@ -820,6 +820,7 @@ def state() -> dict:
         "workspaces": [{**w, "open": con.execute("SELECT count(*) FROM tasks WHERE workspace=? AND status NOT IN ('done','dropped')",
                                                  (w["id"],)).fetchone()[0]} for w in opq.workspaces(con)],
         "needs_view": nv,
+        "cos": str(cfg.get("COS") or "off").strip().lower() == "on",  # the chief of staff's page is in the menu
         "nodes": nodes_view(con),  # #263: the other computers (none: the Computers panel stays hidden)
         "away": opq.away_view(con),  # finished work the operator hasn't seen yet (#43)
         "since": since_brief(con),  # #196: what happened since they last wrote to Varys, for the line by the side's buttons
