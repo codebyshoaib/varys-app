@@ -1,16 +1,17 @@
 """opq_focus — the weekly focus, goals that stand still, and a plan for the day.
 
-  focus    at most three outcomes for a week, picked by the operator on its first working day from what is open (carried over, goals, promises,
+  focus    at most three outcomes for a week, picked by the operator on its first working day from what is open (carried over, goals, commitments,
            urgent tasks). Found by rule, with no model. Nobody picks: asked once more the next working day, then left alone
   stalled  a goal with a step a week late, or with nothing done on it for two weeks (sooner when its day is near): one question a week, never
            two in one brief: start again, move its day, or drop it
-  plan     fixed meetings first, then promises due soon, then the focus, put in the operator's own focus block; the best opening goes in their
+  plan     fixed meetings first, then commitments due soon, then the focus, put in the operator's own focus block; the best opening goes in their
            exploring block; personal goals in the evening. What doesn't fit is named. Their events are never changed. With COS_BLOCK_MIN
            set, Varys may add one private block a day of that length (60 at most) and later remove it: its own, and no other
 """
 from __future__ import annotations
 
 import datetime as dt
+import re
 import time
 
 import opq
@@ -73,10 +74,22 @@ def goals(con, ts: float | None = None) -> list[dict]:
     return out
 
 
+_ASIDE = re.compile(r"(?i)\b(?:set aside|paused|on hold)\b")
+_BACK = re.compile(r"(?i)\b(?:until|till|restarts?|resumes?|back)\b(?! date)[^.;]*\d")
+
+
+def aside(con) -> list[dict]:
+    """Goals set aside with no day to start again (the Lists page keeps them as dropped, with the note that says so): still to decide."""
+    return [{"list": r["slug"], "n": r["n"], "ref": f"{r['slug']}:{r['n']}", "text": r["text"], "due": r["due"], "side": wall.of_goal(con, r["slug"], r["n"]), "next": None, "late": 0,
+             "moved": r["closed_at"] or r["created_at"] or 0, "due_today": [], "stalled": True, "aside": True} for r in con.execute(
+                 "SELECT i.*, l.slug FROM list_items i JOIN lists l ON l.id=i.list_id WHERE l.goals=1 AND l.archived=0 AND i.parent_id IS NULL AND i.status='dropped' AND i.waiting_on IS NOT NULL")
+            if _ASIDE.search(r["waiting_on"]) and not _BACK.search(r["waiting_on"])]
+
+
 def stalled(con, ts: float | None = None) -> dict | None:
     """The one goal to ask about now: the nearest end date first, and each at most once a week."""
     ts = opq.now() if ts is None else ts
-    for g in sorted(goals(con, ts), key=lambda g: g["due"] or "9999"):
+    for g in sorted(goals(con, ts) + aside(con), key=lambda g: g["due"] or "9999"):
         if g["stalled"] and ts - float(opq.kv_get(con, f"cos_stalled:{g['ref']}") or 0) >= ASK_EVERY * 86400 - 7200:
             return g
     return None
@@ -85,6 +98,8 @@ def stalled(con, ts: float | None = None) -> dict | None:
 def stalled_words(g: dict) -> str:
     import opq_lists
     since = time.strftime("%-d %b", time.localtime(g["moved"]))
+    if g.get("aside"):
+        return f"“{opq._cut(g['text'], 80)}” has been set aside since {since}, with no day to start again" + (f"; its end was {opq_lists.due_label(g['due'])}" if g["due"] else "") + ". Start again, move its day, or drop it?"
     return (f"“{opq._cut(g['text'], 80)}” stands still: " + (f"{g['late']} step{'s' if g['late'] != 1 else ''} late" if g["late"] else f"nothing done on it since {since}")
             + (f", and it ends {opq_lists.due_label(g['due'])}" if g["due"] else "") + ". Start again, move its day, or drop it?")
 
@@ -92,16 +107,21 @@ def stalled_words(g: dict) -> str:
 def answer(con, slug: str, n, what: str, day: str | None = None) -> str:
     """start: the next step gets a day (tomorrow when none is said); move: a new end date; drop."""
     import opq_lists as L
-    g = next((g for g in goals(con) if g["ref"] == f"{slug}:{n}"), None)
+    g = next((g for g in goals(con) + aside(con) if g["ref"] == f"{slug}:{n}"), None)
     if not g:
         raise ValueError(f"no open goal {n} on {slug}")
+    if what == "move" and not day:
+        raise ValueError("to which day?")
+    if g.get("aside"):  # picked up again, or dropped for good: the note goes either way
+        if what in ("start", "move"):
+            L.set_status(con, slug, [g["n"]], "reopen", "operator")
+        elif what == "drop":
+            con.execute("UPDATE list_items SET waiting_on=NULL WHERE list_id=(SELECT id FROM lists WHERE slug=?) AND n=?", (slug, g["n"]))
     if what == "start":
         nxt = g["next"] or {"n": g["n"], "text": g["text"]}
         it = L.set_due(con, slug, nxt["n"], day or "tomorrow", "operator")
         out = f"started again: “{opq._cut(nxt['text'], 60)}” is due {L.due_label(it['due'])}"
     elif what == "move":
-        if not day:
-            raise ValueError("to which day?")
         it = L.set_due(con, slug, g["n"], day, "operator")
         out = f"its end is now {L.due_label(it['due']) or 'open'}"
     elif what == "drop":
@@ -125,7 +145,7 @@ def candidates(con, ts: float | None = None) -> list[dict]:
     out = [{"text": r["text"], "why": "picked last week and not reached", "side": r["side"], "ref": r["ref"], "score": 5} for r in rows(con, last, ("chosen", "missed"))]
     for x in com.rows(con, ("kept",), "mine", ts=ts):
         if x["due"] and x["due"] <= end:
-            out.append({"text": opq._cut(x["what"], 100), "why": (f"promised to {x['who']}, " if x["who"] else "promised, ") + ("late" if x["late"] else f"due {L.due_label(x['due'])}"), "side": x["side"], "ref": f"C{x['id']}", "score": 4 + x["late"]})
+            out.append({"text": opq._cut(x["what"], 100), "why": (f"you told {x['who']}, " if x["who"] else "you said so, ") + ("late" if x["late"] else f"due {L.due_label(x['due'])}"), "side": x["side"], "ref": f"C{x['id']}", "score": 4 + x["late"]})
     for g in goals(con, ts):
         near = bool(g["due"]) and g["due"] <= (dt.date.fromisoformat(week) + dt.timedelta(days=20)).isoformat()
         nd = (g["next"] or {}).get("due")
@@ -219,7 +239,7 @@ def blocks(con, ts: float) -> list[dict]:
 
 
 def work_for(con, ts: float) -> list[dict]:
-    """What wants focused time today, in order: promises due within two working days, then the week's focus."""
+    """What wants focused time today, in order: commitments due within two working days, then the week's focus."""
     import opq_lists as L
     soon = com.today(ts + 2 * 86400)
     out = [{"text": x["what"], "side": x["side"], "ref": f"C{x['id']}", "why": "late" if x["late"] else f"due {L.due_label(x['due'])}"} for x in com.rows(con, ("kept",), "mine", ts=ts) if x["due"] and x["due"] <= soon]

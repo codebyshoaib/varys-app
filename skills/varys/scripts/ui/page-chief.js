@@ -1,10 +1,10 @@
-// page-chief.js: the chief of staff's page (#/chief, /promises, /messages, /openings, /setup), from /api/chief (opq_cos.view).
+// page-chief.js: the chief of staff's page (#/chief, /commitments, /messages, /openings, /setup), from /api/chief (opq_cos.view).
 // Personal things aren't in the answer until "Show" is pressed, and are folded again on every visit. Every button is one POST
 // /api/chief; none of them sends a message to anyone: a mail is a draft in Gmail, a Slack text is copied for you to paste.
 "use strict";
 (function () {
   const { h } = V;
-  const TABS = [["", "Brief"], ["promises", "Promises"], ["messages", "Messages"], ["openings", "Week and openings"], ["setup", "Setup"]];
+  const TABS = [["", "Brief"], ["commitments", "Commitments"], ["messages", "Messages"], ["openings", "Week and openings"], ["setup", "Setup"]];
   const GROUP = { reply: "Needs a reply", do: "Needs something done", know: "Good to know", ignore: "Ignore" };
   let D = null, open = false, tab = "", box = null, err = null, last = null, loading = 0;
   const typed = new Map();  // draft id -> words not saved yet, so a refresh doesn't lose them
@@ -37,8 +37,8 @@
   }
   const btn = (label, body, o = {}) => h("button.btn" + (o.cls || ""), { type: "button", onclick: (e) => act(typeof body === "function" ? body() : body, e.currentTarget, o.undo) }, label);
 
-  // ---- a promise ----
-  function promise(x) {
+  // ---- a commitment ----
+  function commitment(x) {
     const undo = { action: "reopen", id: x.id };
     const more = h("div.chief-more");
     const edit = h("button.btn.text", { type: "button", onclick: () => {
@@ -56,14 +56,14 @@
       h("div.chief-do", spotted ? btn("Keep", { action: "keep", id: x.id }, { cls: ".primary" }) : btn("Done", { action: "close", id: x.id }, { undo }),
         spotted ? btn("Remove", { action: "remove", id: x.id }, { undo }) : x.dir === "theirs" ? btn("Draft a reminder", { action: "chase", id: x.id }) : null, edit, link(x)));
   }
-  function promises() {
-    const xs = D.commitments, part = (t, some, sub) => some.length ? h("section.sec", h("div.sechead", h("h2", t), h("span.n", String(some.length)), h("span.sub")), sub ? h("p.chief-sub", sub) : null, h("div.chief-list", some.map(promise))) : null;
+  function commitments() {
+    const xs = D.commitments, part = (t, some, sub) => some.length ? h("section.sec", h("div.sechead", h("h2", t), h("span.n", String(some.length)), h("span.sub")), sub ? h("p.chief-sub", sub) : null, h("div.chief-list", some.map(commitment))) : null;
     const what = h("input", { type: "text", placeholder: "send the sheet", "aria-label": "What" }), who = h("input", { type: "text", placeholder: "to or from whom", "aria-label": "Who" }), due = h("input", { type: "date", "aria-label": "Day" }),
       dir = h("select", { "aria-label": "Direction" }, h("option", { value: "mine" }, "I owe"), h("option", { value: "theirs" }, "Owed to me")), side = h("select", { "aria-label": "Side" }, h("option", { value: "work" }, "work"), h("option", { value: "personal" }, "personal")),
       missed = h("input", { type: "checkbox", id: "chief-missed" });
-    return [part("Found, not judged yet", xs.filter(x => x.state === "spotted"), "Keep the real ones. Only a kept promise can be followed up."),
+    return [part("Found, not judged yet", xs.filter(x => x.state === "spotted"), "Keep the real ones. Only a kept one can be followed up."),
       part("You owe", xs.filter(x => x.state === "kept" && x.dir === "mine")), part("Owed to you", xs.filter(x => x.state === "kept" && x.dir === "theirs")),
-      xs.length ? null : empty("No open promises."),
+      xs.length ? null : empty("No open commitments."),
       h("section.sec", h("div.sechead", h("h2", "Add one")), h("div.chief-row.chief-add", h("div.chief-edit", dir, what, who, due, side,
         h("label.chief-check", { for: "chief-missed" }, missed, "it should have been found"),
         btn("Add", () => ({ action: "commit-add", dir: dir.value, what: what.value, who: who.value, due: due.value, side: side.value, missed: missed.checked }), { cls: ".primary" })), h("p.err", { role: "alert" })))];
@@ -85,7 +85,7 @@
     const head = { reply: "Reply to ", chaser: "Reminder to ", update: "Question to " }[d.kind] + d.who;
     return h("div.chief-row.chief-draft", { "data-ref": `D${d.id}` },
       h("div.chief-main", h("p.chief-t", head, mark(d), d.careful ? h("span.chief-note.warn", d.careful) : null, d.state === "approved" ? h("span.chief-note", "approved, yours to send") : null),
-        h("p.chief-sub", d.about), ta, d.missing ? h("p.chief-sub", "Missing: " + d.missing) : null, d.promise ? h("p.chief-sub", "It promises: " + d.promise + ". Once sent, that is on your list.") : null, h("p.err", { role: "alert" })),
+        h("p.chief-sub", d.about), ta, d.missing ? h("p.chief-sub", "Missing: " + d.missing) : null, d.promise ? h("p.chief-sub", "It commits you to: " + d.promise + ". Once sent, that is on your list.") : null, h("p.err", { role: "alert" })),
       h("div.chief-do", go, save, btn("It's sent", { action: "draft-sent", id: d.id }), btn("Drop", { action: "draft-drop", id: d.id }, { cls: ".text" })));
   }
   function message(m) {
@@ -133,7 +133,7 @@
     const name = h("input", { type: "text", placeholder: "Project", "aria-label": "Project" }), meet = h("input", { type: "text", placeholder: "Its meeting's title", "aria-label": "Meeting" }), people = h("input", { type: "text", placeholder: "Names, commas between", "aria-label": "People" });
     const sides = (label, kind, ref, now) => h("div.chief-row", h("div.chief-main", h("p.chief-t", label), h("p.err", { role: "alert" })), h("div.chief-do", ["work", "personal"].map(x => h("button.btn" + (now === x ? ".on" : ""), { type: "button", "aria-pressed": String(now === x), onclick: (e) => act({ action: "side", kind, ref: String(ref), side: x }, e.currentTarget) }, x))));
     return [h("section.sec", h("div.sechead", h("h2", "What it used")), h("p.chief-sub", `$${L.week.toFixed(2)} of $${L.limit.toFixed(2)} this week, $${L.today.toFixed(2)} of $${L.day_limit.toFixed(2)} today, as API prices. At the limit it stops, and the brief says what it left out.`)),
-      h("section.sec", h("div.sechead", h("h2", "Does it find the right promises?")), h("p.chief-sub", `In ${s.days} days, ${s.kept} of ${judged} you judged were real, and you added ${s.missed} it missed. ` + (s.pass ? "That passes." : s.enough ? "That doesn't pass yet: 8 in 10 must be real, and 2 missed at most." : "20 judged ones are needed to say."))),
+      h("section.sec", h("div.sechead", h("h2", "Does it find the right commitments?")), h("p.chief-sub", `In ${s.days} days, ${s.kept} of ${judged} you judged were real, and you added ${s.missed} it missed. ` + (s.pass ? "That passes." : s.enough ? "That doesn't pass yet: 8 in 10 must be real, and 2 missed at most." : "20 judged ones are needed to say."))),
       h("section.sec", h("div.sechead", h("h2", "What you do")), h("div.chief-row.chief-add", h("div.chief-main", who, h("p.chief-sub", D.profile ? "Saved already. Writing here replaces it." : "Needed for openings."), h("p.err", { role: "alert" })), h("div.chief-do", btn("Save", () => ({ action: "profile", text: who.value }))))),
       h("section.sec", h("div.sechead", h("h2", "Projects you lead")), h("div.chief-list", D.meetings.leads.map(x => h("div.chief-row", h("div.chief-main", h("p.chief-t", x.name), h("p.chief-sub", (x.people.join(", ") || "nobody named yet") + (x.meeting ? `. Meeting: ${x.meeting}` : "")), h("p.err", { role: "alert" })), h("div.chief-do", btn("Remove", { action: "lead-rm", name: x.name }, { cls: ".text" })))),
         h("div.chief-row.chief-add", h("div.chief-edit", name, meet, people, btn("Add", () => ({ action: "lead", name: name.value, meeting: meet.value, people: people.value.split(",").map(t => t.trim()).filter(Boolean) }))), h("p.err", { role: "alert" })))),
@@ -147,7 +147,7 @@
   function brief() {
     const b = D.brief;
     if (!b) return [empty(D.on ? `The first one comes at ${D.times[0]} on your next working day.` : "The chief of staff is off. Turn it on under Settings, Schedule.")];
-    const where = (r) => /^C/.test(r) ? "promises" : /^[DM]/.test(r) ? "messages" : /^[OF]/.test(r) ? "openings" : "";
+    const where = (r) => /^C/.test(r) ? "commitments" : /^[DM]/.test(r) ? "messages" : /^[OF]/.test(r) ? "openings" : "";
     const item = (x) => h("li" + (x.text.startsWith("  ") ? ".under" : ""), x.ref && where(x.ref) ? h("a", { href: "#/chief/" + where(x.ref) }, x.text.trim()) : /^#\d+$/.test(x.ref || "") ? h("a", { href: "#/task/" + x.ref.slice(1) }, x.text) : x.text.trim(), mark(x),
       x.quote ? h("span.chief-quote", x.quote) : null, x.sub ? h("span.chief-sub", x.sub) : null);
     return [h("p.chief-when", `${b.kind === "morning" ? "Morning brief" : "Evening close"}, ${hm(b.at)}`), ...b.sections.map(s => h("section.sec.chief-part", h("div.sechead", h("h2", s.head)), h("ul.chief-items", s.items.map(item)))), b.sections.length ? null : empty("Nothing needs you.")];
@@ -156,11 +156,11 @@
   function draw() {
     if (!box || !box.isConnected) return;
     if (!D) return box.replaceChildren(err ? h("p.err", `Can't read it (${err}).`) : h("p.loading", "Reading…"));
-    const n = { promises: D.commitments.filter(x => x.state === "spotted").length, messages: D.drafts.length };
+    const n = { commitments: D.commitments.filter(x => x.state === "spotted").length, messages: D.drafts.length };
     const fold = D.personal || open ? h("div.chief-wall", h("span", open ? "Personal things are shown." : D.personal + "."), h("button.btn.text", { type: "button", "aria-pressed": String(open), onclick: () => { open = !open; load(); } }, open ? "Fold them" : "Show"))
       : tab === "setup" ? h("div.chief-wall", h("span", "Personal things are folded."), h("button.btn.text", { type: "button", onclick: () => { open = true; load(); } }, "Show")) : null;
     const said = last ? h("p.chief-said" + (last.bad ? ".bad" : ""), { role: "status" }, last.out, last.undo ? [" ", btn("Undo", last.undo, { cls: ".text" })] : null) : null;
-    const body = { "": brief, promises, messages, openings: week, setup }[tab] || brief;
+    const body = { "": brief, commitments, messages, openings: week, setup }[tab] || brief;
     box.replaceChildren(...[h("nav.people-tabs", { "aria-label": "Chief of staff" }, TABS.map(([k, label]) => h("a.people-tab", { href: "#/chief" + (k ? "/" + k : ""), "data-key": k || "brief", "aria-current": k === tab ? "page" : null }, label, n[k] ? h("span.n", String(n[k])) : null))),
       said, fold, D.errors ? h("p.chief-sub.warn", D.errors) : null, D.not_read ? h("p.chief-sub.warn", D.not_read) : null, h("div.chief-body", body())].filter(Boolean));
   }

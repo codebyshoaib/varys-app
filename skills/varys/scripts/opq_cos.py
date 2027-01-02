@@ -1,6 +1,6 @@
 """opq_cos — the chief of staff's command (q cos) and its page: what it found and prepared, and the operator's word on it.
 
-The work is in its own files: opq_gather reads, opq_commit keeps promises, opq_focus the week and the day, opq_meet meetings, opq_reply drafts,
+The work is in its own files: opq_gather reads, opq_commit keeps commitments, opq_focus the week and the day, opq_meet meetings, opq_reply drafts,
 opq_brief the two briefs, opq_prep the limit, opq_wall the wall. Here: act(), the one place where a change is made (page and command alike), only by
 the operator or Varys on their word; and view(), which leaves personal things out unless they are asked for.
 """
@@ -133,7 +133,7 @@ def act(con, b: dict) -> str:
         return focus.answer(con, s("list") or "", b.get("n"), s("what") or "", s("day")).capitalize()
     if a == "side":
         kind, ref = s("kind") or "", str(b.get("ref") or "")
-        if kind == "goal" and not any(g["ref"] == ref for g in focus.goals(con)):
+        if kind == "goal" and not any(g["ref"] == ref for g in focus.goals(con) + focus.aside(con)):
             raise ValueError(f"no open goal {ref}")
         wall.put(con, kind, ref, s("side") or "")
         return f"{kind.capitalize()} {ref} is {s('side')}"
@@ -185,7 +185,7 @@ def view(con, open_: bool = False) -> dict:
            "incoming": side([dict(r) for r in con.execute("SELECT id, source, who, place, link, about, grp, side, at FROM incoming WHERE state='open' AND at>? ORDER BY at DESC LIMIT 200", (ts - 7 * 86400,))]),
            "openings": side([dict(r) for r in con.execute("SELECT id, kind, what, why, step, link, place, side, score, state, at FROM openings WHERE state IN ('new','shown') AND at>? ORDER BY kind='pattern' DESC, score DESC, at DESC LIMIT 12", (ts - 14 * 86400,))]),
            "focus": {**f, "chosen": side(f["chosen"]), "proposed": side(f["proposed"])},
-           "goals": side([{k: g[k] for k in ("list", "n", "ref", "text", "due", "side", "late", "stalled")} for g in focus.goals(con, ts)]),
+           "goals": side([{k: g[k] for k in ("list", "n", "ref", "text", "due", "side", "late", "stalled")} for g in focus.goals(con, ts) + focus.aside(con)]),
            "workspaces": [{"id": w["id"], "name": w["name"], "side": wall.get(con, "workspace", w["id"])} for w in opq.workspaces(con)] if open_ else [],
            "no_side": sum(1 for w in opq.workspaces(con) if not wall.get(con, "workspace", w["id"])),
            "meetings": {"ask": meet.missing(con, ts), "leads": meet.leads(con)}, "profile": bool(opq.kv_get(con, "cos_profile")),
@@ -202,14 +202,14 @@ def status(con) -> str:
                          "nobody leads to follow: q cos lead add" if not v["meetings"]["leads"] else "", "your name isn't set (COS_ME in the settings file)" if not ga.names(prep.setting("COS_ME")) else "") if x]
     looked = float(opq.kv_get(con, "cos_looked_at") or 0)
     return "\n".join([f"chief of staff: {'on' if v['on'] else 'off'}; briefs at {v['times'][0]} and {v['times'][1]} on working days; last look " + (time.strftime("%a %H:%M", time.localtime(looked)) if looked else "never"),
-                      f"  {len(v['commitments'])} work promises open, {len(v['drafts'])} drafts, {len(v['incoming'])} messages, {len(v['openings'])} openings" + (f". {v['personal']}" if v["personal"] else ""),
+                      f"  {len(v['commitments'])} work commitments open, {len(v['drafts'])} drafts, {len(v['incoming'])} messages, {len(v['openings'])} openings" + (f". {v['personal']}" if v["personal"] else ""),
                       f"  preparation: ${p['week']:.2f} of ${p['limit']:.2f} this week ({p['pct']}%), ${p['today']:.2f} of ${p['day_limit']:.2f} today, as API prices"]
                      + [f"  {score_words(v['score'])}"] + [f"  {x}" for x in left] + [f"  to set up: {x}" for x in setup])
 
 
 # ── q cos ─────────────────────────────────────────────────────────────────────────────────────
 
-USE = """q cos: the operator's chief of staff. The briefs: q brief. Promises: q commit
+USE = """q cos: the operator's chief of staff. The briefs: q brief. Commitments: q commit
   q cos                                         how it stands
   q cos drafts | show D3 | edit D3 "<text>" | ok D3 | sent D3 | drop D3 | chase C12     ok never sends: a mail is a Gmail draft, a Slack text is theirs to paste
   q cos inbox [reply|do|know|ignore] | move M4 <group> | task M4 | done M4
@@ -290,7 +290,7 @@ def _run(con, what: str, p: list[str], f: dict) -> str:
                          + (opq._cut(com._flat(d["text"]), 100) if d["side"] == wall.WORK else "personal (q cos show)") for d in ds) or "no drafts"
     if what == "show":
         d = reply.get(con, first)
-        return f"D{d['id']} {d['kind']} to {d['who']} ({d['via']}, {d['state']})\n\n{d['text']}\n" + (f"\nmissing: {d['missing']}" if d["missing"] else "") + (f"\nit promises: {d['promise']}" if d["promise"] else "") + (f"\n{d['link']}" if d["link"] else "")
+        return f"D{d['id']} {d['kind']} to {d['who']} ({d['via']}, {d['state']})\n\n{d['text']}\n" + (f"\nmissing: {d['missing']}" if d["missing"] else "") + (f"\nit commits you to: {d['promise']}" if d["promise"] else "") + (f"\n{d['link']}" if d["link"] else "")
     if what == "edit":
         return act(con, {"action": "draft-edit", "id": _num(first), "text": " ".join(p[1:])})
     if what in ("ok", "sent"):
@@ -324,7 +324,7 @@ def _run(con, what: str, p: list[str], f: dict) -> str:
     if what == "goal":
         if len(p) >= 3:
             return act(con, {"action": "goal", "what": first, "list": p[1], "n": _num(p[2]), "day": " ".join(p[3:]) or None})
-        return "\n".join(f"{g['ref']} [{g['side']}] {g['text']}" + (" (stands still)" if g["stalled"] else "") for g in focus.goals(con)) or "no open goals"
+        return "\n".join(f"{g['ref']} [{g['side']}] {g['text']}" + (" (stands still)" if g["stalled"] else "") for g in focus.goals(con) + focus.aside(con)) or "no open goals"
     if what == "side":
         if not p:
             return "\n".join([f"project {w['name']}: {wall.get(con, 'workspace', w['id']) or 'not said (personal)'}" for w in opq.workspaces(con)] + [f"goal {g['ref']}: {wall.get(con, 'goal', g['ref']) or 'not said (personal)'}" for g in focus.goals(con)])

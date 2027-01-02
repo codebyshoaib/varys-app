@@ -2,7 +2,7 @@ import { realpathSync as _rp } from 'node:fs'; import { userInfo as _ui } from '
 { let h = process.env.HOME || '', sb = ''; try { h = _rp(h); } catch {} try { if (process.env.SANDBOX) sb = _rp(process.env.SANDBOX); } catch {}
   if (!sb || !(h + '/').startsWith(sb + '/') || h === _rp(_ui().homedir)) {
     console.error(`REFUSING to run ${process.argv[1]}: it writes fake logins under HOME (${h}). Run it in a sandbox: tests/sandbox.sh node ${process.argv[1]} (or tests/run-ui.sh <name>)`); process.exit(2); } }
-// v_chief_ui.mjs — the chief of staff's page, desk and phone: the brief, promises kept, removed and put back, a draft changed and approved (it is copied, never
+// v_chief_ui.mjs — the chief of staff's page, desk and phone: the brief, commitments kept, removed and put back, a draft changed and approved (it is copied, never
 // sent), a message moved, the week, and personal things folded until they are asked for. Every name is made up. SHOTS=<folder> saves screenshots.
 //
 //   node tests/v_chief_ui.mjs     PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core
@@ -82,8 +82,8 @@ try {
   await p.click('.mainnav a[href="#/lists"]'); await p.waitForTimeout(300); await p.click('.mainnav a[href="#/chief"]'); await p.waitForSelector('.chief-part');
   check('… and after another page', !PRIVATE.test(await text()));
 
-  await p.click('.people-tab[data-key="promises"]'); await p.waitForSelector('[data-ref="C3"]');
-  await shot('chief-promises-dark');
+  await p.click('.people-tab[data-key="commitments"]'); await p.waitForSelector('[data-ref="C3"]');
+  await shot('chief-commitments-dark');
   await p.click('[data-ref="C3"] button:has-text("Keep")');
   await until(() => row('SELECT state FROM commitments WHERE id=3') === 'kept');
   check('Keep', row('SELECT state FROM commitments WHERE id=3') === 'kept');
@@ -108,7 +108,7 @@ try {
   check('one it missed is added, and counted as missed', row("SELECT source, side FROM commitments WHERE what='call the school'") === 'missed work');
 
   await p.click('.people-tab[data-key="messages"]'); await p.waitForSelector('[data-ref="D1"]');
-  check('a draft says what is missing and what it promises', /which five/.test(await text()) && /It promises: send the list/.test(await text()));
+  check('a draft says what is missing and what it promises', /which five/.test(await text()) && /It commits you to: send the list/.test(await text()));
   await shot('chief-messages-dark');
   await p.fill('[data-ref="D1"] textarea', 'Five is fine, Sam.');
   const [popup] = await Promise.all([ctx.waitForEvent('page'), p.click('[data-ref="D1"] button:has-text("Copy and open")')]);
@@ -142,7 +142,7 @@ try {
 
   const phone = await (await browser.newContext({ viewport: { width: 390, height: 800 }, colorScheme: 'light' })).newPage();
   phone.on('pageerror', e => errors.push(String(e)));
-  for (const t of ['', 'promises', 'messages', 'openings', 'setup']) {
+  for (const t of ['', 'commitments', 'messages', 'openings', 'setup']) {
     await phone.goto(`http://localhost:${PORT}/?theme=light#/chief/${t}`, { waitUntil: 'load' }); await phone.reload({ waitUntil: 'load' });
     await phone.waitForSelector('.chief-body');
     const w = await phone.evaluate(() => document.documentElement.scrollWidth);

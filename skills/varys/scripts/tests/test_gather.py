@@ -146,6 +146,16 @@ for i, t in enumerate(("first", "second")):
 ga.sort_in(con, {"key": "k9", "source": "slack", "who": "Sam Other", "addr": OTHER, "place": "DM", "link": "", "conv": "D", "thread": "1", "ts": NOW}, "reply", "third", "work")
 check("moved twice the same way: the next one goes there", con.execute("SELECT grp FROM incoming WHERE key='k9'").fetchone()["grp"] == "ignore")
 
+# ── after days away: more than one search gives ──
+fs2, pm = len(fs.messages), opq_slack.PAGES_MAX
+for i in range(230):
+    fs.post("CGENERAL01", SAM, f"old message number {i} of a busy week", NOW - 6 * 86400 + i * 1500)
+opq_slack.PAGES_MAX = 1
+got = ga.read_slack(NOW - 7 * 86400, set(), opq.config())
+check("every older message is read, none twice", sum(1 for m in got if m["text"].startswith("old message")) == 230 and len({m["key"] for m in got}) == len(got), len(got))
+opq_slack.PAGES_MAX = pm
+del fs.messages[fs2:]
+
 # ── mail and meeting notes ──
 NOTES = """Team Sync
 December 18, 2026 · 29 min
@@ -196,6 +206,10 @@ queries = []
 ms = {m["key"]: m for m in ga.read_mail(NOW - 3600, set(), opq.config())}
 check("a mail without the one it answers", ms["mail:m1"]["text"] == "Can you check the invoice?" and ms["mail:m3"]["mine"], ms)
 check("a machine's mail is its subject only", ms["mail:m2"]["text"] == "" and ms["mail:m2"]["tome"])
+inv = {"key": "mail:i1", "source": "mail", "who": "Sam Example", "addr": "sam@" + "example.com", "place": "mail", "link": "x", "conv": "t9", "ts": NOW, "invite": True}
+check("a calendar invitation is known by its subject", ga._INVITE.match("Updated invitation: Review @ Fri 8 Jan 2027") and ga._INVITE.match("Accepted: Review @ Fri 8 Jan") and not ga._INVITE.match("Invitation to speak at our school"))
+ga.sort_in(con, inv, "reply", "Invitation: Review", "work")
+check("… and never waits for an answer", con.execute("SELECT grp FROM incoming WHERE key='mail:i1'").fetchone()[0] == "know")
 check("personal mail isn't read until it is turned on", ga.run_all(con, model()) and {a for _, a in queries} == {"work"}, queries)
 CONFIG.write_text(BASE + "COS_PERSONAL_MAIL=on\n")
 con.execute("DELETE FROM incoming")

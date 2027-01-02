@@ -169,6 +169,24 @@ check("starting again gives the next step a day", "11 Feb" in focus.answer(con, 
 check("its end can be moved", "1 May" in focus.answer(con, slug, 1, "move", "1 May"))
 check("asked about, a goal is left alone for a week", (focus.stalled(con) or {}).get("n") != 1)
 check("moving needs a day", "which day" in refused(focus.answer, con, slug, 1, "move"))
+L.add_goal(con, "Learn to sail", due="2027-02-20")
+sail = con.execute("SELECT n FROM list_items WHERE text='Learn to sail'").fetchone()[0]
+L.set_status(con, slug, [sail], "drop")
+check("a goal dropped for good isn't asked about", not focus.aside(con))
+note = lambda w: con.execute("UPDATE list_items SET waiting_on=? WHERE n=? AND list_id=(SELECT id FROM lists WHERE slug=?)", (w, sail, slug))  # noqa: E731
+note("you (set aside 9 Feb, restart 1 March 2027)")
+check("nor one set aside until a day", not focus.aside(con))
+note("you (set aside 9 Feb + no restart date)")
+g = focus.stalled(con)
+check("one set aside with no day to start again is, though it isn't open", g and g["n"] == sail and "set aside since" in focus.stalled_words(g) and not [x for x in focus.goals(con) if x["n"] == sail], g)
+check("… and is no proposal for the week", not any(c["ref"] == f"goal:{slug}:{sail}" or "sail" in c["text"] for c in focus.candidates(con)))
+check("moving it needs a day, and changes nothing without one", "which day" in refused(focus.answer, con, slug, sail, "move") and focus.aside(con))
+focus.answer(con, slug, sail, "start")
+check("started again, it is open with a day", not focus.aside(con) and next(x for x in focus.goals(con) if x["n"] == sail)["due"] == THU)
+L.set_status(con, slug, [sail], "drop")
+note("you (paused)")
+focus.answer(con, slug, sail, "drop")
+check("dropped for good, it isn't asked about again", not focus.aside(con) and not any(x["n"] == sail for x in focus.goals(con)))
 
 # ── the day's plan ──
 event("e1", "Focus Time", WED, "10:00", "12:00")
@@ -251,6 +269,19 @@ check("a reply is drafted, and says what is missing", n == 1 and d["text"].start
 check("the prompt of a work draft has nothing personal", asked and SECRET not in asked[0][2])
 check("the message is read again for the draft, not kept", "five schools?" in asked[0][2] and not con.execute("SELECT 1 FROM incoming WHERE about LIKE '%five schools?%'").fetchone())
 check("one draft a message", reply.replies(con, model(), c) == 0)
+check("whoever writes a message is told today's date", time.strftime("%Y-%m-%d", time.localtime(opq.now())) in next(t for k, _, t in asked if k == "write"))
+con.execute("SAVEPOINT talk")
+for k, a in (("slack:DTALK:1", 300), ("slack:DTALK:2", 200), ("slack:DTALK:3", 100)):
+    con.execute("INSERT INTO incoming(key, source, who, place, thread, about, grp, side, at) VALUES (?,'slack','Sam Talker','a DM','DTALK:',?,'reply','work',?)", (k, k, opq.now() - a))
+w = [m["key"] for m in reply.waiting(con, "reply", 0) if m["who"] == "Sam Talker"]
+check("three messages in one conversation are one answer, to the newest", w == ["slack:DTALK:3"], w)
+i3 = con.execute("SELECT id FROM incoming WHERE key='slack:DTALK:3'").fetchone()[0]
+d3 = reply._keep(con, "reply", f"M{i3}", "slack", "Sam Talker", None, None, "work", "asks", {"text": "On it."})
+check("… and none waits beside its draft", not [m for m in reply.waiting(con, "reply", 0) if m["who"] == "Sam Talker"])
+reply.sent(con, d3)
+check("sent, all three are answered", {r[0] for r in con.execute("SELECT state FROM incoming WHERE who='Sam Talker'")} == {"answered"})
+con.execute("ROLLBACK TO talk")
+con.execute("RELEASE talk")
 check("a yes is to the exact text", "changed" in refused(reply.approve, con, d["id"], "Something else"))
 reply.approve(con, d["id"], d["text"])
 check("an edit after the yes waits for a new one", reply.edit(con, d["id"], "Five is fine. I'll send the list by Friday!")["state"] == "open")
@@ -336,6 +367,12 @@ check("the stored brief has no quote in it", "book the room for" not in json.dum
 qid = next(x["id"] for x in com.rows(con, ("spotted",)) if x["what"] == "book the training room")
 com.remove(con, qid)
 check("removed since: the quote is gone from the brief too", "I'll book the room" not in brief.text(con, e, "open"))
+con.execute("UPDATE briefs SET posted_at=? WHERE kind='morning' AND day=?", (ts - 30000, WED))
+was = next(s["items"] for s in b["sections"] if s["head"] == "Waiting for you")
+now_ = brief._since_morning(con, WED, [*was, brief._it("Kim Test: a new question", ref="M999", link="https://example.org/long")])
+check("the evening names what is new and counts what the morning named", now_[0]["ref"] == "M999" and sum(x["n"] for x in now_[1:]) == len([x for x in was if x.get("ref")]) and "from this morning still wait" in now_[1]["text"], now_)
+check("a line with a number in it counts for that many on the phone", brief.counts({"sections": [{"head": "Waiting for you", "items": now_ + [brief._it("7 more drafts", n=7)]}]}).startswith(f"{sum(x.get('n', 1) for x in now_) + 7} things"))
+check("the operator reads \"you\", never OPERATOR", brief.ga._plain_words("asks the OPERATOR to read OPERATOR's sheet", 99) == "asks you to read your sheet")
 pushed.clear()
 brief.post(con, brief.get(con, "evening"))
 check("the phone gets counts, no names and no titles", len(pushed) == 1 and not re.search(f"{SECRET}|Sam|Kim|budget", " ".join(pushed[0])) and re.search(r"\d", pushed[0][2]), pushed)
@@ -515,6 +552,40 @@ for t_ in (t1, t0):
 pushed.clear()
 push.tick(con, Chat())
 check("switched off, the phone is as it was", len(pushed) == 2, pushed)
+CONFIG.write_text(BASE)
+
+# ── the dispatcher types what it should ──
+sys.argv = ["q-dispatch"]
+ld = importlib.machinery.SourceFileLoader("q_dispatch", str(HERE / "q-dispatch"))
+qd = importlib.util.module_from_spec(importlib.util.spec_from_loader("q_dispatch", ld))
+ld.exec_module(qd)
+typed = []
+qd.idle_secs, qd.box_clear, qd.last_line_at = (lambda g: 9999), (lambda c: True), (lambda c: opq.now() - 9999)
+qd.type_front = lambda c, items, kind, line: typed.append((kind, [m["kind"] for m in items], line)) or opq.mark_delivered(c, [m["id"] for m in items], kind) or True
+qd.held = lambda *a: None
+
+
+def deliver(*items, hhmm="12:00", day=WED, conf=BASE):
+    """What is typed with these on the list."""
+    CONFIG.write_text(conf)
+    con.execute("DELETE FROM messages")
+    opq.kv_set(con, "heartbeat_at", at(day, hhmm) - 60)   # a heartbeat went out a minute ago
+    if "old" in items:
+        opq.kv_set(con, "heartbeat_at", opq.now() - 7200)
+    for k in items:
+        if k != "old":
+            opq.front_add(con, f"a {k} line", kind=k, urgent=k == "cos-now")
+    typed.clear()
+    qd.deliver_front(con, {"status": "idle"}, "present", opq.config())
+    return [k for _, ks, _ in typed for k in ks]
+
+
+check("between briefs an ordinary line isn't typed", deliver("old", "note", "plan") == [])
+check("a watched sender's mail is", deliver("old", "note", "mail") == ["mail"])
+check("one of the five is, at once", deliver("note", "cos-now") == ["cos-now"])
+check("a brief is typed by itself, without waiting for the heartbeat's gap", deliver("note", "brief", "mail") == ["brief"], typed)
+check("a day off is as before", deliver("old", "note", day=SAT) == ["note"])
+check("switched off, it is as before", deliver("old", "note", conf=BASE.replace("COS=on", "COS=off")) == ["note"])
 CONFIG.write_text(BASE)
 
 # ── nothing went out ──

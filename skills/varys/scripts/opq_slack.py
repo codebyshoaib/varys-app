@@ -345,13 +345,14 @@ class Client:
     def search(self, query: str = "", froms: list[str] | None = None, after: float | None = None,
                limit: int | None = None) -> list[dict]:
         """search.messages as the operator, every page (newest first, so it stops at the first one at or before
-        `after`); oldest first back. `after` is a Unix time, kept to the second here (Slack's after: is a day)."""
+        `after`); oldest first back; self.cut says that older ones were left at PAGES_MAX. `after` is a Unix time, kept to the second here (Slack's after: is a day)."""
         q = " ".join(x for x in [(query or "").strip(), *(f"from:<@{u}>" for u in (froms or []))] if x)
         if after:
             q += " after:" + time.strftime("%Y-%m-%d", time.localtime(after - 86400))
         if not q.strip():
             raise SlackError("say what to search for", "usage", 1)
         out, page = [], 1
+        self.cut = False
         while page <= PAGES_MAX:
             r = self.call("search.messages", {"query": q.strip(), "count": 100, "page": page, "sort": "timestamp",
                                               "sort_dir": "desc", "highlight": "false"})
@@ -368,6 +369,7 @@ class Client:
             pages = int((mx.get("paging") or {}).get("pages") or (mx.get("pagination") or {}).get("page_count") or 1)
             if stop or page >= pages:
                 break
+            self.cut = page == PAGES_MAX
             page += 1
         seen, uniq = set(), []
         for m in sorted(out, key=lambda m: float(m["ts"])):

@@ -61,7 +61,7 @@ clean-up on under Settings, Work folder clean-up.
 A page on your own computer, at `http://localhost:8775`:
 
 - **Docket**: what needs you, what is running, what is next, what closed today, and your goals.
-- **Brief**: your chief of staff, when it is on: the morning brief, promises, drafts, the week ([below](#chief-of-staff)).
+- **Brief**: your chief of staff, when it is on: the morning brief, commitments, drafts, the week ([below](#chief-of-staff)).
 - **Chat**: talk to Varys. The tasks it names are there with their buttons.
 - **A task's page**: its plan, timeline, files, report, and what its sessions are doing now.
 - **Lists**: running checklists that aren't tasks yet.
@@ -207,7 +207,7 @@ drafts of the replies people wait for, and up to two places where you could help
 
 - **It sends nothing.** A mail is a draft in your Gmail; a Slack message is text for you to paste. Your inboxes stay as they are.
 - **Work and personal stay apart.** Personal things are a count until you open them, and never in anything written for work.
-- **It keeps little.** Messages are read and not stored: a line in Varys's words and a link. For a promise, its one sentence, deleted 30 days after it is done.
+- **It keeps little.** Messages are read and not stored: a line in Varys's words and a link. For a commitment, its one sentence, deleted 30 days after it is done.
 - **It has a limit.** `PREP_WEEK_USD` (5 by default, as API prices; it runs on your Claude plan). At the limit it stops, and the brief says what it left out.
 
 Turn it on under Settings, Schedule. Then tell it, on the Brief page under Setup, what you do and which projects and goals are work. In the settings file: `COS_ME` (what you are called

@@ -3,7 +3,7 @@
 Two set times on working days (COS_MORNING, COS_EVENING) replace a day of separate lines. What a brief says is put together from what is stored, with
 no model; only the meetings and the drafts in it were written beforehand. Between briefs, news waits for the next one. Five things don't:
 
-  1 a kept promise due today that hasn't moved, a few hours before the evening close     2 a meeting today that was added, moved or cancelled
+  1 a kept commitment due today that hasn't moved, a few hours before the evening close     2 a meeting today that was added, moved or cancelled
   3 a message from someone on the short list (COS_VIP; mail: MAIL_ALERTS)                 4 a red monitor     5 an urgent task that waits for them
 
 Work is written out. Personal things are one line with counts (opq_wall), until the operator opens them. A phone gets counts only.
@@ -94,7 +94,7 @@ def _tasks_waiting(con) -> list[dict]:
 
 
 def _waiting(con) -> list[dict]:
-    """Drafts and messages: counts, and the ones from people outside by name."""
+    """Drafts to read and messages to answer: the newest by name, the rest as a number."""
     out = []
     ds = reply.rows(con, ("open",))
     for side in wall.SIDES:
@@ -103,14 +103,24 @@ def _waiting(con) -> list[dict]:
             out.append(_it({"reply": f"a reply to {d['who']}: {d['about']}", "chaser": f"a reminder to {d['who']}: {d['about']}", "update": f"a question to {d['who']}: {d['about']}"}[d["kind"]]
                            + (f" ({d['careful']})" if d["careful"] else ""), side, ref=f"D{d['id']}", link=d["link"], sub=f"missing: {d['missing']}" if d["missing"] else None))
         if len(some) > 5:
-            out.append(_it(f"{len(some) - 5} more drafts", side))
+            out.append(_it(f"{len(some) - 5} more drafts", side, n=len(some) - 5))
     for grp, word in (("reply", "to answer, with no draft yet"), ("do", "asks you to do something")):
         for side in wall.SIDES:
-            rs = con.execute("SELECT * FROM incoming WHERE grp=? AND state='open' AND side=? AND at>? AND NOT EXISTS (SELECT 1 FROM cos_drafts d WHERE d.ref='M'||incoming.id AND d.state IN ('open','approved')) "
-                             "ORDER BY at DESC", (grp, side, opq.now() - 7 * 86400)).fetchall()
+            rs = [r for r in reply.waiting(con, grp, opq.now() - 7 * 86400) if r["side"] == side]
             out += [_it(f"{r['who']}: {r['about']}", side, ref=f"M{r['id']}", link=r["link"], sub=word) for r in rs[:4]]
             if len(rs) > 4:
-                out.append(_it(f"{len(rs) - 4} more {word}".replace("asks you", "ask you"), side))
+                out.append(_it(f"{len(rs) - 4} more {word}".replace("asks you", "ask you"), side, n=len(rs) - 4))
+    return out
+
+
+def _since_morning(con, day: str, items: list[dict]) -> list[dict]:
+    """The evening names what came since the morning; what was named then is a number."""
+    r = con.execute("SELECT json FROM briefs WHERE day=? AND kind='morning' AND posted_at IS NOT NULL", (day,)).fetchone()
+    had = {x.get("ref") for s in json.loads(r["json"])["sections"] for x in s["items"]} - {None} if r else set()
+    out = [x for x in items if x.get("ref") not in had]
+    for side in wall.SIDES:
+        n = sum(x.get("n", 1) for x in items if x["side"] == side and x.get("ref") in had)
+        out += [_it(f"{n} from this morning still {'waits' if n == 1 else 'wait'}", side, n=n)] if n else []
     return out
 
 
@@ -204,8 +214,8 @@ def evening(con, ts: float) -> dict:
     add("Slipped: due today and still open", [_com(x) for x in slipped])
     add("Looks done. Close it?", [_com(x) for x in com.rows(con, ts=ts) if x["done_hint"]])
     new = com.rows(con, ("spotted",), ts=ts)
-    add("Promises I found. Keep or remove?", [_com(x, quote=True, sub="not sure" if x["unsure"] else None) for x in sorted(new, key=lambda x: -x["at"])[:8]] + ([_it(f"{len(new) - 8} older ones on the page")] if len(new) > 8 else []))
-    add("Waiting for you", _tasks_waiting(con) + _waiting(con))
+    add("Commitments I found. Keep or remove?", [_com(x, quote=True, sub="not sure" if x["unsure"] else None) for x in sorted(new, key=lambda x: -x["at"])[:8]] + ([_it(f"{len(new) - 8} older ones on the page")] if len(new) > 8 else []))
+    add("Waiting for you", _since_morning(con, day, _tasks_waiting(con) + _waiting(con)))
     add("Where you could add value", [_opening(o) for o in openings(con)])
     tomorrow = ts + 86400
     nxt = meet.today(con, tomorrow)
@@ -235,7 +245,7 @@ def text(con, b: dict, place: str = "brief") -> str:
             for x in shown:
                 out.append(f"- {x['text']}" + (f" [{x['ref']}]" if re.match(r"[CDFMO]\d", x.get("ref") or "") else "") + (" (personal)" if place == "open" and not wall.is_work(x) else ""))
                 q = _quote(con, x["ref"]) if x.get("quote") else ""
-                out += ([f"    “{q}”"] if q else []) + ([f"    {x['sub']}"] if x.get("sub") else []) + ([f"    {x['link']}"] if x.get("link") else [])
+                out += ([f"    “{q}”"] if q else []) + ([f"    {x['sub']}"] if x.get("sub") else []) + ([f"    {x['link']}"] if x.get("link") and not re.match(r"[DM]\d", x.get("ref") or "") else [])
     if folded and place != "work":
         out.append("\n" + wall.line(folded) + " (open the brief to see them)")
     if len(out) == 1:
@@ -245,9 +255,9 @@ def text(con, b: dict, place: str = "brief") -> str:
 
 def counts(b: dict) -> str:
     """What a lock screen gets: numbers, never a name or a title."""
-    n = lambda *heads: sum(len([x for x in s["items"] if not x["text"].startswith("  ")]) for s in b["sections"] if s["head"].startswith(heads))  # noqa: E731
+    n = lambda *heads: sum(sum(x.get("n", 1) for x in s["items"] if not x["text"].startswith("  ")) for s in b["sections"] if s["head"].startswith(heads))  # noqa: E731
     has_meeting = sum(1 for s in b["sections"] if s["head"] == "Meetings" for x in s["items"] if re.match(r"\d\d:\d\d ", x["text"]))
-    bits = [(has_meeting, "meeting", "meetings"), (n("You owe", "Slipped"), "promise due", "promises due"), (n("Promises I found"), "promise to check", "promises to check"),
+    bits = [(has_meeting, "meeting", "meetings"), (n("You owe", "Slipped"), "commitment due", "commitments due"), (n("Commitments I found"), "commitment to check", "commitments to check"),
             (n("Waiting for you"), "thing waiting", "things waiting"), (n("Where you could"), "opening", "openings")]
     return ", ".join(f"{k} {one if k == 1 else many}" for k, one, many in bits if k) or "nothing needs you"
 
@@ -276,6 +286,8 @@ def prepare(con, kind: str, run=None, c=None) -> dict:
             r = f()
             opq.kv_set(con, f"cos_error:{name}", "")
             return r
+        except prep.Full as e:  # the limit, not a fault
+            prep.skipped(con, {"pattern": "bigger opening not looked for"}.get(name, f"{name} not done"), 1, str(e))
         except Exception as e:  # noqa: BLE001
             opq.kv_set(con, f"cos_error:{name}", type(e).__name__)
     part("look", lambda: ga.run_all(con, run))

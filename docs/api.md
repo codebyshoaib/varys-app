@@ -979,7 +979,7 @@ score, personal, open}`. Personal things are left out, and `personal` is a line 
 
 #### `POST /api/chief`
 
-`{"action": "…", "id": 4, …}`, always the operator's: `keep | remove | close | reopen | commit-add | commit-edit | chase` (a promise), `draft-edit | draft-ok | draft-sent |
+`{"action": "…", "id": 4, …}`, always the operator's: `keep | remove | close | reopen | commit-add | commit-edit | chase` (a commitment), `draft-edit | draft-ok | draft-sent |
 draft-drop`, `group | incoming-done | incoming-task` (a message), `opening-take | opening-focus | opening-drop`, `focus-pick | focus-add | focus-reached | focus-drop`, `goal`, `side`,
 `meeting`, `lead | lead-rm`, `profile`, `block-rm`. None sends a message: `draft-ok` with `text` (what was on the screen) is refused when the draft changed since.
 `200 {"ok": true, "out": "Kept: …"}`; `400 {error}`; `502 {error}` when Slack, Google or a model didn't answer.
