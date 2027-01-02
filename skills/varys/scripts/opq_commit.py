@@ -91,6 +91,20 @@ def _page(con, who: str) -> int | None:
     return full[0] if len(full) == 1 else first[0] if len(first) == 1 and " " not in _flat(who) else None
 
 
+def known(con, who: str, side: str, n: int = 6) -> list[dict]:
+    """What the knowledge base holds on them: confirmed facts only. A fact has no side, so the work side gets only those that came out of a work task."""
+    import opq_kb
+    pid = _page(con, who)
+    if not pid:
+        return []
+    out = []
+    for f in opq_kb._facts(con, pid):
+        t = con.execute("SELECT * FROM tasks WHERE id=?", (f["task_id"],)).fetchone() if f["task_id"] else None
+        if not f["held"] and not opq_kb.unconfirmed(f) and not opq_kb.stale(f) and (side != wall.WORK or (t and wall.of_task(con, t) == wall.WORK)):
+            out.append({"text": f["text"], "at": f["at"]})
+    return out[:n]
+
+
 # ── changes ───────────────────────────────────────────────────────────────────────────────────
 
 def _clean(what: str, who: str) -> tuple[str, str]:

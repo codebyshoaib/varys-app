@@ -20,7 +20,7 @@ import opq_prep as prep
 import opq_wall as wall
 
 MAX = 3
-STILL_DAYS, LATE_DAYS, NEAR_DAYS, ASK_EVERY = 14, 7, 14, 7
+STILL_DAYS, LATE_DAYS, NEAR_DAYS, ASK_EVERY, ASK_NEAR = 14, 7, 14, 7, 3
 SLOT = 3600               # what one thing in a block is given
 SCHEMA = """CREATE TABLE IF NOT EXISTS focus (
   id INTEGER PRIMARY KEY, week TEXT NOT NULL, text TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', side TEXT NOT NULL, ref TEXT,
@@ -87,10 +87,11 @@ def aside(con) -> list[dict]:
 
 
 def stalled(con, ts: float | None = None) -> dict | None:
-    """The one goal to ask about now: the nearest end date first, and each at most once a week."""
+    """The one goal to ask about now: the nearest end date first, and each at most once a week; every 3 days in its last week."""
     ts = opq.now() if ts is None else ts
     for g in sorted(goals(con, ts) + aside(con), key=lambda g: g["due"] or "9999"):
-        if g["stalled"] and ts - float(opq.kv_get(con, f"cos_stalled:{g['ref']}") or 0) >= ASK_EVERY * 86400 - 7200:
+        near = g["due"] and 0 <= (dt.date.fromisoformat(g["due"]) - dt.date.fromisoformat(com.today(ts))).days <= ASK_EVERY  # its day is close: asked sooner again
+        if g["stalled"] and ts - float(opq.kv_get(con, f"cos_stalled:{g['ref']}") or 0) >= (ASK_NEAR if near else ASK_EVERY) * 86400 - 7200:
             return g
     return None
 
@@ -210,11 +211,18 @@ def mark(con, i, state: str) -> dict:
 
 def ask_now(con, ts: float) -> bool:
     """On the week's first working day, and once more on the next one: nothing is picked yet."""
-    if rows(con, week_of(ts)):
-        return False
+    return not rows(con, week_of(ts)) and _nth_day(ts) <= 2
+
+
+def _nth_day(ts: float) -> int:
+    """Which working day of its week this is."""
     import opq_brief
     monday = time.mktime(dt.date.fromisoformat(week_of(ts)).timetuple())
-    return sum(1 for d in range(7) if monday + d * 86400 <= ts and opq_brief.working(monday + d * 86400 + 43200)) <= 2
+    return sum(1 for d in range(7) if monday + d * 86400 <= ts and opq_brief.working(monday + d * 86400 + 43200))
+
+
+def first_day(ts: float) -> bool:
+    return _nth_day(ts) <= 1
 
 
 def view(con, ts: float | None = None) -> dict:

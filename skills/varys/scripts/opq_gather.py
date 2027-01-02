@@ -41,7 +41,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS incoming (
   id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, source TEXT NOT NULL, who TEXT NOT NULL, addr TEXT, place TEXT, link TEXT, thread TEXT,
   about TEXT NOT NULL, grp TEXT NOT NULL, was TEXT, side TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', task_id INTEGER, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS openings (
-  id INTEGER PRIMARY KEY, key TEXT UNIQUE, kind TEXT NOT NULL, what TEXT NOT NULL, why TEXT NOT NULL, step TEXT NOT NULL, link TEXT, place TEXT,
+  id INTEGER PRIMARY KEY, key TEXT UNIQUE, kind TEXT NOT NULL, what TEXT NOT NULL, why TEXT NOT NULL, step TEXT NOT NULL, link TEXT, also TEXT, place TEXT,
   side TEXT NOT NULL, score INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'new', shown_at REAL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS topic_notes (id INTEGER PRIMARY KEY, note TEXT NOT NULL, link TEXT, place TEXT, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS meetings (
@@ -488,8 +488,8 @@ def pattern(con, run=None) -> int:
     places = sorted({r["place"] for r in used if r["place"]})
     if len(places) < 2 or not (what and why and step) or any(com.alike(r["what"], what) >= com.SAME for r in con.execute("SELECT what FROM openings WHERE kind='pattern'")):
         return 0
-    return con.execute("INSERT INTO openings(key, kind, what, why, step, link, place, side, score, at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                       (f"pattern:{com.today()}", "pattern", what, f"{why} (seen in {', '.join(places[:4])})", step, used[0]["link"], ", ".join(places[:4]), wall.WORK, 5, opq.now())).rowcount
+    return con.execute("INSERT INTO openings(key, kind, what, why, step, link, also, place, side, score, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       (f"pattern:{com.today()}", "pattern", what, f"{why} (seen in {', '.join(places[:4])})", step, used[0]["link"], next((r["link"] for r in used if r["place"] != used[0]["place"]), None), ", ".join(places[:4]), wall.WORK, 5, opq.now())).rowcount
 
 
 def still_open(con, c=None) -> int:

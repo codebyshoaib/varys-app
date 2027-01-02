@@ -106,7 +106,7 @@
 
   // ---- the week, openings ----
   function opening(o) {
-    return h("div.chief-row", { "data-ref": `O${o.id}` }, h("div.chief-main", h("p.chief-t", o.what, o.kind === "pattern" ? h("span.chief-note", "the bigger one") : null), h("p.chief-sub", "Why you: " + o.why), h("p.chief-sub", "First step: " + o.step), h("p.err", { role: "alert" })),
+    return h("div.chief-row", { "data-ref": `O${o.id}` }, h("div.chief-main", h("p.chief-t", o.what, o.kind === "pattern" ? h("span.chief-note", "the bigger one") : null), h("p.chief-sub", "Why you: " + o.why), h("p.chief-sub", "First step: " + o.step), o.also ? h("p.chief-sub", h("a", { href: o.also, target: "_blank", rel: "noopener" }, "Also seen here")) : null, h("p.err", { role: "alert" })),
       h("div.chief-do", btn("Make a task", { action: "opening-take", id: o.id }, { cls: ".primary" }), btn("Put in this week", { action: "opening-focus", id: o.id }), btn("No", { action: "opening-drop", id: o.id }, { cls: ".text" }), link(o)));
   }
   function week() {

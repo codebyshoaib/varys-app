@@ -57,6 +57,12 @@ def workdays(a: float, b: float) -> int:
     return n
 
 
+def last_day(ts: float) -> bool:
+    """The week's last working day?"""
+    left = range(1, 7 - time.localtime(ts).tm_wday)
+    return working(ts) and not any(working(prep._midnight(ts) + 43200 + d * 86400) for d in left)
+
+
 def at(kind: str, ts: float, cfg=None) -> float:
     key = "COS_" + kind.upper()
     for v in (prep.setting(key, cfg), opq.OTHER_KEYS[key]):
@@ -153,7 +159,7 @@ def openings(con, n: int = OPENINGS_A_DAY, kind: str = "day") -> list[dict]:
 
 
 def _opening(o: dict) -> dict:
-    return _it(o["what"], o["side"], ref=f"O{o['id']}", link=o["link"], sub=f"Why you: {o['why']} First step: {o['step']}")
+    return _it(o["what"], o["side"], ref=f"O{o['id']}", link=o["link"], sub=f"Why you: {o['why']} First step: {o['step']}" + (f" Also seen: {o['also']}" if o["also"] else ""))
 
 
 def morning(con, ts: float) -> dict:
@@ -173,7 +179,8 @@ def morning(con, ts: float) -> dict:
         today.append(_it("No meeting on your calendar. One that isn't on it, I can't see." if opq_cal.logged_in() else "Your calendar isn't connected, so meetings aren't here."))
     add("Meetings", today)
     top = (openings(con, 1) or [None])[0] if any(b["what"] == "explore" for b in focus.blocks(con, ts)) else None
-    add("Your day", focus.plan(con, ts, top)["lines"])
+    nothing = [_it("Nothing is picked for this week, so this goes by due dates.")] if not focus.rows(con, focus.week_of(ts)) and not focus.ask_now(con, ts) else []
+    add("Your day", nothing + focus.plan(con, ts, top)["lines"])
     xs = [x for x in com.rows(con, ("kept",), ts=ts) if x["due"] and x["due"] <= day]
     add("You owe", [_com(x) for x in xs if x["dir"] == "mine"])
     add("Owed to you", [_com(x) for x in xs if x["dir"] == "theirs"])
@@ -184,7 +191,7 @@ def morning(con, ts: float) -> dict:
     if focus.ask_now(con, ts):
         add("Pick this week's focus, three at most", [_it(f"{r['text']} ({r['why']})", r["side"], ref=f"F{r['id']}") for r in focus.propose(con, ts)]
             + ([_it("None of your goals is a work one. What should this week reach at work?")] if f["no_work_goal"] else []))
-        add("A bigger opening", [_opening(o) for o in openings(con, 1, "pattern")])
+        add("A bigger opening", [_opening(o) for o in openings(con, 1, "pattern")] or ([_it("None this week: nothing seen in two places was worth it.")] if focus.first_day(ts) and opq.kv_get(con, "cos_profile") else []))
     gs = focus.goals(con, ts)
     add("Goals", [_it(f"{s['text']} ({opq._cut(g['text'], 50)})", g["side"], due_today=True, ref=f"goal:{g['ref']}") for g in gs for s in g["due_today"]])
     g = focus.stalled(con, ts)
@@ -214,9 +221,15 @@ def evening(con, ts: float) -> dict:
     add("Slipped: due today and still open", [_com(x) for x in slipped])
     add("Looks done. Close it?", [_com(x) for x in com.rows(con, ts=ts) if x["done_hint"]])
     new = com.rows(con, ("spotted",), ts=ts)
-    add("Commitments I found. Keep or remove?", [_com(x, quote=True, sub="not sure" if x["unsure"] else None) for x in sorted(new, key=lambda x: -x["at"])[:8]] + ([_it(f"{len(new) - 8} older ones on the page")] if len(new) > 8 else []))
+    told = con.execute("SELECT max(posted_at) FROM briefs WHERE kind='evening' AND day<?", (day,)).fetchone()[0] or 0  # in full once; what you didn't judge is a number after that
+    fresh = sorted((x for x in new if x["at"] > told), key=lambda x: -x["at"])[:8]
+    rest = [x for x in new if x["id"] not in {y["id"] for y in fresh}]
+    add("Commitments I found. Keep or remove?", [_com(x, quote=True, sub="not sure" if x["unsure"] else None) for x in fresh]
+        + [_it(f"{k} older one{'s' if k != 1 else ''} you haven't judged, on the page", side, n=k) for side in wall.SIDES for k in [sum(1 for x in rest if x["side"] == side)] if k])
     add("Waiting for you", _since_morning(con, day, _tasks_waiting(con) + _waiting(con)))
     add("Where you could add value", [_opening(o) for o in openings(con)])
+    if last_day(ts):
+        add("This week's focus", [_it(f"{'reached' if r['state'] == 'reached' else 'not reached, or not marked yet'}: {r['text']}", r["side"], ref=f"F{r['id']}") for r in focus.rows(con, focus.week_of(ts))])
     tomorrow = ts + 86400
     nxt = meet.today(con, tomorrow)
     add("Tomorrow", ([_it(f"first: {focus._hm(nxt[0]['start'])} {'Busy' if nxt[0]['own'] else nxt[0]['title']}")] if nxt else []) + [_com(x) for x in com.rows(con, ("kept",), ts=ts) if x["due"] == com.today(tomorrow)])
@@ -320,6 +333,35 @@ def after_huddles(con, ts: float, run=None, c=None) -> int:
                         if meet.same_person(i["who"], p):
                             words.setdefault(p, []).append(i["what"])
         n += reply.updates(con, b, words, run, c)
+    return n
+
+
+def unprepared(con, ts: float) -> list[dict]:
+    """Meetings still to come today that were added after the morning's were prepared. Each is tried once."""
+    try:
+        d = json.loads(opq.kv_get(con, "cos_meetings") or "{}")
+    except ValueError:
+        d = {}
+    if d.get("day") != com.today(ts):
+        return []
+    have = {m.get("id") or m["title"] for m in d["list"]} | set(d.get("tried") or [])
+    return [m for m in meet.today(con, ts) if not m["own"] and m["start"] > ts and (m["id"] or m["title"]) not in have]
+
+
+def prepare_added(con, run=None, c=None) -> int:
+    """A brief for each of them, told before it starts."""
+    ts, n = opq.now(), 0
+    for m in unprepared(con, ts):
+        d = json.loads(opq.kv_get(con, "cos_meetings"))
+        d.setdefault("tried", []).append(m["id"] or m["title"])
+        opq.kv_set(con, "cos_meetings", json.dumps(d))
+        b = meet.prepare(con, m, run, c)
+        d["list"].append(b)
+        opq.kv_set(con, "cos_meetings", json.dumps(d))
+        if b["lines"]:
+            opq.front_add(con, f"give the operator the brief for {m['title']} at {focus._hm(m['start'])}, added today: " + opq.mask(" | ".join(x["text"] for x in b["lines"])), urgent=True, source="chief of staff", kind="cos-now",
+                          ref=f"brief:{com.today(ts)}:{m['id'] or m['title']}")
+            n += 1
     return n
 
 
@@ -461,6 +503,8 @@ def tick(con, ts: float | None = None, start=None) -> list[str]:
             post(con, get(con, kind, day))
             out.append(f"chief of staff: the {kind} brief is out")
         return out
+    if ts >= at("morning", ts, cfg) and unprepared(con, ts) and start(con, "prepare added"):
+        return [*out, "chief of staff: preparing a meeting added today"]
     if at("morning", ts, cfg) <= ts < at("evening", ts, cfg) and ts - float(opq.kv_get(con, "cos_looked_at") or 0) >= ga.EVERY and start(con, "look"):
         opq.kv_set(con, "cos_looked_at", ts)
         out.append("chief of staff: a look at Slack and mail")

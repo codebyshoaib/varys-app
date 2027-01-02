@@ -238,6 +238,7 @@ def sources(con, title: str, who: list[dict], c=None) -> list[dict]:
         if len(out) >= 3:
             break
     for g in who[:4]:
+        out += [{"text": f["text"], "link": "knowledge base", "at": f["at"], "from": f"knowledge base, {g['name']}"} for f in com.known(con, g["name"], wall.WORK, 3)]
         try:
             import opq_mail
             found, _ = opq_mail.ids(f"{{from:{g['addr']} to:{g['addr']}}} newer_than:60d -in:drafts -in:trash", 3)

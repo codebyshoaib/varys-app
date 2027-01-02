@@ -101,7 +101,7 @@ def write(con, kind: str, task: str, via: str, who: str, side: str, conversation
     clean = lambda s: re.sub(r"</?(?:samples|open|conversation)>", "", s or "")  # noqa: E731
     try:
         d = ga._json(prep.ask(con, "drafts", _WRITE.format(me=me[0] if me else "the operator", today=time.strftime("%A %Y-%m-%d", time.localtime(opq.now())), via="Slack" if via == "slack" else "email", task=task, samples=clean(how) or "(none)",
-                                                           open=clean("\n".join(com.words(x) for x in have)) or "(nothing)", conversation=clean(conversation)), prep.WRITE, run))
+                                                           open=clean("\n".join([com.words(x) for x in have] + [f"Known about {who}: {f['text']}" for f in com.known(con, who, side)])) or "(nothing)", conversation=clean(conversation)), prep.WRITE, run))
     except OSError:
         return None
     text = str((d or {}).get("text") or "").strip()

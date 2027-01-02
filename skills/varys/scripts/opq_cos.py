@@ -183,7 +183,7 @@ def view(con, open_: bool = False) -> dict:
            "commitments": [words(x) for x in side(com.rows(con))],
            "drafts": [_draft(d) for d in side(reply.rows(con))],
            "incoming": side([dict(r) for r in con.execute("SELECT id, source, who, place, link, about, grp, side, at FROM incoming WHERE state='open' AND at>? ORDER BY at DESC LIMIT 200", (ts - 7 * 86400,))]),
-           "openings": side([dict(r) for r in con.execute("SELECT id, kind, what, why, step, link, place, side, score, state, at FROM openings WHERE state IN ('new','shown') AND at>? ORDER BY kind='pattern' DESC, score DESC, at DESC LIMIT 12", (ts - 14 * 86400,))]),
+           "openings": side([dict(r) for r in con.execute("SELECT id, kind, what, why, step, link, also, place, side, score, state, at FROM openings WHERE state IN ('new','shown') AND at>? ORDER BY kind='pattern' DESC, score DESC, at DESC LIMIT 12", (ts - 14 * 86400,))]),
            "focus": {**f, "chosen": side(f["chosen"]), "proposed": side(f["proposed"])},
            "goals": side([{k: g[k] for k in ("list", "n", "ref", "text", "due", "side", "late", "stalled")} for g in focus.goals(con, ts) + focus.aside(con)]),
            "workspaces": [{"id": w["id"], "name": w["name"], "side": wall.get(con, "workspace", w["id"])} for w in opq.workspaces(con)] if open_ else [],
@@ -275,6 +275,8 @@ def _run(con, what: str, p: list[str], f: dict) -> str:
                 for src in ("slack", "mail"):
                     ga._save(con, src, {**ga.state(con, src), "since": opq.now() - n * 86400}, opq.now())
             if what == "prepare":
+                if first == "added":
+                    return f"{brief.prepare_added(con)} briefs for meetings added today"
                 if first not in brief.KINDS:
                     raise ValueError("morning or evening")
                 brief.prepare(con, first)
